@@ -1,0 +1,8 @@
+{
+  "name": "Starfall Frontiers — 3D Open-World Action",
+  "description": "High-speed 3D open-world action platformer inspired by Sonic Frontiers with momentum physics, air boost, vertical wall running, Cyloop combat, RTX-style shaders, and story quests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,3410 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+import {
+  CutsceneSnapshot,
+  CyberClearResult,
+  DialogueEntry,
+  EmeraldMission,
+  EnemyEntity,
+  GraphicsQuality,
+  HudSnapshot,
+  StoryChapter,
+  WeatherType,
+  WorldQuestProgress,
+} from './types';
+import {
+  createIslandTerrainMaterial,
+  createProceduralTextures,
+  createRtxOceanMaterial,
+  createSkyDomeMaterial,
+  ProceduralTextures,
+} from './shaders';
+import { createHeroModel, HeroRig } from './characters';
+import {
+  buildKronosWorld,
+  buildAresRuinedCityWorld,
+  aresGroundHeightAt,
+  aresGroundNormalAt,
+  getBiomeName,
+  groundHeightAt,
+  renderedGroundHeightAt,
+  renderedGroundNormalAt,
+  WorldData,
+} from './world';
+import { buildCyberStage, CyberStageInstance } from './cyberspace';
+import { CharacterPhysics, CyloopEvent, InputState } from './physics';
+import { soundEngine } from './audio';
+
+export const STORY_CHAPTERS: StoryChapter[] = [
+  {
+    id: 0,
+    title: 'Глава I: Зов Древних Монолитов',
+    objective: 'Поговори с Тейлзом [G] или пробеги вверх по Первому Монолиту (справа спереди)',
+    targetType: 'reach_monolith',
+    completed: false,
+  },
+  {
+    id: 1,
+    title: 'Глава II: Сбор 7 Изумрудов Хаоса',
+    objective: 'Исследуй открытый мир острова Кронос и собери все 7 Изумрудов Хаоса',
+    targetType: 'gather_emeralds',
+    completed: false,
+  },
+  {
+    id: 2,
+    title: 'Глава III: Пробуждение Супер Соника',
+    objective: 'Собрав все 7 Изумрудов, нажми клавишу [T], чтобы активировать Супер-Форму',
+    targetType: 'awaken_super',
+    completed: false,
+  },
+  {
+    id: 3,
+    title: 'Глава IV: Битва с Колоссом Гиганто',
+    objective: 'Победи колоссального босса Гиганто на Северной Цитадели в Супер-Форме!',
+    targetType: 'defeat_titan',
+    completed: false,
+  },
+  {
+    id: 4,
+    title: 'Глава V: Заросший Город Арес',
+    objective: 'Исследуй заросший руинами город и собери 7 новых Изумрудов Хаоса!',
+    targetType: 'gather_emeralds',
+    completed: false,
+  },
+  {
+    id: 5,
+    title: 'Глава VI: Битва с Колоссом Виверн',
+    objective: 'Победи Колосса Виверн в небе над Заросшим Городом в Супер-Форме!',
+    targetType: 'defeat_titan',
+    completed: false,
+  },
+];
+
+export function createInitialEmeraldMissions(): EmeraldMission[] {
+  return [
+    {
+      id: 'emerald_green',
+      index: 0,
+      name: 'Испытание Алтаря',
+      emeraldColor: '#10ff68',
+      emeraldHex: 0x10ff68,
+      emeraldName: 'Зелёный Изумруд Хаоса',
+      objective: 'Забери Изумруд в точке пробуждения у Древнего Алтаря',
+      hint: 'Сразу над Алтарём пробуждения (центр лагеря)',
+      completed: false,
+      position: { x: 0, y: groundHeightAt(0, 48) + 2.5, z: 48 },
+    },
+    {
+      id: 'emerald_cyan',
+      index: 1,
+      name: 'Хребет Монолита',
+      emeraldColor: '#00e5ff',
+      emeraldHex: 0x00e5ff,
+      emeraldName: 'Голубой Изумруд Хаоса',
+      objective: 'Взбеги с ускорением [Shift] по вертикальной башне Второго Плато',
+      hint: 'Восточный хребет (X: 45, Z: -25) — вершина башни 90°',
+      completed: false,
+      position: { x: 45, y: groundHeightAt(45, -25) + 24.0, z: -25 },
+    },
+    {
+      id: 'emerald_yellow',
+      index: 2,
+      name: 'Вершина Небесного Шпиля',
+      emeraldColor: '#ffd700',
+      emeraldHex: 0xffd700,
+      emeraldName: 'Золотой Изумруд Хаоса',
+      objective: 'Покори самую высокую Восточную Небесную Башню',
+      hint: 'Северо-восточная башня (X: 56, Z: -86)',
+      completed: false,
+      position: { x: 56, y: groundHeightAt(56, -86) + 38.5, z: -86 },
+    },
+    {
+      id: 'emerald_purple',
+      index: 3,
+      name: 'Западный Водопад',
+      emeraldColor: '#c04dff',
+      emeraldHex: 0xc04dff,
+      emeraldName: 'Фиолетовый Изумруд Хаоса',
+      objective: 'Доберись по рельсам или берегом до лагуны Западного Водопада',
+      hint: 'Западный склон (X: -105, Z: 16)',
+      completed: false,
+      position: { x: -105, y: groundHeightAt(-105, 16) + 2.4, z: 16 },
+    },
+    {
+      id: 'emerald_blue',
+      index: 4,
+      name: 'Небесная Арка Юга',
+      emeraldColor: '#2955ff',
+      emeraldHex: 0x2955ff,
+      emeraldName: 'Синий Изумруд Хаоса',
+      objective: 'Взлети через пружины и воздушные кольца к Южной Небесной Арке',
+      hint: 'Южное побережье (X: 0, Z: 160)',
+      completed: false,
+      position: { x: 0, y: groundHeightAt(0, 160) + 18.0, z: 160 },
+    },
+    {
+      id: 'emerald_white',
+      index: 5,
+      name: 'Кристальный Поток',
+      emeraldColor: '#f0f4ff',
+      emeraldHex: 0xf0f4ff,
+      emeraldName: 'Алмазный Изумруд Хаоса',
+      objective: 'Срежь путь через Изумрудную долину к восточному алтарю',
+      hint: 'Восточная поляна (X: 62, Z: 10)',
+      completed: false,
+      position: { x: 62, y: groundHeightAt(62, 10) + 3.0, z: 10 },
+    },
+    {
+      id: 'emerald_red',
+      index: 6,
+      name: 'Врата Цитадели',
+      emeraldColor: '#ff2a4a',
+      emeraldHex: 0xff2a4a,
+      emeraldName: 'Алый Изумруд Хаоса',
+      objective: 'Прорвись к подножию Северной Цитадели перед лицом Гиганто',
+      hint: 'Вход на Северную Цитадель (X: 0, Z: -125)',
+      completed: false,
+      position: { x: 0, y: groundHeightAt(0, -125) + 3.4, z: -125 },
+    },
+  ];
+}
+
+const CUTSCENE_TOTAL_DURATION = 24.5;
+const _cutCamPos = new THREE.Vector3();
+const _cutCamLook = new THREE.Vector3();
+
+interface ShockwaveRing {
+  mesh: THREE.Mesh;
+  age: number;
+  maxAge: number;
+  maxScale: number;
+}
+
+interface VfxParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  maxAge: number;
+  size: number;
+  color: THREE.Color;
+}
+
+const _projVec = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _vfxDummy = new THREE.Object3D();
+const _vfxCol = new THREE.Color();
+
+export class StarfallGameEngine {
+  private container: HTMLElement;
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
+  private isSoftwareGl = false;
+
+  private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
+  private oceanMesh!: THREE.Mesh;
+  private oceanMat!: THREE.ShaderMaterial;
+  private skyMat!: THREE.ShaderMaterial;
+  private terrainMat!: THREE.MeshStandardMaterial;
+  private textures!: ProceduralTextures;
+
+  // Dynamic Atmospheric Weather State
+  private weather: WeatherType = 'clear';
+  private weatherTimer = 0;
+  private weatherBlend = { overcast: 0, night: 0, rain: 0, starfall: 0, wind: 1.0 };
+  private lightningFlash = 0;
+  private nextLightningIn = 7.0;
+  private rainLines!: THREE.LineSegments;
+  private rainPositions!: Float32Array;
+  private starfallMeteors: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private nextMeteorIn = 0.7;
+
+  private world!: WorldData;
+  private activeCyberStage: CyberStageInstance | null = null;
+  private cyberTimer = 0;
+  private cyberCheckpointIdx = 0;
+  private returnKronosPos = new THREE.Vector3(0, groundHeightAt(0, 48), 48);
+  private returnKronosYaw = Math.PI;
+  private hero!: HeroRig;
+  private contactShadow!: THREE.Mesh;
+  private ambientParticles!: THREE.Points;
+  private physics = new CharacterPhysics();
+
+  // Visual trails, shockwaves & Zero-GC Instanced VFX Pool
+  private cyloopLine!: THREE.Line;
+  private boostTrailLine!: THREE.Line;
+  private boostTrailPoints: THREE.Vector3[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private vfxPool: VfxParticle[] = [];
+  private vfxMesh!: THREE.InstancedMesh;
+  private vfxCursor = 0;
+  private landingSquash = 0;
+  private prevFootSign = 1;
+
+  // Eye Expression & Blink Animation State
+  private blinkTimer = 0;
+  private nextBlinkIn = 3.2;
+  private eyeLookX = 0;
+  private eyeLookY = 0;
+
+  // Water Drowning & 2D Projection State
+  private waterBreath = 10.0;
+  private readonly maxWaterBreath = 10.0;
+  private wasInWater = false;
+  private wasWaterSkimming = false;
+  private lastDryPos = new THREE.Vector3(0, groundHeightAt(0, 48), 48);
+  private drownWarnTimer = 0;
+  private bubbleTimer = 0;
+  private currentIn2D = false;
+
+  // Camera & Input
+  private cameraYaw = 0;
+  private cameraPitch = 0.24;
+  private cameraDist = 9.5;
+  private cameraShake = 0;
+  private currentFov = 64;
+  private pointerLocked = false;
+  private lastPointerLockExitAt = 0;
+  private isDraggingCam = false;
+  private keys = new Set<string>();
+  private queuedJump = false;
+  private queuedBoost = false;
+  private queuedAttack = false;
+  private queuedStomp = false;
+  private queuedInteract = false;
+  private queuedSuper = false;
+
+  // Mobile Touch Controls State
+  private touchAnalogX = 0;
+  private touchAnalogY = 0;
+  private touchJumpHeld = false;
+  private touchBoostHeld = false;
+  private touchCyloopHeld = false;
+
+  // Game Progression State
+  public rings = 15;
+  public hp = 100;
+  public maxHp = 100;
+  public emeralds = 0;
+  public memoryTokens = 0;
+  public score = 0;
+  public comboCount = 0;
+  public comboTimer = 0;
+  public chapterIndex = 0;
+  public currentWorldZone: 'kronos' | 'ares_city' = 'kronos';
+  public chapters: StoryChapter[] = STORY_CHAPTERS.map((c) => ({ ...c }));
+  public emeraldMissions: EmeraldMission[] = createInitialEmeraldMissions();
+  private activatedBeacons = new Set<string>();
+  private altarCyloopDone = false;
+  private titanPhase2Announced = false;
+  private raceActive = false;
+  private raceGateIdx = 0;
+  private raceTimeLeft = 0;
+  private raceCompleted = false;
+  private rescuedKocos = 0;
+  private activatedObelisks = 0;
+  private defeatedPatrolSet = new Set<string>();
+  private quality: GraphicsQuality = 'ultra4k';
+  private paused = true;
+  private isTitleMusic = true;
+  private cutsceneActive = false;
+  private cutsceneElapsed = 0;
+  private lastCutsceneEmit = -1;
+  private disposed = false;
+
+  // Callbacks to React
+  private onHudUpdate: (hud: HudSnapshot) => void;
+  private onDialogueTrigger: (lines: DialogueEntry[]) => void;
+  private onToast: (msg: string) => void;
+  private onVictory: () => void;
+  private onCyberStageClear?: (result: CyberClearResult) => void;
+  private onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
+  private onCutsceneFinish?: () => void;
+
+  // Loop & timing
+  private lastTime = 0;
+  private frameId = 0;
+  private elapsed = 0;
+  private runPhase = 0;
+  private hudTimer = 0;
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private currentFps = 60;
+
+  constructor(
+    container: HTMLElement,
+    initialQuality: GraphicsQuality,
+    callbacks: {
+      onHudUpdate: (hud: HudSnapshot) => void;
+      onDialogueTrigger: (lines: DialogueEntry[]) => void;
+      onToast: (msg: string) => void;
+      onVictory: () => void;
+      onCyberStageClear?: (result: CyberClearResult) => void;
+      onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
+      onCutsceneFinish?: () => void;
+    }
+  ) {
+    this.container = container;
+    this.quality = initialQuality;
+    this.onHudUpdate = callbacks.onHudUpdate;
+    this.onDialogueTrigger = callbacks.onDialogueTrigger;
+    this.onToast = callbacks.onToast;
+    this.onVictory = callbacks.onVictory;
+    this.onCyberStageClear = callbacks.onCyberStageClear;
+    this.onCutsceneUpdate = callbacks.onCutsceneUpdate;
+    this.onCutsceneFinish = callbacks.onCutsceneFinish;
+
+    this.initRendererAndScene();
+    this.bindEvents();
+    this.applyQuality(this.quality);
+
+    this.tick();
+  }
+
+  private checkSoftwareRenderer(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+    try {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      return false;
+    }
+  }
+
+  private initRendererAndScene(): void {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: this.quality !== 'performance',
+      powerPreference: 'high-performance',
+    });
+    this.isSoftwareGl = this.checkSoftwareRenderer(this.renderer.getContext());
+    this.renderer.setSize(w, h);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl || this.quality === 'performance' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.quality !== 'performance';
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00048);
+
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.25, 4800);
+
+    // Mandatory Studio PMREM Environment for crisp PBR metallic reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    if (!this.isSoftwareGl && this.quality !== 'performance') {
+      this.ensureComposer(w, h);
+    }
+
+    // 3-Point Golden-Hour Twilight Lighting Rig
+    const sunDir = new THREE.Vector3(0.58, 0.36, -0.72).normalize();
+    this.hemiLight = new THREE.HemisphereLight(0x7ca7d9, 0x263535, 0.62);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffbe80, 1.32);
+    this.sunLight.position.copy(sunDir).multiplyScalar(140);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 280;
+    const d = 68;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Cool twilight indigo rim light
+    this.rimLight = new THREE.DirectionalLight(0x528bff, 0.45);
+    this.rimLight.position.set(-70, 45, 80);
+    this.scene.add(this.rimLight);
+
+    // Sky Dome (expanded for 5x larger 3000m island)
+    this.skyMat = createSkyDomeMaterial(sunDir);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(3200, 32, 20), this.skyMat);
+    this.scene.add(skyDome);
+
+    // RTX Reflective Ocean (expanded horizon & subdued glare)
+    this.oceanMat = createRtxOceanMaterial(sunDir);
+    this.oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(6800, 6800, 96, 96), this.oceanMat);
+    this.oceanMesh.rotation.x = -Math.PI / 2;
+    this.oceanMesh.position.y = -0.35;
+    this.scene.add(this.oceanMesh);
+
+    // Procedural Textures & Island World (4K Ultra-HD capable)
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxTexSize = Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
+    this.textures = createProceduralTextures(maxAniso, maxTexSize, this.isSoftwareGl);
+    this.terrainMat = createIslandTerrainMaterial(this.textures.grassAlbedo, this.textures.grassNormal);
+    this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat);
+    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
+
+    // Hero Articulated Model + Contact Shadow
+    this.hero = createHeroModel(this.textures);
+    this.hero.root.position.copy(this.physics.position);
+    this.scene.add(this.hero.root);
+
+    // Floating Golden Pollen / Starlight Atmospheric Particles across 5x island
+    const particleCount = 2200;
+    const pPositions = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount; i++) {
+      const a = i * 2.39996;
+      const r = 14 + Math.sqrt((i * 193) % 1050000);
+      const px = Math.cos(a) * r;
+      const pz = Math.sin(a) * r;
+      pPositions[i * 3] = px;
+      pPositions[i * 3 + 1] = Math.max(2, groundHeightAt(px, pz)) + 1.5 + (i % 18);
+      pPositions[i * 3 + 2] = pz;
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+    const pMat = new THREE.PointsMaterial({
+      color: 0xfde68a,
+      size: 0.28,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.ambientParticles = new THREE.Points(pGeo, pMat);
+    this.scene.add(this.ambientParticles);
+
+    this.contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 1.7),
+      new THREE.MeshBasicMaterial({
+        map: this.textures.contactShadow,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      })
+    );
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.scene.add(this.contactShadow);
+
+    // Cyloop Ground Trail Line (preallocated buffer — zero per-frame GC/GPU allocations)
+    const cyGeo = new THREE.BufferGeometry();
+    const cyPos = new THREE.BufferAttribute(new Float32Array(256 * 3), 3);
+    cyPos.setUsage(THREE.DynamicDrawUsage);
+    cyGeo.setAttribute('position', cyPos);
+    cyGeo.setDrawRange(0, 0);
+    this.cyloopLine = new THREE.Line(
+      cyGeo,
+      new THREE.LineBasicMaterial({ color: 0x00f2ff, transparent: true, opacity: 0.95 })
+    );
+    this.cyloopLine.frustumCulled = false;
+    this.scene.add(this.cyloopLine);
+
+    // Boost Speed Ribbon Line (preallocated buffer — zero per-frame GC/GPU allocations)
+    const boostGeo = new THREE.BufferGeometry();
+    const boostPos = new THREE.BufferAttribute(new Float32Array(40 * 3), 3);
+    boostPos.setUsage(THREE.DynamicDrawUsage);
+    boostGeo.setAttribute('position', boostPos);
+    boostGeo.setDrawRange(0, 0);
+    this.boostTrailLine = new THREE.Line(
+      boostGeo,
+      new THREE.LineBasicMaterial({ color: 0x22e8ff, transparent: true, opacity: 0.8 })
+    );
+    this.boostTrailLine.frustumCulled = false;
+    this.scene.add(this.boostTrailLine);
+
+    this.initRainEmitters();
+    this.initVfxPool();
+  }
+
+  private initRainEmitters(): void {
+    const dropCount = 720;
+    this.rainPositions = new Float32Array(dropCount * 6);
+    for (let i = 0; i < dropCount; i++) {
+      const rx = (Math.random() - 0.5) * 85;
+      const ry = Math.random() * 44;
+      const rz = (Math.random() - 0.5) * 85;
+      this.rainPositions[i * 6] = rx;
+      this.rainPositions[i * 6 + 1] = ry;
+      this.rainPositions[i * 6 + 2] = rz;
+      this.rainPositions[i * 6 + 3] = rx - 0.35;
+      this.rainPositions[i * 6 + 4] = ry - 2.25;
+      this.rainPositions[i * 6 + 5] = rz - 0.18;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xa5d8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+  }
+
+  public setWeather(w: WeatherType, announce = true): void {
+    this.weather = w;
+    this.weatherTimer = 0;
+    if (announce && !this.activeCyberStage) {
+      const names: Record<WeatherType, string> = {
+        clear: 'Погода: Золотой закат',
+        cloudy: 'Погода: Туманные облака',
+        rain: 'Погода: Штормовой дождь',
+        starfall: 'Погода: Звездопад Starfall',
+      };
+      this.onToast(names[w]);
+    }
+  }
+
+  public cycleWeather(): void {
+    const order: WeatherType[] = ['clear', 'cloudy', 'rain', 'starfall'];
+    const idx = (order.indexOf(this.weather) + 1) % order.length;
+    this.setWeather(order[idx], true);
+  }
+
+  private updateWeatherSystem(dt: number): void {
+    const inCyber = Boolean(this.activeCyberStage);
+
+    if (inCyber) {
+      this.rainLines.visible = false;
+      for (let i = this.starfallMeteors.length - 1; i >= 0; i--) {
+        const m = this.starfallMeteors[i];
+        this.scene.remove(m.mesh);
+        m.mesh.geometry.dispose();
+        (m.mesh.material as THREE.Material).dispose();
+        this.starfallMeteors.splice(i, 1);
+      }
+      this.skyMat.uniforms.uOvercast.value = 0;
+      this.skyMat.uniforms.uNight.value = 0;
+      this.skyMat.uniforms.uLightning.value = 0;
+      soundEngine.setWeather(this.weather, 0, true);
+      return;
+    }
+
+    // Automatic atmospheric weather progression every ~48 seconds while exploring Kronos Island
+    if (!this.paused) {
+      this.weatherTimer += dt;
+      if (this.weatherTimer >= 48) {
+        this.weatherTimer = 0;
+        const order: WeatherType[] = ['clear', 'cloudy', 'rain', 'starfall'];
+        const next = order[(order.indexOf(this.weather) + 1) % order.length];
+        this.setWeather(next, true);
+      }
+    }
+
+    const targetOvercast = this.weather === 'rain' ? 1.0 : this.weather === 'cloudy' ? 0.72 : 0.0;
+    const targetNight = this.weather === 'starfall' ? 1.0 : 0.0;
+    const targetRain = this.weather === 'rain' ? 1.0 : 0.0;
+    const targetStarfall = this.weather === 'starfall' ? 1.0 : 0.0;
+    const targetWind = this.weather === 'rain' ? 2.25 : this.weather === 'cloudy' ? 1.45 : 1.0;
+
+    const blendRate = 0.65;
+    this.weatherBlend.overcast = THREE.MathUtils.damp(this.weatherBlend.overcast, targetOvercast, blendRate, dt);
+    this.weatherBlend.night = THREE.MathUtils.damp(this.weatherBlend.night, targetNight, blendRate, dt);
+    this.weatherBlend.rain = THREE.MathUtils.damp(this.weatherBlend.rain, targetRain, blendRate * 1.4, dt);
+    this.weatherBlend.starfall = THREE.MathUtils.damp(this.weatherBlend.starfall, targetStarfall, blendRate, dt);
+    this.weatherBlend.wind = THREE.MathUtils.damp(this.weatherBlend.wind, targetWind, blendRate, dt);
+
+    // Distant storm lightning flashes during rain
+    if (this.weather === 'rain' && !this.paused) {
+      this.nextLightningIn -= dt;
+      if (this.nextLightningIn <= 0) {
+        this.lightningFlash = 1.0;
+        this.nextLightningIn = 6.5 + Math.random() * 9.0;
+        soundEngine.playThunder();
+      }
+    }
+    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+
+    const ov = this.weatherBlend.overcast;
+    const nt = this.weatherBlend.night;
+
+    // Sky & Ocean shader atmosphere
+    this.skyMat.uniforms.uOvercast.value = ov;
+    this.skyMat.uniforms.uNight.value = nt;
+    this.skyMat.uniforms.uLightning.value = this.lightningFlash;
+
+    this.oceanMat.uniforms.uOvercast.value = ov;
+    this.oceanMat.uniforms.uNight.value = nt;
+    this.oceanMat.uniforms.uStormChop.value = this.weatherBlend.rain;
+
+    // Fog color & density calibrated in Linear space to blend naturally with ACES OutputPass
+    const fogR = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.14, 0.055, ov), 0.014, nt);
+    const fogG = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.16, 0.075, ov), 0.032, nt);
+    const fogB = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.24, 0.115, ov), 0.082, nt);
+    const fogDensity = 0.00048 + ov * 0.0008 + nt * 0.00022;
+    if (!(this.scene.fog instanceof THREE.FogExp2)) {
+      this.scene.fog = new THREE.FogExp2(0x3b485c, fogDensity);
+    }
+    this.scene.fog.color.setRGB(
+      fogR + this.lightningFlash * 0.18,
+      fogG + this.lightningFlash * 0.22,
+      fogB + this.lightningFlash * 0.28
+    );
+    this.scene.fog.density = fogDensity;
+    this.oceanMat.uniforms.uFogColor.value.copy(this.scene.fog.color);
+
+    // Directional Sun / Moon & Hemisphere Lights
+    this.sunLight.color.setRGB(
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.56, ov), 0.42, nt),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.75, 0.65, ov), 0.64, nt),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.50, 0.78, ov), 1.0, nt)
+    );
+    this.sunLight.intensity =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.32, 0.52, ov), 0.68, nt) + this.lightningFlash * 1.6;
+    this.hemiLight.color.setRGB(
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.49, 0.34, ov), 0.22, nt),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.65, 0.43, ov), 0.38, nt),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.85, 0.56, ov), 0.72, nt)
+    );
+    this.hemiLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.62, 0.46, ov), 0.44, nt) + this.lightningFlash * 0.45;
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.45, 0.85, nt);
+
+    // Atmospheric particles (Golden pollen -> Starfall glow)
+    const pMat = this.ambientParticles.material as THREE.PointsMaterial;
+    pMat.color.setRGB(
+      THREE.MathUtils.lerp(0.99, 0.38, nt),
+      THREE.MathUtils.lerp(0.90, 0.92, nt),
+      THREE.MathUtils.lerp(0.54, 1.0, nt)
+    );
+    pMat.opacity = Math.max(0.06, (0.48 - this.weatherBlend.rain * 0.42) + nt * 0.38);
+
+    // Rain streak updates around camera/player
+    if (this.weatherBlend.rain > 0.04) {
+      this.rainLines.visible = true;
+      (this.rainLines.material as THREE.LineBasicMaterial).opacity = this.weatherBlend.rain * 0.42;
+      const cx = this.camera.position.x;
+      const cy = this.camera.position.y;
+      const cz = this.camera.position.z;
+      const fallY = 44 * dt;
+      const driftX = -7.5 * dt;
+      const driftZ = -3.8 * dt;
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.rainPositions.length; i += 6) {
+        let x = this.rainPositions[i] + driftX;
+        let y = this.rainPositions[i + 1] - fallY;
+        let z = this.rainPositions[i + 2] + driftZ;
+
+        if (y < cy - 12) y += 44;
+        if (x < cx - 42) x += 84;
+        if (x > cx + 42) x -= 84;
+        if (z < cz - 42) z += 84;
+        if (z > cz + 42) z -= 84;
+
+        this.rainPositions[i] = x;
+        this.rainPositions[i + 1] = y;
+        this.rainPositions[i + 2] = z;
+        this.rainPositions[i + 3] = x - 0.38;
+        this.rainPositions[i + 4] = y - 2.35;
+        this.rainPositions[i + 5] = z - 0.18;
+      }
+      posAttr.needsUpdate = true;
+    } else {
+      this.rainLines.visible = false;
+    }
+
+    // Starfall Shooting Meteors streaking across the night sky
+    if (this.weatherBlend.starfall > 0.25 && !this.paused) {
+      this.nextMeteorIn -= dt;
+      if (this.nextMeteorIn <= 0 && this.starfallMeteors.length < 10) {
+        this.nextMeteorIn = 0.45 + Math.random() * 0.85;
+        const isGold = Math.random() > 0.55;
+        const mGeo = new THREE.ConeGeometry(0.32, 7.5, 5);
+        mGeo.rotateX(Math.PI / 2);
+        const mMat = new THREE.MeshBasicMaterial({
+          color: isGold ? 0xfde047 : 0x38bdf8,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(mGeo, mMat);
+        const startX = this.physics.position.x + (Math.random() - 0.5) * 420;
+        const startY = 92 + Math.random() * 65;
+        const startZ = this.physics.position.z + (Math.random() - 0.5) * 420;
+        mesh.position.set(startX, startY, startZ);
+        const vx = -38 - Math.random() * 26;
+        const vy = -44 - Math.random() * 24;
+        const vz = 22 + Math.random() * 22;
+        mesh.lookAt(startX + vx, startY + vy, startZ + vz);
+        this.scene.add(mesh);
+        this.starfallMeteors.push({ mesh, vx, vy, vz, life: 0, maxLife: 1.55 });
+      }
+    }
+    for (let i = this.starfallMeteors.length - 1; i >= 0; i--) {
+      const m = this.starfallMeteors[i];
+      m.life += dt;
+      m.mesh.position.x += m.vx * dt;
+      m.mesh.position.y += m.vy * dt;
+      m.mesh.position.z += m.vz * dt;
+      const t = m.life / m.maxLife;
+      (m.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - t) * 0.95);
+      if (m.life >= m.maxLife) {
+        this.scene.remove(m.mesh);
+        m.mesh.geometry.dispose();
+        (m.mesh.material as THREE.Material).dispose();
+        this.starfallMeteors.splice(i, 1);
+      }
+    }
+
+    soundEngine.setWeather(this.weather, this.paused ? 0 : this.weatherBlend.rain, false);
+  }
+
+  private initVfxPool(): void {
+    const capacity = 220;
+    const vfxGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const vfxMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.vfxMesh = new THREE.InstancedMesh(vfxGeo, vfxMat, capacity);
+    this.vfxMesh.frustumCulled = false;
+    this.vfxMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    _vfxDummy.scale.setScalar(0);
+    _vfxDummy.updateMatrix();
+    _vfxCol.setHex(0x22e8ff);
+
+    this.vfxPool = [];
+    for (let i = 0; i < capacity; i++) {
+      this.vfxPool.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        maxAge: 0.4,
+        size: 1,
+        color: new THREE.Color(0x22e8ff),
+      });
+      this.vfxMesh.setMatrixAt(i, _vfxDummy.matrix);
+      this.vfxMesh.setColorAt(i, _vfxCol);
+    }
+    this.vfxMesh.instanceMatrix.needsUpdate = true;
+    if (this.vfxMesh.instanceColor) this.vfxMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.vfxMesh);
+  }
+
+  private spawnVfx(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    colorHex: number,
+    size = 1.0,
+    maxAge = 0.42
+  ): void {
+    const slot = this.vfxPool[this.vfxCursor];
+    this.vfxCursor = (this.vfxCursor + 1) % this.vfxPool.length;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+    slot.size = size;
+    slot.color.setHex(colorHex);
+    this.vfxMesh.setColorAt((this.vfxCursor + this.vfxPool.length - 1) % this.vfxPool.length, slot.color);
+    if (this.vfxMesh.instanceColor) this.vfxMesh.instanceColor.needsUpdate = true;
+  }
+
+  private spawnVfxBurst(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    colorHex: number,
+    speed = 8,
+    size = 1.15
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = speed * (0.45 + Math.random() * 0.75);
+      this.spawnVfx(
+        x + (Math.random() - 0.5) * 0.4,
+        y + Math.random() * 0.4,
+        z + (Math.random() - 0.5) * 0.4,
+        Math.cos(a) * spd,
+        2.5 + Math.random() * speed * 0.7,
+        Math.sin(a) * spd,
+        colorHex,
+        size * (0.7 + Math.random() * 0.6),
+        0.3 + Math.random() * 0.25
+      );
+    }
+  }
+
+  private updateVfxPool(dt: number): void {
+    let anyUpdated = false;
+    for (let i = 0; i < this.vfxPool.length; i++) {
+      const p = this.vfxPool[i];
+      if (!p.active) continue;
+      anyUpdated = true;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        _vfxDummy.scale.setScalar(0);
+        _vfxDummy.updateMatrix();
+        this.vfxMesh.setMatrixAt(i, _vfxDummy.matrix);
+        continue;
+      }
+      p.vy -= 11 * dt;
+      const damp = Math.exp(-2.8 * dt);
+      p.vx *= damp;
+      p.vz *= damp;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+
+      const t = p.age / p.maxAge;
+      const sc = p.size * (1 - t * t);
+      _vfxDummy.position.set(p.x, p.y, p.z);
+      _vfxDummy.rotation.set(p.age * 8, p.age * 6, 0);
+      _vfxDummy.scale.setScalar(sc);
+      _vfxDummy.updateMatrix();
+      this.vfxMesh.setMatrixAt(i, _vfxDummy.matrix);
+    }
+    if (anyUpdated) {
+      this.vfxMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public setPaused(paused: boolean, isTitle = false): void {
+    this.paused = paused;
+    this.isTitleMusic = isTitle;
+    if (paused) {
+      this.isDraggingCam = false;
+      this.keys.clear();
+      if (document.pointerLockElement === this.renderer.domElement) {
+        this.lastPointerLockExitAt = performance.now();
+        document.exitPointerLock?.();
+      }
+    }
+  }
+
+  private ensureComposer(w: number, h: number): void {
+    if (this.composer || this.isSoftwareGl) return;
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.42, 1.25);
+    this.composer.addPass(this.bloomPass);
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
+  }
+
+  public applyQuality(q: GraphicsQuality): void {
+    this.quality = q;
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      if (this.bloomPass) this.bloomPass.enabled = false;
+      this.oceanMat.uniforms.uRtxQuality.value = 0.25;
+      return;
+    }
+    const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (q === 'ultra4k') {
+      this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(maxDpr, 1.65));
+      this.renderer.shadowMap.enabled = true;
+      if (this.bloomPass) this.bloomPass.enabled = true;
+      this.oceanMat.uniforms.uRtxQuality.value = 1.0;
+    } else if (q === 'high') {
+      this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(maxDpr, 1.25));
+      this.renderer.shadowMap.enabled = true;
+      if (this.bloomPass) this.bloomPass.enabled = true;
+      this.oceanMat.uniforms.uRtxQuality.value = 0.65;
+    } else {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      if (this.bloomPass) this.bloomPass.enabled = false;
+      this.oceanMat.uniforms.uRtxQuality.value = 0.25;
+    }
+    this.onResize();
+  }
+
+  public triggerSuperTransformation(): void {
+    this.physics.isSuperForm = !this.physics.isSuperForm;
+    this.physics.boostEnergy = 100;
+    this.hero.setSuperMode(this.physics.isSuperForm);
+    this.spawnShockwave(this.physics.position, 0xffd700, 14);
+    soundEngine.playEmerald();
+    this.onToast(this.physics.isSuperForm ? 'ТЕСТОВЫЙ РЕЖИМ: СУПЕР-ФОРМА АКТИВИРОВАНА!' : 'Супер-форма выключена');
+  }
+
+  public restoreState(rings: number, emeralds: number, tokens: number, chapterIndex: number, score: number): void {
+    this.rings = Math.max(rings, 10);
+    this.score = score;
+    this.chapterIndex = Math.min(chapterIndex, this.chapters.length - 1);
+    for (let i = 0; i < this.chapterIndex; i++) {
+      this.chapters[i].completed = true;
+    }
+    if (emeralds >= 7) {
+      this.emeralds = 7;
+    } else {
+      this.emeralds = Math.min(emeralds, 7);
+    }
+    this.memoryTokens = tokens;
+    const collectedIds = new Set<string>();
+    for (let i = 0; i < this.emeralds && i < this.emeraldMissions.length; i++) {
+      this.emeraldMissions[i].completed = true;
+      collectedIds.add(this.emeraldMissions[i].id);
+    }
+    for (const item of this.world.collectibles) {
+      if (item.kind === 'emerald' && collectedIds.has(item.id)) {
+        item.collected = true;
+        item.mesh.visible = false;
+      }
+    }
+  }
+
+  public resetWorldRun(fullCampaign = false): void {
+    if (this.activeCyberStage) {
+      this.exitCyberStage(false);
+    }
+    this.physics.resetPosition();
+    this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
+    this.rings = 15;
+    this.hp = 100;
+    this.comboCount = 0;
+    this.physics.isSuperForm = false;
+    this.hero.setSuperMode(false);
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.24;
+
+    if (fullCampaign) {
+      this.emeralds = 0;
+      this.memoryTokens = 0;
+      this.score = 0;
+      this.chapterIndex = 0;
+      this.chapters = STORY_CHAPTERS.map((c) => ({ ...c }));
+      this.emeraldMissions = createInitialEmeraldMissions();
+      this.activatedBeacons.clear();
+      this.altarCyloopDone = false;
+      this.titanPhase2Announced = false;
+      this.raceActive = false;
+      this.raceGateIdx = 0;
+      this.raceTimeLeft = 0;
+      this.raceCompleted = false;
+      this.rescuedKocos = 0;
+      this.activatedObelisks = 0;
+      this.defeatedPatrolSet.clear();
+
+      for (const item of this.world.collectibles) {
+        item.collected = false;
+        item.mesh.visible = true;
+      }
+      for (const k of this.world.lostKocos) {
+        k.rescued = false;
+        k.mesh.visible = true;
+        k.beamMesh.visible = true;
+      }
+      for (const ob of this.world.cyloopObelisks) {
+        ob.activated = false;
+        const cMat = ob.crystalMesh.material as THREE.MeshStandardMaterial;
+        cMat.color.setHex(0x00e5ff);
+        cMat.emissive.setHex(0x00b8d4);
+      }
+      this.refreshSpeedGateVisuals();
+
+      for (const enemy of this.world.enemies) {
+        enemy.alive = true;
+        enemy.mesh.visible = true;
+        enemy.hp = enemy.maxHp;
+        enemy.shielded = enemy.kind === 'shield_guardian' || enemy.kind === 'titan';
+        enemy.phase = 1;
+        enemy.attackState = 'idle';
+        enemy.attackTimer = 0;
+        enemy.stunTimer = 0;
+        const shieldMesh = enemy.mesh.getObjectByName(enemy.kind === 'titan' ? 'titanShieldMesh' : 'shieldBubble');
+        if (shieldMesh) shieldMesh.visible = enemy.shielded;
+        const laser = enemy.mesh.getObjectByName('titanLaserBeam');
+        if (laser) laser.visible = false;
+      }
+    }
+  }
+
+  private refreshSpeedGateVisuals(): void {
+    const activeTargetIdx = this.raceActive ? this.raceGateIdx : this.raceCompleted ? -1 : 0;
+    for (const sg of this.world.speedGates) {
+      const mat = sg.ringMesh.material as THREE.MeshStandardMaterial;
+      const beamMat = sg.beamMesh.material as THREE.MeshBasicMaterial;
+      if (sg.index === activeTargetIdx) {
+        mat.color.setHex(0xfbbf24);
+        mat.emissive.setHex(0xf59e0b);
+        mat.emissiveIntensity = 1.05;
+        beamMat.color.setHex(0xfbbf24);
+        beamMat.opacity = 0.24;
+      } else if (this.raceActive && sg.index < this.raceGateIdx) {
+        mat.color.setHex(0x34d399);
+        mat.emissive.setHex(0x10b981);
+        mat.emissiveIntensity = 0.7;
+        beamMat.opacity = 0.0;
+      } else {
+        mat.color.setHex(0x22d3ee);
+        mat.emissive.setHex(0x06b6d4);
+        mat.emissiveIntensity = 0.45;
+        beamMat.opacity = 0.0;
+      }
+    }
+  }
+
+  public isCutsceneActive(): boolean {
+    return this.cutsceneActive;
+  }
+
+  public startIntroCutscene(): void {
+    if (this.activeCyberStage) {
+      this.exitCyberStage(false);
+    }
+    this.cutsceneActive = true;
+    this.cutsceneElapsed = 0;
+    this.lastCutsceneEmit = -1;
+    this.paused = true;
+    this.isTitleMusic = false;
+    this.camera.fov = 52;
+    this.camera.updateProjectionMatrix();
+    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
+    this.updateIntroCutscene(0);
+  }
+
+  public skipIntroCutscene(): void {
+    if (!this.cutsceneActive) return;
+    this.cutsceneActive = false;
+    this.paused = false;
+    this.isTitleMusic = false;
+    this.queuedJump = false;
+    this.queuedBoost = false;
+    this.queuedAttack = false;
+    this.queuedStomp = false;
+    this.queuedInteract = false;
+    this.queuedSuper = false;
+    this.keys.clear();
+    this.camera.fov = 64;
+    this.currentFov = 64;
+    this.camera.updateProjectionMatrix();
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.24;
+    const gy = renderedGroundHeightAt(0, 48) + 0.52;
+    this.camera.position.set(0, gy + 4.2, 48 + 9.2);
+    this.camera.lookAt(0, gy + 1.65, 48);
+    this.onCutsceneUpdate?.({
+      active: false,
+      sceneTitle: '',
+      locationLabel: '',
+      speaker: '',
+      subtitle: '',
+      progress: 1,
+    });
+    this.onCutsceneFinish?.();
+  }
+
+  public startCityTransitionCutscene(): void {
+    if (this.currentWorldZone !== 'kronos') return;
+    this.currentWorldZone = 'ares_city';
+    this.cutsceneActive = true;
+    this.cutsceneElapsed = 0;
+    this.lastCutsceneEmit = -1;
+    this.paused = true;
+    this.isTitleMusic = false;
+    this.camera.fov = 52;
+    this.camera.updateProjectionMatrix();
+
+    this.scene.remove(this.world.kronosGroup);
+    this.world = buildAresRuinedCityWorld(this.scene, this.textures, this.terrainMat);
+    this.physics.setTerrainSamplers(
+      false,
+      (x, z) => aresGroundHeightAt(x, z),
+      (x, z, t) => aresGroundNormalAt(x, z, t)
+    );
+    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.position.y = aresGroundHeightAt(0, 48) + 0.52;
+    this.emeralds = 0;
+    this.emeraldMissions = [
+      {
+        id: 'ares_em_1',
+        index: 0,
+        name: 'Центральная Плаза',
+        emeraldColor: '#10ff68',
+        emeraldHex: 0x10ff68,
+        emeraldName: 'Изумруд Ареса I',
+        objective: 'Собери Изумруд в центре разрушенного города',
+        hint: 'Центральный перекрёсток (X: 0, Z: 24)',
+        completed: false,
+        position: { x: 0, y: aresGroundHeightAt(0, 24) + 2.0, z: 24 },
+      },
+      {
+        id: 'ares_em_2',
+        index: 1,
+        name: 'Автострада Руин',
+        emeraldColor: '#00e5ff',
+        emeraldHex: 0x00e5ff,
+        emeraldName: 'Изумруд Ареса II',
+        objective: 'На вершине разрушенного автодорожного моста',
+        hint: 'Автострада (X: 75, Z: 45)',
+        completed: false,
+        position: { x: 75, y: aresGroundHeightAt(75, 45) + 18.0, z: 45 },
+      },
+      {
+        id: 'ares_em_3',
+        index: 2,
+        name: 'Западный Небоскрёб',
+        emeraldColor: '#ffd700',
+        emeraldHex: 0xffd700,
+        emeraldName: 'Изумруд Ареса III',
+        objective: 'На крыше заросшего плющом здания',
+        hint: 'Западная башня (X: -85, Z: 55)',
+        completed: false,
+        position: { x: -85, y: aresGroundHeightAt(-85, 55) + 22.0, z: 55 },
+      },
+      {
+        id: 'ares_em_4',
+        index: 3,
+        name: 'Цитадель Виверна',
+        emeraldColor: '#ff4500',
+        emeraldHex: 0xff4500,
+        emeraldName: 'Изумруд Ареса IV',
+        objective: 'У логова босса Колосса Виверн',
+        hint: 'Логово босса (X: 0, Z: -140)',
+        completed: false,
+        position: { x: 0, y: aresGroundHeightAt(0, -140) + 32.0, z: -140 },
+      },
+      {
+        id: 'ares_em_5',
+        index: 4,
+        name: 'Восточный Парк',
+        emeraldColor: '#9370db',
+        emeraldHex: 0x9370db,
+        emeraldName: 'Изумруд Ареса V',
+        objective: 'Среди гигантских деревьев в разрушенном парке',
+        hint: 'Восточный парк (X: 120, Z: -40)',
+        completed: false,
+        position: { x: 120, y: aresGroundHeightAt(120, -40) + 15.0, z: -40 },
+      },
+      {
+        id: 'ares_em_6',
+        index: 5,
+        name: 'Западные Руины',
+        emeraldColor: '#ff69b4',
+        emeraldHex: 0xff69b4,
+        emeraldName: 'Изумруд Ареса VI',
+        objective: 'На обломках эстакады',
+        hint: 'Эстакада (X: -120, Z: -50)',
+        completed: false,
+        position: { x: -120, y: aresGroundHeightAt(-120, -50) + 16.0, z: -50 },
+      },
+      {
+        id: 'ares_em_7',
+        index: 6,
+        name: 'Северные Ворота',
+        emeraldColor: '#00ffff',
+        emeraldHex: 0x00ffff,
+        emeraldName: 'Изумруд Ареса VII',
+        objective: 'В конце главной городской аллеи',
+        hint: 'Северные ворота (X: 0, Z: 110)',
+        completed: false,
+        position: { x: 0, y: aresGroundHeightAt(0, 110) + 4.0, z: 110 },
+      },
+    ];
+    this.advanceChapter(4, 'Глава V: Заросший Город Арес — Собери 7 Изумрудов!');
+    this.onToast('Тейлз: «Мы летим на «Торнадо» над городом Арес! Осторожно, нас атакует босс Виверн!»');
+  }
+
+  private updateIntroCutscene(dt: number): void {
+    this.cutsceneElapsed += dt;
+    const t = this.cutsceneElapsed;
+    if (this.currentWorldZone === 'ares_city') {
+      if (t >= 10.0) {
+        this.skipIntroCutscene();
+        return;
+      }
+      const k = THREE.MathUtils.smoothstep(t / 10.0, 0, 1);
+      const sceneTitle = 'АКТ IV · РУИНЫ ГОРОДА АРЕС';
+      const locationLabel = 'Полёт на «Торнадо» над заросшим мегаполисом';
+      const speaker = t < 5.0 ? 'Тейлз' : 'Колосс Виверн';
+      const subtitle = t < 5.0
+        ? 'Соник, мы пролетаем над древними руинами мегаполиса Арес! Здесь полно энергии и потерянных Изумрудов...'
+        : 'ВНИМАНИЕ! Обнаружен воздушный противник! Колосс Виверн атакует энергетическим лучом... Мы падаем!';
+      
+      const camX = THREE.MathUtils.lerp(-120, 0, k);
+      const camY = THREE.MathUtils.lerp(60, aresGroundHeightAt(0, 48) + 4.2, k);
+      const camZ = THREE.MathUtils.lerp(180, 48 + 9.2, k);
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(0, aresGroundHeightAt(0, 48) + 1.65, 48);
+
+      if (t - this.lastCutsceneEmit >= 0.06) {
+        this.lastCutsceneEmit = t;
+        this.onCutsceneUpdate?.({
+          active: true,
+          sceneTitle,
+          locationLabel,
+          speaker,
+          subtitle,
+          progress: t / 10.0,
+        });
+      }
+      return;
+    }
+    if (t >= CUTSCENE_TOTAL_DURATION) {
+      this.skipIntroCutscene();
+      return;
+    }
+
+    let sceneTitle = '';
+    let locationLabel = '';
+    let speaker = '';
+    let subtitle = '';
+    let targetFov = 52;
+
+    if (t < 5.2) {
+      const k = THREE.MathUtils.smoothstep(t / 5.2, 0, 1);
+      sceneTitle = 'ПРОЛОГ · ОСТРОВ КРОНОС';
+      locationLabel = 'Изумрудные долины и Древние леса';
+      speaker = 'Хроника Звездопада';
+      subtitle = 'Веками архипелаг Звёздного Рубежа хранил руины Древних, пока сияние семи Изумрудов Хаоса не пробудило остров Кронос...';
+      _cutCamPos.set(
+        THREE.MathUtils.lerp(135, -32, k),
+        THREE.MathUtils.lerp(56, 26, k),
+        THREE.MathUtils.lerp(195, 102, k)
+      );
+      _cutCamLook.set(0, 12, -25);
+      targetFov = THREE.MathUtils.lerp(50, 56, k);
+    } else if (t < 11.2) {
+      const k = THREE.MathUtils.smoothstep((t - 5.2) / 6.0, 0, 1);
+      sceneTitle = 'АКТ I · СИГНАЛ ИЗ КИБЕР-ПРОСТРАНСТВА';
+      locationLabel = 'Лагерь Пробуждения · Рядом с Тейлзом';
+      speaker = 'Тейлз';
+      subtitle = 'Соник! Энергия кибер-порталов нестабильна. Чтобы пробить защиту Цитадели, нам нужно найти все 7 Изумрудов Хаоса!';
+      const campY = groundHeightAt(-8, 40);
+      _cutCamPos.set(
+        THREE.MathUtils.lerp(-34, -2, k),
+        THREE.MathUtils.lerp(campY + 12, campY + 4.5, k),
+        THREE.MathUtils.lerp(66, 48, k)
+      );
+      _cutCamLook.set(-8, campY + 2.2, 34);
+      targetFov = 48;
+    } else if (t < 17.2) {
+      const k = THREE.MathUtils.smoothstep((t - 11.2) / 6.0, 0, 1);
+      sceneTitle = 'АКТ II · ТЕНЬ НАД ЦИТАДЕЛЬЮ';
+      locationLabel = 'Северная Цитадель · Колосс «Гиганто»';
+      speaker = 'Сейдж';
+      subtitle = 'Предупреждение. Колосс «Гиганто» активирован. Ни одна обычная атака не пробьёт его барьер — требуется сила Супер-Формы.';
+      const cY = groundHeightAt(0, -158);
+      _cutCamPos.set(
+        THREE.MathUtils.lerp(32, -24, k),
+        THREE.MathUtils.lerp(cY + 10, cY + 34, k),
+        THREE.MathUtils.lerp(-106, -118, k)
+      );
+      _cutCamLook.set(0, cY + THREE.MathUtils.lerp(18, 28, k), -158);
+      targetFov = THREE.MathUtils.lerp(56, 46, k);
+
+      const titan = this.world.enemies.find((e) => e.kind === 'titan');
+      if (titan) {
+        const lArm = titan.mesh.getObjectByName('leftTitanArm');
+        const rArm = titan.mesh.getObjectByName('rightTitanArm');
+        if (lArm) lArm.rotation.x = -0.45 + Math.sin(t * 2.2) * 0.28;
+        if (rArm) rArm.rotation.x = -0.35 - Math.sin(t * 2.2) * 0.28;
+      }
+    } else if (t < 21.8) {
+      const k = THREE.MathUtils.smoothstep((t - 17.2) / 4.6, 0, 1);
+      sceneTitle = 'АКТ III · ПРОБУЖДЕНИЕ ГЕРОЯ';
+      locationLabel = 'Алтарь Сверхзвука';
+      speaker = 'Соник';
+      subtitle = 'Колоссальный Титан и семь Изумрудов по всему острову? Значит, пора выжать полную скорость!';
+      const sPos = this.physics.position;
+      const angle = THREE.MathUtils.lerp(Math.PI + 0.85, Math.PI - 0.65, k);
+      _cutCamPos.set(
+        sPos.x + Math.sin(angle) * 3.8,
+        sPos.y + THREE.MathUtils.lerp(1.15, 1.55, k),
+        sPos.z + Math.cos(angle) * 3.8
+      );
+      _cutCamLook.set(sPos.x, sPos.y + 1.32, sPos.z);
+      targetFov = 42;
+    } else {
+      const k = THREE.MathUtils.smoothstep((t - 21.8) / (CUTSCENE_TOTAL_DURATION - 21.8), 0, 1);
+      sceneTitle = 'НАЧАЛО ПУТЕШЕСТВИЯ';
+      locationLabel = 'Первый Монолит впереди';
+      speaker = 'Соник';
+      subtitle = 'Погнали! Первый Монолит ждёт!';
+      const sPos = this.physics.position;
+      const startAng = Math.PI - 0.65;
+      _cutCamPos.set(
+        THREE.MathUtils.lerp(sPos.x + Math.sin(startAng) * 3.8, sPos.x, k),
+        THREE.MathUtils.lerp(sPos.y + 1.55, sPos.y + 4.2, k),
+        THREE.MathUtils.lerp(sPos.z + Math.cos(startAng) * 3.8, sPos.z + 9.2, k)
+      );
+      _cutCamLook.set(
+        sPos.x,
+        THREE.MathUtils.lerp(sPos.y + 1.32, sPos.y + 1.65, k),
+        THREE.MathUtils.lerp(sPos.z, sPos.z - 2.0, k)
+      );
+      targetFov = THREE.MathUtils.lerp(42, 64, k);
+    }
+
+    this.camera.position.copy(_cutCamPos);
+    this.camera.lookAt(_cutCamLook);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (t - this.lastCutsceneEmit >= 0.06) {
+      this.lastCutsceneEmit = t;
+      this.onCutsceneUpdate?.({
+        active: true,
+        sceneTitle,
+        locationLabel,
+        speaker,
+        subtitle,
+        progress: t / CUTSCENE_TOTAL_DURATION,
+      });
+    }
+  }
+
+  public enterCyberStage(stageId: string): void {
+    if (!this.activeCyberStage) {
+      this.returnKronosPos.copy(this.physics.position);
+      this.returnKronosYaw = this.physics.facingYaw;
+    } else {
+      this.activeCyberStage.dispose();
+      this.activeCyberStage = null;
+    }
+
+    const stage = buildCyberStage(this.scene, stageId, this.textures);
+    this.activeCyberStage = stage;
+    this.cyberTimer = 0;
+    this.cyberCheckpointIdx = 0;
+
+    this.world.kronosGroup.visible = false;
+    this.oceanMesh.visible = stage.meta.showOcean;
+    this.ambientParticles.visible = false;
+    this.scene.fog = new THREE.FogExp2(stage.meta.fogHex, stage.meta.fogDensity);
+
+    const z2d = stage.is2DAt(stage.startPos.z);
+    this.currentIn2D = z2d.active;
+    this.waterBreath = this.maxWaterBreath;
+    this.wasInWater = false;
+    this.wasWaterSkimming = false;
+    this.physics.setTerrainSamplers(true, stage.floorHeightAt, stage.floorNormalAt);
+    this.physics.set2DMode(z2d.active, z2d.laneX);
+    this.physics.resetPosition(stage.startPos.x, stage.startPos.z, stage.startYaw);
+    this.physics.boostEnergy = 100;
+    this.boostTrailPoints.length = 0;
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.22;
+
+    if (z2d.active) {
+      this.camera.position.set(stage.startPos.x + 19.5, stage.startPos.y + 3.4, stage.startPos.z - 2.6);
+      this.camera.lookAt(stage.startPos.x, stage.startPos.y + 1.85, stage.startPos.z - 3.2);
+    }
+
+    soundEngine.playPortalEnter();
+    this.spawnShockwave(this.physics.position, stage.meta.accentHex, 10);
+    this.onToast(`Кибер-Пространство ${stage.meta.code}: ${stage.meta.title}`);
+  }
+
+  public restartCyberStage(): void {
+    if (!this.activeCyberStage) return;
+    const id = this.activeCyberStage.meta.id;
+    this.enterCyberStage(id);
+  }
+
+  public exitCyberStage(restorePos = true): void {
+    if (!this.activeCyberStage) return;
+    this.activeCyberStage.dispose();
+    this.activeCyberStage = null;
+    this.currentIn2D = false;
+    this.physics.set2DMode(false, 0);
+    this.waterBreath = this.maxWaterBreath;
+    this.wasInWater = false;
+    this.wasWaterSkimming = false;
+
+    this.world.kronosGroup.visible = true;
+    this.oceanMesh.visible = true;
+    this.ambientParticles.visible = true;
+    this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00048 + this.weatherBlend.overcast * 0.0008);
+    this.updateWeatherSystem(0.016);
+
+    this.physics.setTerrainSamplers(
+      false,
+      (x, z) => renderedGroundHeightAt(x, z),
+      (x, z, t) => renderedGroundNormalAt(x, z, t)
+    );
+    this.boostTrailPoints.length = 0;
+
+    if (restorePos) {
+      this.physics.resetPosition(this.returnKronosPos.x, this.returnKronosPos.z, this.returnKronosYaw);
+      this.cameraYaw = this.returnKronosYaw + Math.PI;
+    }
+  }
+
+  private worldNormalFallback(x: number, z: number, target = new THREE.Vector3()): THREE.Vector3 {
+    return renderedGroundNormalAt(x, z, target);
+  }
+
+  private spawnShockwave(pos: THREE.Vector3, colorHex: number, maxScale = 7): void {
+    const mesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.9, 0.08, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    mesh.position.copy(pos);
+    mesh.position.y += 0.9;
+    mesh.lookAt(
+      pos.x + Math.sin(this.physics.facingYaw),
+      pos.y + 0.9,
+      pos.z + Math.cos(this.physics.facingYaw)
+    );
+    this.scene.add(mesh);
+    this.shockwaves.push({ mesh, age: 0, maxAge: 0.42, maxScale });
+  }
+
+  private handleCyloop = (ev: CyloopEvent) => {
+    this.spawnShockwave(ev.center, 0x00f2ff, ev.radius * 1.4);
+    this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 32);
+    this.rings += 5;
+    this.score += 250;
+
+    const enemies = this.activeCyberStage ? this.activeCyberStage.enemies : this.world.enemies;
+    let brokeShield = false;
+    for (const enemy of enemies) {
+      if (!enemy.alive) continue;
+      if (enemy.position.distanceTo(ev.center) <= ev.radius + enemy.radius) {
+        if (enemy.shielded) {
+          enemy.shielded = false;
+          brokeShield = true;
+          const bubble = enemy.mesh.getObjectByName('shieldBubble');
+          if (bubble) bubble.visible = false;
+          this.onToast('Силовой щит Стража разрушен Циклопом!');
+        }
+        enemy.stunTimer = 4.0;
+        enemy.hp -= 15;
+        if (enemy.hp <= 0) {
+          this.defeatEnemy(enemy);
+        }
+      }
+    }
+
+    if (!this.activeCyberStage) {
+      // Awakening Altar Cyloop resonance
+      if (!this.altarCyloopDone && Math.hypot(ev.center.x, ev.center.z - 48) <= ev.radius + 5.0) {
+        this.altarCyloopDone = true;
+        this.rings += 15;
+        this.score += 500;
+        this.physics.boostEnergy = 100;
+        this.spawnShockwave(new THREE.Vector3(0, groundHeightAt(0, 48), 48), 0x10ff68, 12);
+        this.onToast('Алтарь Пробуждения отозвался! +15 Колец и 100% Ускорения!');
+      }
+
+      // Citadel Resonance Beacons ([-12, -118], [0, -112], [12, -118])
+      const beacons: Array<[string, number, number]> = [
+        ['citadel_beacon_0', -12, -118],
+        ['citadel_beacon_1', 0, -112],
+        ['citadel_beacon_2', 12, -118],
+      ];
+      for (const [bId, bx, bz] of beacons) {
+        if (!this.activatedBeacons.has(bId) && Math.hypot(ev.center.x - bx, ev.center.z - bz) <= ev.radius + 5.2) {
+          this.activatedBeacons.add(bId);
+          this.rings += 10;
+          this.score += 450;
+          this.spawnShockwave(new THREE.Vector3(bx, groundHeightAt(bx, bz), bz), 0xffd700, 9);
+          this.onToast(`Маяк Цитадели активирован (${this.activatedBeacons.size}/3)! +10 Колец`);
+        }
+      }
+
+      // Ancient Cyloop Obelisks Quest (0/4)
+      for (const ob of this.world.cyloopObelisks) {
+        if (!ob.activated && Math.hypot(ev.center.x - ob.position.x, ev.center.z - ob.position.z) <= ev.radius + 4.8) {
+          ob.activated = true;
+          this.activatedObelisks++;
+          const cMat = ob.crystalMesh.material as THREE.MeshStandardMaterial;
+          cMat.color.setHex(0xffd700);
+          cMat.emissive.setHex(0xf59e0b);
+          this.rings += 20;
+          this.score += 600;
+          this.physics.boostEnergy = 100;
+          this.spawnShockwave(ob.position, 0xffd700, 10);
+          soundEngine.playCyloopSuccess();
+          if (this.activatedObelisks >= this.world.cyloopObelisks.length) {
+            this.rings += 50;
+            this.score += 2000;
+            this.onToast('Все 4 Древних Обелиска активированы! Бонус: +50 Колец и +2000 очков!');
+          } else {
+            this.onToast(`${ob.name} активирован (${this.activatedObelisks}/4)! +20 Колец`);
+          }
+        }
+      }
+    }
+
+    if (brokeShield) {
+      this.score += 400;
+    } else {
+      this.onToast('Циклоп замкнут! +5 Колец и +32% Ускорения');
+    }
+  };
+
+  private handleBoostTrigger = (isAir: boolean) => {
+    const col = this.physics.isSuperForm ? 0xffd700 : 0x00e5ff;
+    this.spawnShockwave(this.physics.position, col, isAir ? 5.5 : 4.2);
+    this.spawnVfxBurst(
+      this.physics.position.x,
+      this.physics.position.y + 0.8,
+      this.physics.position.z,
+      isAir ? 14 : 10,
+      col,
+      9,
+      1.15
+    );
+    if (isAir) {
+      this.cameraShake = Math.max(this.cameraShake, 0.25);
+    }
+  };
+
+  private handleHomingImpact = (enemy: EnemyEntity) => {
+    this.cameraShake = 0.42;
+    this.spawnShockwave(enemy.position, 0xff5522, 4.5);
+    this.spawnVfxBurst(enemy.position.x, enemy.position.y + 1.0, enemy.position.z, 18, 0xff6b2b, 12, 1.35);
+
+    if (enemy.kind === 'titan') {
+      if (!this.physics.isSuperForm) {
+        this.onToast('Щит Колосса «Гиганто» непробиваем! Собери 7 Изумрудов или нажми [T] для Супер-Формы!');
+        const away = this.physics.position.clone().sub(enemy.position).setY(0).normalize();
+        this.physics.velocity.set(away.x * 22, 16, away.z * 22);
+        return;
+      }
+
+      if (enemy.shielded) {
+        enemy.shielded = false;
+        const shieldMesh = enemy.mesh.getObjectByName('titanShieldMesh');
+        if (shieldMesh) shieldMesh.visible = false;
+        enemy.stunTimer = 1.6;
+        enemy.hp -= 50;
+        enemy.hitFlash = 0.3;
+        this.cameraShake = 0.85;
+        this.spawnShockwave(enemy.position, 0xffd700, 18);
+        this.spawnVfxBurst(enemy.position.x, enemy.position.y + 14, enemy.position.z, 36, 0xffd700, 20, 1.8);
+        this.score += 1000;
+        this.onToast('СУПЕР-УДАР! Рунический щит Колосса «Гиганто» РАЗБИТ!');
+        if (enemy.hp <= 0) this.defeatEnemy(enemy);
+        return;
+      }
+
+      const superDmg = 55;
+      enemy.hp -= superDmg;
+      enemy.hitFlash = 0.26;
+      this.comboCount++;
+      this.comboTimer = 3.5;
+      this.score += 320 * this.comboCount;
+      this.spawnShockwave(enemy.position, 0xffd700, 10);
+
+      if (enemy.hp < 250 && !this.titanPhase2Announced && enemy.hp > 0) {
+        this.titanPhase2Announced = true;
+        enemy.phase = 2;
+        this.onToast('ФАЗА II: КОЛОСС «ГИГАНТО» В ЯРОСТИ! Берегись лазерной развёртки!');
+      }
+      if (enemy.hp <= 0) {
+        this.defeatEnemy(enemy);
+      }
+      return;
+    }
+
+    if (enemy.shielded) {
+      this.onToast('Броня отразила удар! Очерти круг Циклопом [E] вокруг Стража!');
+      this.physics.velocity.set(-Math.sin(this.physics.facingYaw) * 14, 14, -Math.cos(this.physics.facingYaw) * 14);
+      return;
+    }
+
+    const dmg = this.physics.isSuperForm ? 45 : 20;
+    enemy.hp -= dmg;
+    enemy.hitFlash = 0.22;
+    this.comboCount++;
+    this.comboTimer = 3.5;
+    this.score += 150 * this.comboCount;
+
+    if (enemy.hp <= 0) {
+      this.defeatEnemy(enemy);
+    }
+  };
+
+  private defeatEnemy(enemy: EnemyEntity): void {
+    enemy.alive = false;
+    enemy.mesh.visible = false;
+    this.spawnShockwave(enemy.position, 0xffaa00, enemy.kind === 'titan' ? 22 : 6);
+    this.spawnVfxBurst(
+      enemy.position.x,
+      enemy.position.y + 1.4,
+      enemy.position.z,
+      enemy.kind === 'titan' ? 40 : 20,
+      0xffaa00,
+      enemy.kind === 'titan' ? 20 : 11,
+      1.6
+    );
+    this.rings += enemy.kind === 'titan' ? 35 : 8;
+    this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 35);
+    this.score += enemy.kind === 'titan' ? 5000 : 500;
+
+    if (!this.activeCyberStage && this.world.patrolEnemyIds.includes(enemy.id) && !this.defeatedPatrolSet.has(enemy.id)) {
+      this.defeatedPatrolSet.add(enemy.id);
+      const count = this.defeatedPatrolSet.size;
+      if (count >= this.world.patrolEnemyIds.length) {
+        this.rings += 40;
+        this.score += 2500;
+        this.onToast('Патруль стражей зачищен (5/5)! Бонус: +40 Колец и +2500 очков!');
+      } else {
+        this.onToast(`Патрульный робот уничтожен (${count}/5)!`);
+      }
+    }
+
+    if (enemy.kind === 'shield_guardian' && this.chapterIndex === 1) {
+      this.advanceChapter(2, 'Бронированный Страж повержен! Собери оставшиеся Изумруды Хаоса.');
+    } else if (enemy.kind === 'titan') {
+      for (const ch of this.chapters) ch.completed = true;
+      this.chapterIndex = this.chapters.length - 1;
+      this.onToast('КОЛОСС «ГИГАНТО» ПОВЕРЖЕН! Остров Кронос спасён!');
+      this.onVictory();
+    }
+  }
+
+  private advanceChapter(nextIdx: number, toastMsg: string): void {
+    for (let i = 0; i < nextIdx; i++) {
+      if (this.chapters[i]) this.chapters[i].completed = true;
+    }
+    if (nextIdx > this.chapterIndex && nextIdx < this.chapters.length) {
+      this.chapterIndex = nextIdx;
+      this.onToast(toastMsg);
+    }
+  }
+
+  private updateInteractionsAndWorld(dt: number): { interactPrompt: string | null } {
+    const pPos = this.physics.position;
+    const cyber = this.activeCyberStage;
+
+    const activeRings = cyber ? cyber.rings : this.world.rings;
+    const activeProps = cyber ? cyber.dynamicProps : this.world.dynamicProps;
+    const activeSprings = cyber ? cyber.springs : this.world.springs;
+    const activeDashRings = cyber ? cyber.dashRings : this.world.dashRings;
+    const activeBoostPads = cyber ? cyber.boostPads : this.world.boostPads;
+    const activeEnemies = cyber ? cyber.enemies : this.world.enemies;
+
+    // 1. Collect Golden Rings (larger magnet radius when Boosting or Super!)
+    const magnetRad = this.physics.isSuperForm ? 7.5 : this.physics.isBoosting ? 4.4 : 2.3;
+    for (const r of activeRings) {
+      if (r.collected) continue;
+      if (r.position.distanceToSquared(pPos) <= magnetRad * magnetRad) {
+        r.collected = true;
+        r.respawnTimer = cyber ? 9999 : 45;
+        this.rings += 1;
+        this.score += 25;
+        this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 4.5);
+        soundEngine.playRing();
+      }
+    }
+
+    // 1b. Cyber Space 2D/3D Switching, Red Star Rings, Checkpoints, Void Fall & Goal Ring
+    if (cyber) {
+      this.cyberTimer += dt;
+      this.waterBreath = this.maxWaterBreath;
+      this.wasInWater = false;
+
+      const z2d = cyber.is2DAt(pPos.z);
+      if (z2d.active !== this.currentIn2D) {
+        this.currentIn2D = z2d.active;
+        this.physics.set2DMode(z2d.active, z2d.laneX);
+        if (cyber.meta.projection === 'hybrid') {
+          this.onToast(z2d.active ? 'Переключение в 2D-проекцию!' : 'Переключение в 3D-проекцию!');
+        }
+      }
+
+      // Advance checkpoint when Sonic passes checkpoint Z forward (-Z)
+      for (let i = this.cyberCheckpointIdx + 1; i < cyber.checkpoints.length; i++) {
+        if (pPos.z <= cyber.checkpoints[i].z + 4 && Math.abs(pPos.y - cyber.checkpoints[i].y) < 12) {
+          this.cyberCheckpointIdx = i;
+        }
+      }
+
+      // Red Star Rings
+      let collectedCount = 0;
+      for (const rr of cyber.redRings) {
+        if (rr.collected) {
+          collectedCount++;
+          continue;
+        }
+        if (rr.position.distanceTo(pPos) < 2.8) {
+          rr.collected = true;
+          rr.mesh.visible = false;
+          collectedCount++;
+          this.score += 500;
+          this.physics.boostEnergy = 100;
+          soundEngine.playRedRing();
+          this.spawnShockwave(rr.position, 0xff2244, 6.5);
+          this.spawnVfxBurst(rr.position.x, rr.position.y, rr.position.z, 20, 0xff2244, 10, 1.3);
+          this.onToast(`Красное Звёздное Кольцо ${collectedCount}/5!`);
+        }
+      }
+
+      // Void fall respawn at latest checkpoint
+      if (pPos.y < -20) {
+        const cp = cyber.checkpoints[this.cyberCheckpointIdx] || cyber.startPos;
+        const cp2d = cyber.is2DAt(cp.z);
+        this.currentIn2D = cp2d.active;
+        this.physics.set2DMode(cp2d.active, cp2d.laneX);
+        this.physics.resetPosition(cp.x, cp.z, Math.PI);
+        this.physics.position.y = cp.y + 0.5;
+        this.cameraYaw = 0;
+        soundEngine.playDamage();
+        this.onToast('Возврат к контрольной точке!');
+      }
+
+      // Goal Portal Ring completion (Strict S-Rank: fast time AND >= sRankMinRedRings Red Star Rings)
+      if (pPos.distanceTo(cyber.goalPos) < 4.6) {
+        const t = this.cyberTimer;
+        const rank: 'S' | 'A' | 'B' | 'C' =
+          t <= cyber.meta.sRankTime && collectedCount >= cyber.meta.sRankMinRedRings
+            ? 'S'
+            : t <= cyber.meta.aRankTime
+            ? 'A'
+            : t <= cyber.meta.bRankTime
+            ? 'B'
+            : 'C';
+        const rankBonus = rank === 'S' ? 2500 : rank === 'A' ? 1600 : rank === 'B' ? 1000 : 600;
+        const ringsReward = 15 + collectedCount * 5;
+        const scoreEarned = rankBonus + collectedCount * 400;
+        this.rings += ringsReward;
+        this.score += scoreEarned;
+        this.physics.boostEnergy = 100;
+
+        const portalEntry = this.world.portals.find((pt) => pt.id === cyber.meta.id);
+        if (portalEntry) portalEntry.cleared = true;
+
+        soundEngine.playStageClear();
+        this.spawnShockwave(cyber.goalPos, 0xffd700, 14);
+        this.setPaused(true, false);
+        this.onCyberStageClear?.({
+          stageId: cyber.meta.id,
+          code: cyber.meta.code,
+          title: cyber.meta.title,
+          projection: cyber.meta.projection,
+          time: t,
+          sRankTime: cyber.meta.sRankTime,
+          sRankMinRedRings: cyber.meta.sRankMinRedRings,
+          rank,
+          redRings: collectedCount,
+          totalRedRings: cyber.redRings.length,
+          ringsEarned: ringsReward,
+          scoreEarned,
+          nextStageId: cyber.meta.nextStageId,
+        });
+        this.queuedInteract = false;
+        return { interactPrompt: null };
+      }
+    } else {
+      // 1c. Water Hydroplaning (high speed), Drowning (slow walk/stop) & Dry Shoreline Tracking (Kronos Island)
+      if (
+        this.physics.grounded &&
+        !this.physics.inWater &&
+        !this.physics.waterSkimming &&
+        renderedGroundHeightAt(pPos.x, pPos.z) >= 0.35
+      ) {
+        this.lastDryPos.copy(pPos);
+      }
+
+      if (this.physics.waterSkimming && !this.wasWaterSkimming) {
+        this.wasWaterSkimming = true;
+        soundEngine.playSplash(false);
+        this.spawnVfxBurst(pPos.x, -0.25, pPos.z, 12, 0xe0f2fe, 7, 1.1);
+      } else if (!this.physics.waterSkimming) {
+        this.wasWaterSkimming = false;
+      }
+
+      if (this.physics.inWater) {
+        if (!this.wasInWater) {
+          this.wasInWater = true;
+          soundEngine.playSplash(true);
+          this.spawnVfxBurst(pPos.x, -0.25, pPos.z, 18, 0xe0f2fe, 9, 1.35);
+          this.onToast('Глубокая вода! Выбирайся на берег — воздух кончается!');
+        }
+        this.waterBreath = Math.max(0, this.waterBreath - dt);
+        this.bubbleTimer -= dt;
+        if (this.bubbleTimer <= 0) {
+          this.bubbleTimer = this.waterBreath < 4.5 ? 0.25 : 0.52;
+          soundEngine.playBubble();
+          this.spawnVfx(
+            pPos.x + (Math.random() - 0.5) * 0.4,
+            pPos.y + 1.0,
+            pPos.z + (Math.random() - 0.5) * 0.4,
+            (Math.random() - 0.5) * 0.6,
+            3.2 + Math.random() * 1.4,
+            (Math.random() - 0.5) * 0.6,
+            0xbae6fd,
+            0.75,
+            0.55
+          );
+        }
+        if (this.waterBreath > 0 && this.waterBreath < 4.5) {
+          this.drownWarnTimer -= dt;
+          if (this.drownWarnTimer <= 0) {
+            this.drownWarnTimer = 0.85;
+            soundEngine.playDrownWarning();
+          }
+        }
+        if (this.waterBreath <= 0) {
+          soundEngine.playDrown();
+          const lost = Math.min(this.rings, 15);
+          this.rings = Math.max(0, this.rings - lost);
+          this.waterBreath = this.maxWaterBreath;
+          this.wasInWater = false;
+          this.physics.inWater = false;
+          this.physics.resetPosition(this.lastDryPos.x, this.lastDryPos.z, this.physics.facingYaw);
+          this.physics.position.y = this.lastDryPos.y + 0.6;
+          this.onToast(
+            lost > 0 ? `Соник утонул! Потеряно ${lost} колец — возврат на берег.` : 'Соник утонул! Возврат на берег.'
+          );
+        }
+      } else {
+        if (this.wasInWater) {
+          soundEngine.playSplash(false);
+        }
+        this.wasInWater = false;
+        this.drownWarnTimer = 0;
+        this.waterBreath = Math.min(this.maxWaterBreath, this.waterBreath + dt * 4.5);
+      }
+
+      // 2. Collect Chaos Emeralds & Memory Tokens (Kronos Island)
+      for (const item of this.world.collectibles) {
+        if (item.collected) continue;
+        if (item.position.distanceTo(pPos) < 2.95) {
+          item.collected = true;
+          item.mesh.visible = false;
+          if (item.kind === 'emerald') {
+            this.emeralds = Math.min(7, this.emeralds + 1);
+            this.score += 1000;
+            soundEngine.playEmerald();
+            this.spawnShockwave(item.position, item.color, 9);
+            const mission = this.emeraldMissions.find((m) => m.id === item.id);
+            if (mission) mission.completed = true;
+
+            if (this.currentWorldZone === 'ares_city') {
+              if (this.emeralds >= 7) {
+                this.advanceChapter(5, 'Глава VI: Битва с Колоссом Виверн! Нажми [T] для Супер-Формы!');
+                this.onToast('ВСЕ 7 ИЗУМРУДОВ АРЕСА СОБРАНЫ! Нажми [T] для Супер-Формы и победи Виверна!');
+              } else {
+                this.onToast(`Получен ${item.label}! (${this.emeralds}/7 Изумрудов Ареса)`);
+              }
+            } else {
+              if (this.emeralds === 1) {
+                this.onToast(`Получен ${item.label} (1/7)! Осталось ещё 6 на острове Кронос.`);
+              } else if (this.emeralds === 3) {
+                this.onToast(`Собрано 3/7 Изумрудов! Сейдж наблюдает за ростом твоей энергии...`);
+              } else if (this.emeralds === 5) {
+                this.onToast(`Собрано 5/7 Изумрудов! Тейлз: «Почти у цели, ищи последние два!»`);
+              } else if (this.emeralds >= 7) {
+                this.advanceChapter(2, 'ВСЕ 7 ИЗУМРУДОВ ХАОСА СОБРАНЫ! Нажми [T], чтобы стать Супер Соником!');
+                this.onToast('ВСЕ 7 ИЗУМРУДОВ СОБРАНЫ! Нажми [T] для Супер-Формы и лети к Гиганто!');
+                const titan = this.world.enemies.find((e) => e.kind === 'titan');
+                if (titan && !titan.alive) {
+                  this.startCityTransitionCutscene();
+                }
+              } else {
+                this.onToast(`Получен ${item.label}! (${this.emeralds}/7)`);
+              }
+            }
+          } else {
+            this.memoryTokens += 1;
+            this.score += 300;
+            soundEngine.playCyloopSuccess();
+            this.onToast(`${item.label} собран! (${this.memoryTokens}/8)`);
+          }
+        }
+      }
+
+      // 3. Chapter progress checks
+      if (this.chapterIndex === 0) {
+        const mPos = new THREE.Vector3(24, groundHeightAt(24, -22) + 15.5, -22);
+        if (pPos.distanceTo(mPos) < 9.5) {
+          this.advanceChapter(1, 'Глава II: Собери все 7 Изумрудов Хаоса по острову Кронос!');
+        }
+      }
+      if (this.chapterIndex === 2 && this.physics.isSuperForm) {
+        this.advanceChapter(3, 'Глава IV: Лети к Северной Цитадели и сокруши Колосса «Гиганто»!');
+      }
+
+      // 3a. Lost Koco Rescue Quest (0/6)
+      for (const k of this.world.lostKocos) {
+        if (k.rescued) continue;
+        if (k.position.distanceTo(pPos) < 3.6) {
+          k.rescued = true;
+          k.mesh.visible = false;
+          k.beamMesh.visible = false;
+          this.rescuedKocos++;
+          this.rings += 15;
+          this.score += 450;
+          this.physics.boostEnergy = 100;
+          soundEngine.playEmerald();
+          this.spawnShockwave(k.position, 0x34d399, 7.5);
+          if (this.rescuedKocos >= this.world.lostKocos.length) {
+            this.rings += 60;
+            this.score += 3000;
+            this.onToast('Все 6 Коко спасены! Бонус: +60 Колец и +3000 очков!');
+          } else {
+            this.onToast(`${k.name} спасён (${this.rescuedKocos}/6)! +15 Колец`);
+          }
+        }
+      }
+
+      // 3b. Speed Gate Time Trial Quest (8 gates)
+      const gates = this.world.speedGates;
+      if (gates.length > 0) {
+        if (!this.raceActive) {
+          const startGate = gates[0];
+          if (startGate.position.distanceTo(pPos) < 5.0) {
+            this.raceActive = true;
+            this.raceGateIdx = 1;
+            this.raceTimeLeft = 34.0;
+            this.refreshSpeedGateVisuals();
+            soundEngine.playBoostPad();
+            this.spawnShockwave(startGate.position, 0xfbbf24, 7.0);
+            this.onToast('Гонка сквозь врата началась! Пройди 8 золотых ворот!');
+          }
+        } else {
+          this.raceTimeLeft -= dt;
+          if (this.raceTimeLeft <= 0) {
+            this.raceActive = false;
+            this.raceGateIdx = 0;
+            this.raceTimeLeft = 0;
+            this.refreshSpeedGateVisuals();
+            soundEngine.playDamage();
+            this.onToast('Время гонки вышло! Стартовые ворота ждут западнее лагеря.');
+          } else {
+            const targetGate = gates[this.raceGateIdx];
+            if (targetGate && targetGate.position.distanceTo(pPos) < 5.2) {
+              this.rings += 10;
+              this.raceTimeLeft += 3.0;
+              soundEngine.playRing();
+              this.spawnShockwave(targetGate.position, 0x22d3ee, 6.5);
+              this.raceGateIdx++;
+              if (this.raceGateIdx >= gates.length) {
+                this.raceActive = false;
+                this.raceCompleted = true;
+                this.rings += 50;
+                this.score += 2000;
+                this.physics.boostEnergy = 100;
+                soundEngine.playStageClear();
+                this.spawnShockwave(targetGate.position, 0xffd700, 12);
+                this.onToast('Гонка пройдена! +50 Колец и +2000 очков!');
+              }
+              this.refreshSpeedGateVisuals();
+            }
+          }
+        }
+      }
+    }
+
+    // 3b. Dynamic Cyber Crates Physics (push slowly OR smash at speed!)
+    for (let i = 0; i < activeProps.length; i++) {
+      const crate = activeProps[i];
+      if (crate.broken) {
+        crate.respawnTimer -= dt;
+        if (crate.respawnTimer <= 0) {
+          crate.broken = false;
+          crate.position.copy(crate.homePos);
+          crate.velocity.set(0, 0, 0);
+          crate.rotVel.set(0, 0, 0);
+          crate.mesh.position.copy(crate.position);
+          crate.mesh.rotation.set(0, 0, 0);
+          crate.mesh.visible = true;
+        }
+        continue;
+      }
+
+      const dx = crate.position.x - pPos.x;
+      const dz = crate.position.z - pPos.z;
+      const distSq = dx * dx + dz * dz;
+      const minDist = crate.radius + 0.72;
+      const dy = Math.abs(crate.position.y - 0.65 - pPos.y);
+
+      if (distSq < minDist * minDist && dy < 1.75) {
+        const fastSmash =
+          this.physics.isBoosting ||
+          this.physics.airBoostTimer > 0 ||
+          this.physics.homingTimer > 0 ||
+          this.physics.isSuperForm ||
+          this.physics.speed > 13;
+
+        if (fastSmash) {
+          crate.broken = true;
+          crate.respawnTimer = cyber ? 9999 : 28;
+          crate.mesh.visible = false;
+          this.rings += 2;
+          this.score += 75;
+          this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 8);
+          soundEngine.playHomingHit();
+          this.cameraShake = Math.max(this.cameraShake, 0.16);
+          this.spawnShockwave(crate.position, 0x38bdf8, 3.2);
+          this.spawnVfxBurst(crate.position.x, crate.position.y, crate.position.z, 18, 0x38bdf8, 11, 1.35);
+          this.spawnVfxBurst(crate.position.x, crate.position.y, crate.position.z, 8, 0xfacc15, 9, 1.1);
+          continue;
+        } else {
+          const d = Math.sqrt(distSq) || 0.001;
+          const nx = dx / d;
+          const nz = dz / d;
+          const pushOut = minDist - d;
+          crate.position.x += nx * pushOut * 0.65;
+          crate.position.z += nz * pushOut * 0.65;
+          this.physics.position.x -= nx * pushOut * 0.35;
+          this.physics.position.z -= nz * pushOut * 0.35;
+          crate.velocity.x += nx * (9 + this.physics.speed * 0.6);
+          crate.velocity.z += nz * (9 + this.physics.speed * 0.6);
+          crate.velocity.y = Math.max(crate.velocity.y, 4.2);
+          crate.rotVel.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+        }
+      }
+
+      const crateFloorSampler = cyber
+        ? cyber.floorHeightAt(crate.position.x, crate.position.z, crate.position.y)
+        : groundHeightAt(crate.position.x, crate.position.z);
+      if (crate.velocity.lengthSq() > 0.01 || crate.position.y > crateFloorSampler + 0.66) {
+        crate.velocity.y -= 32 * dt;
+        crate.position.addScaledVector(crate.velocity, dt);
+        const floorY = (cyber
+          ? cyber.floorHeightAt(crate.position.x, crate.position.z, crate.position.y)
+          : groundHeightAt(crate.position.x, crate.position.z)) + 0.65;
+        if (crate.position.y <= floorY) {
+          crate.position.y = floorY;
+          if (crate.velocity.y < -3) {
+            crate.velocity.y = -crate.velocity.y * 0.32;
+          } else {
+            crate.velocity.y = 0;
+          }
+          const damp = Math.exp(-8 * dt);
+          crate.velocity.x *= damp;
+          crate.velocity.z *= damp;
+          crate.rotVel.multiplyScalar(damp);
+        }
+        crate.mesh.position.copy(crate.position);
+        crate.mesh.rotation.x += crate.rotVel.x * dt;
+        crate.mesh.rotation.y += crate.rotVel.y * dt;
+        crate.mesh.rotation.z += crate.rotVel.z * dt;
+      }
+    }
+
+    // 4. Springs, Dash Rings & Boost Pads
+    for (const sp of activeSprings) {
+      const horizDist = Math.hypot(pPos.x - sp.position.x, pPos.z - sp.position.z);
+      const dy = pPos.y - sp.position.y;
+      if (sp.cooldown <= 0 && horizDist < 2.45 && dy > -1.4 && dy < 2.5) {
+        sp.cooldown = 0.35;
+        this.physics.triggerSpringLaunch(sp.impulse, sp.position);
+        this.spawnShockwave(sp.position, 0xff2a3a, 4.5);
+        this.spawnVfxBurst(sp.position.x, sp.position.y + 0.4, sp.position.z, 12, 0xff4455, 8, 1.0);
+        soundEngine.playSpring();
+      }
+    }
+
+    for (const dr of activeDashRings) {
+      if (dr.cooldown <= 0 && dr.position.distanceTo(pPos) < 2.95) {
+        dr.cooldown = 0.4;
+        this.physics.activeWall = null;
+        this.physics.activeRail = null;
+        this.physics.grounded = false;
+        this.physics.canAirBoost = true;
+        this.physics.velocity.copy(dr.direction).multiplyScalar(dr.speed);
+        this.physics.facingYaw = Math.atan2(dr.direction.x, dr.direction.z);
+        this.spawnShockwave(dr.position, 0xffaa00, 5.2);
+        soundEngine.playBoost(true);
+      }
+    }
+
+    for (const bp of activeBoostPads) {
+      if (bp.cooldown <= 0 && bp.position.distanceTo(pPos) < 2.8) {
+        bp.cooldown = 0.35;
+        this.physics.activeWall = null;
+        this.physics.activeRail = null;
+        this.physics.velocity.x = bp.direction.x * bp.speed;
+        this.physics.velocity.z = bp.direction.z * bp.speed;
+        this.physics.facingYaw = Math.atan2(bp.direction.x, bp.direction.z);
+        this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 24);
+        this.spawnShockwave(bp.position, 0x00f0ff, 4.6);
+        this.spawnVfxBurst(bp.position.x, bp.position.y + 0.3, bp.position.z, 12, 0x00f0ff, 9, 1.0);
+        soundEngine.playBoostPad();
+      }
+    }
+
+    // 5. Cyber Space Portals & 6. NPCs Dialogue Interaction (Kronos only)
+    let interactPrompt: string | null = null;
+    if (!cyber) {
+      for (const portal of this.world.portals) {
+        if (portal.position.distanceTo(pPos) < 5.8) {
+          interactPrompt = portal.cleared
+            ? `[G] Переиграть ${portal.title}`
+            : `[G] Войти в ${portal.title}`;
+          if (this.queuedInteract) {
+            this.queuedInteract = false;
+            this.enterCyberStage(portal.id);
+            return { interactPrompt: null };
+          }
+        }
+      }
+
+      for (const npc of this.world.npcs) {
+        if (npc.position.distanceTo(pPos) < 5.2) {
+          interactPrompt = `[G] Поговорить: ${npc.name}`;
+          if (this.queuedInteract) {
+            npc.talked = true;
+            this.onDialogueTrigger(npc.dialogue);
+          }
+        }
+      }
+    }
+
+    // 7. Enemies AI & Contact Damage
+    for (const e of activeEnemies) {
+      if (!e.alive) continue;
+      if (e.hitFlash > 0) e.hitFlash -= dt;
+      if (e.stunTimer > 0) {
+        e.stunTimer -= dt;
+        continue;
+      }
+
+      if (e.kind === 'soldier') {
+        const sp = e.mesh.getObjectByName('spinner');
+        if (sp) sp.rotation.z += dt * 3.5;
+        e.mesh.position.y = e.position.y + Math.sin(this.elapsed * 3 + e.position.x) * 0.45;
+      } else if (e.kind === 'shield_guardian') {
+        const sb = e.mesh.getObjectByName('shieldBubble');
+        if (sb) {
+          sb.rotation.y += dt * 1.4;
+          sb.visible = e.shielded;
+        }
+      } else if (e.kind === 'titan') {
+        const isPhase2 = e.hp < 250;
+        e.phase = isPhase2 ? 2 : 1;
+        const lArm = e.mesh.getObjectByName('leftTitanArm');
+        const rArm = e.mesh.getObjectByName('rightTitanArm');
+        const lLeg = e.mesh.getObjectByName('leftTitanLeg');
+        const rLeg = e.mesh.getObjectByName('rightTitanLeg');
+        const head = e.mesh.getObjectByName('titanHead');
+        const laser = e.mesh.getObjectByName('titanLaserBeam');
+        const shieldMesh = e.mesh.getObjectByName('titanShieldMesh');
+        if (shieldMesh) {
+          shieldMesh.visible = e.shielded;
+          shieldMesh.rotation.y += dt * 0.45;
+        }
+        for (let pi = 0; pi < 4; pi++) {
+          const pylon = e.mesh.getObjectByName(`backPylon${pi}`);
+          if (pylon) {
+            pylon.position.y = (pi < 2 ? 32.5 : 24.0) + Math.sin(this.elapsed * (isPhase2 ? 4.2 : 2.1) + pi) * 0.85;
+          }
+        }
+
+        const dx = pPos.x - e.position.x;
+        const dz = pPos.z - e.position.z;
+        const distHoriz = Math.hypot(dx, dz);
+
+        if (distHoriz < 72) {
+          const targetAngle = Math.atan2(dx, dz);
+          const turnSpeed = e.attackState === 'sweep' ? 0.9 : e.attackState === 'laser' ? 0.55 : isPhase2 ? 2.4 : 1.7;
+          e.mesh.rotation.y +=
+            Math.atan2(Math.sin(targetAngle - e.mesh.rotation.y), Math.cos(targetAngle - e.mesh.rotation.y)) *
+            dt *
+            turnSpeed;
+
+          e.attackTimer += dt;
+          const stateDur = e.attackDuration || (isPhase2 ? 2.0 : 2.6);
+
+          if (!e.attackState || e.attackState === 'idle') {
+            if (laser) laser.visible = false;
+            if (lArm) lArm.rotation.x = Math.sin(this.elapsed * 1.8) * 0.38;
+            if (rArm) rArm.rotation.x = -Math.sin(this.elapsed * 1.8) * 0.38;
+            if (lLeg) lLeg.rotation.x = THREE.MathUtils.damp(lLeg.rotation.x, 0, 8, dt);
+            if (rLeg) rLeg.rotation.x = THREE.MathUtils.damp(rLeg.rotation.x, 0, 8, dt);
+            if (head) head.rotation.y = THREE.MathUtils.damp(head.rotation.y, 0, 6, dt);
+
+            if (e.attackTimer >= (isPhase2 ? 1.55 : 2.3)) {
+              e.attackTimer = 0;
+              const nextRoll = Math.random();
+              if (distHoriz < 30 && nextRoll < 0.52) {
+                e.attackState = 'stomp';
+                e.attackDuration = 1.35;
+              } else {
+                e.attackState = isPhase2 ? 'sweep' : 'laser';
+                e.attackDuration = isPhase2 ? 2.6 : 2.2;
+              }
+            }
+          } else if (e.attackState === 'stomp') {
+            if (laser) laser.visible = false;
+            const k = Math.min(1, e.attackTimer / stateDur);
+            const lift = k < 0.55 ? Math.sin((k / 0.55) * Math.PI * 0.5) * 0.55 : (1 - (k - 0.55) / 0.45) * 0.55;
+            if (rLeg) rLeg.rotation.x = -lift;
+            if (lArm) lArm.rotation.x = -lift * 1.3;
+            if (rArm) rArm.rotation.x = -lift * 1.3;
+
+            if (k >= 0.6 && (e.attackDuration ?? 0) > 0) {
+              e.attackDuration = -1; // impact once per stomp
+              this.cameraShake = Math.max(this.cameraShake, 0.55);
+              this.spawnShockwave(e.position, 0xff2244, 24);
+              soundEngine.playThunder();
+              if (
+                distHoriz < 27 &&
+                pPos.y - e.position.y < 3.4 &&
+                this.physics.invulnTimer <= 0 &&
+                !this.physics.isSuperForm
+              ) {
+                this.physics.invulnTimer = 1.2;
+                const lost = Math.min(this.rings, 8);
+                if (lost > 0) {
+                  this.rings -= lost;
+                  this.onToast(`Ударная волна Гиганто! Потеряно ${lost} колец!`);
+                }
+                const away = pPos.clone().sub(e.position).setY(0).normalize();
+                this.physics.velocity.set(away.x * 22, 15, away.z * 22);
+                this.physics.grounded = false;
+              }
+            }
+            if (e.attackTimer >= 1.35) {
+              e.attackTimer = 0;
+              e.attackState = 'idle';
+              e.attackDuration = 2.0;
+            }
+          } else if (e.attackState === 'laser' || e.attackState === 'sweep') {
+            const warmup = 0.65;
+            const activeBeam = e.attackTimer >= warmup;
+            if (laser) laser.visible = activeBeam;
+            if (head) {
+              head.rotation.y =
+                e.attackState === 'sweep'
+                  ? Math.sin((e.attackTimer - warmup) * 2.1) * 0.65
+                  : 0;
+              head.rotation.x = 0.28;
+            }
+            if (activeBeam && this.physics.invulnTimer <= 0 && !this.physics.isSuperForm) {
+              const totalYaw = e.mesh.rotation.y + (head ? head.rotation.y : 0);
+              const bx = Math.sin(totalYaw);
+              const bz = Math.cos(totalYaw);
+              const proj = dx * bx + dz * bz;
+              const perp = Math.abs(dx * bz - dz * bx);
+              if (proj > 4 && proj < 62 && perp < 3.0 && pPos.y < e.position.y + 32) {
+                this.physics.invulnTimer = 1.3;
+                soundEngine.playDamage();
+                this.cameraShake = 0.45;
+                const lost = Math.min(this.rings, 10);
+                if (lost > 0) {
+                  this.rings -= lost;
+                  this.onToast(`Лазер Гиганто! Потеряно ${lost} колец!`);
+                }
+                this.physics.velocity.set(-bz * 16, 12, bx * 16);
+                this.physics.grounded = false;
+              }
+            }
+            if (e.attackTimer >= stateDur) {
+              if (laser) laser.visible = false;
+              if (head) head.rotation.x = 0;
+              e.attackTimer = 0;
+              e.attackState = 'idle';
+              e.attackDuration = 2.0;
+            }
+          }
+        } else {
+          if (laser) laser.visible = false;
+          e.attackState = 'idle';
+        }
+      }
+
+      // Damage check if player collides without attacking/boosting/super
+      const distToEnemy = e.position.distanceTo(pPos);
+      if (
+        distToEnemy < e.radius + 0.65 &&
+        this.physics.invulnTimer <= 0 &&
+        this.physics.homingTimer <= 0 &&
+        !this.physics.isSuperForm &&
+        !this.physics.isBoosting
+      ) {
+        this.physics.invulnTimer = 1.4;
+        soundEngine.playDamage();
+        this.cameraShake = 0.5;
+        if (this.rings > 0) {
+          const lost = Math.min(this.rings, 10);
+          this.rings -= lost;
+          this.onToast(`Потеряно ${lost} колец!`);
+        } else {
+          this.hp = Math.max(0, this.hp - 25);
+          if (this.hp <= 0) {
+            this.hp = 100;
+            this.rings = 10;
+            if (cyber) {
+              this.restartCyberStage();
+            } else {
+              this.physics.resetPosition();
+              this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
+              this.onToast('Возрождение в лагере Кроноса');
+            }
+          }
+        }
+        const away = pPos.clone().sub(e.position).setY(0).normalize();
+        this.physics.velocity.set(away.x * 20, 13, away.z * 20);
+        this.physics.grounded = false;
+      }
+    }
+
+    if (!cyber) {
+      const boss = this.world.enemies.find((e) => e.kind === 'titan');
+      if (boss && !boss.alive) {
+        if (this.currentWorldZone === 'kronos') {
+          this.startCityTransitionCutscene();
+        } else {
+          this.onVictory();
+        }
+      }
+    }
+
+    this.queuedInteract = false;
+    return { interactPrompt };
+  }
+
+  private updateHeroVisualsAndTrails(dt: number): void {
+    const p = this.physics;
+    this.hero.root.position.copy(p.position);
+    this.hero.root.quaternion.copy(p.orientation);
+
+    // Consume hard-landing impact into squash animation + dust burst
+    if (p.justLandedImpact > 0) {
+      this.landingSquash = Math.min(1, p.justLandedImpact);
+      this.spawnVfxBurst(
+        p.position.x,
+        p.position.y + 0.15,
+        p.position.z,
+        12,
+        0xd6d3d1,
+        5 + p.justLandedImpact * 4,
+        0.95
+      );
+      if (p.justLandedImpact > 0.65) {
+        this.spawnShockwave(p.position, p.isSuperForm ? 0xffd700 : 0xa5f3fc, 3.6);
+      }
+      p.justLandedImpact = 0;
+    }
+    if (this.landingSquash > 0) {
+      this.landingSquash = Math.max(0, this.landingSquash - dt * 5.4);
+    }
+
+    const speedRatio = THREE.MathUtils.clamp(p.speed / 48, 0, 1);
+    const isBall = p.movementState === 'homing' || (p.movementState === 'air' && p.velocity.y > 3.5);
+    const isGrinding = p.movementState === 'rail_grind';
+    const isAirFalling = !isBall && !isGrinding && !p.grounded && !p.activeWall;
+
+    this.hero.spinBall.visible = isBall;
+    this.hero.headGroup.visible = !isBall;
+    this.hero.leftArm.visible = !isBall;
+    this.hero.rightArm.visible = !isBall;
+    this.hero.leftLeg.visible = !isBall;
+    this.hero.rightLeg.visible = !isBall;
+
+    // Target bone rotations for smooth procedural blending (bodyY 1.03 keeps shoe soles cleanly above ground)
+    let bodyY = 1.03;
+    let bodyRotX = 0;
+    let bodyRotY = 0;
+    let bodyRotZ = 0;
+    let headRotX = 0;
+    let headRotY = 0;
+    let lLegX = 0;
+    let rLegX = 0;
+    let lShinX = 0.14;
+    let rShinX = 0.14;
+    let lShoeX = 0;
+    let rShoeX = 0;
+    let lArmX = 0.1;
+    let rArmX = 0.1;
+    let lArmZ = -0.14;
+    let rArmZ = 0.14;
+    let lForeX = -0.38;
+    let rForeX = -0.38;
+
+    if (isBall) {
+      this.hero.spinBall.rotation.x += dt * 28;
+      this.hero.spinBall.rotation.y += dt * 7;
+      const ringA = this.hero.spinBall.getObjectByName('spinRingA');
+      const ringB = this.hero.spinBall.getObjectByName('spinRingB');
+      if (ringA) ringA.rotation.z += dt * 18;
+      if (ringB) ringB.rotation.x -= dt * 21;
+    } else if (isGrinding) {
+      // Realistic inline Soap-shoe rail grind: both boots planted inline, knees absorbing vibration, counterweight balance
+      const grindVib = Math.sin(this.elapsed * 7.2) * 0.032 + Math.sin(this.elapsed * 18.5) * 0.01;
+      const leanCarve = Math.sin(this.elapsed * 3.8);
+      const armBalance = Math.sin(this.elapsed * 5.2);
+      bodyY = (p.isBoosting ? 0.92 : 0.96) + grindVib * 0.45;
+      bodyRotY = 0.4 + leanCarve * 0.05;
+      bodyRotX = p.isBoosting ? 0.42 : 0.28;
+      bodyRotZ = leanCarve * 0.055;
+      headRotY = -bodyRotY * 0.88;
+      headRotX = -bodyRotX * 0.72;
+
+      lLegX = -0.62 - grindVib * 0.9;
+      lShinX = 0.56 + grindVib * 1.4;
+      lShoeX = -(lLegX + lShinX);
+      rLegX = 0.32 - grindVib * 0.7;
+      rShinX = 0.24 + grindVib * 1.2;
+      rShoeX = -(rLegX + rShinX);
+
+      if (p.isBoosting) {
+        lArmX = 1.08 + armBalance * 0.08;
+        rArmX = 1.08 - armBalance * 0.08;
+        lArmZ = -0.38;
+        rArmZ = 0.38;
+        lForeX = 0.16;
+        rForeX = 0.16;
+      } else {
+        lArmX = -0.26 + armBalance * 0.18;
+        rArmX = 0.62 - armBalance * 0.18;
+        lArmZ = -0.74 + leanCarve * 0.08;
+        rArmZ = 0.66 - leanCarve * 0.08;
+        lForeX = -0.44;
+        rForeX = -0.22;
+      }
+
+      // Twin-boot friction sparks streaming behind front & rear shoes along the rail
+      const fwdX = Math.sin(p.facingYaw);
+      const fwdZ = Math.cos(p.facingYaw);
+      if (Math.random() < 0.92) {
+        const footOff = Math.random() < 0.5 ? 0.18 : -0.3;
+        this.spawnVfx(
+          p.position.x + fwdX * footOff + (Math.random() - 0.5) * 0.1,
+          p.position.y + 0.05,
+          p.position.z + fwdZ * footOff + (Math.random() - 0.5) * 0.1,
+          -fwdX * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.8,
+          1.2 + Math.random() * 3.6,
+          -fwdZ * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.8,
+          Math.random() < 0.74 ? 0xfbbf24 : 0x38bdf8,
+          0.95,
+          0.25
+        );
+      }
+    } else if (isAirFalling) {
+      // Dynamic mid-air fall / air-boost stretch
+      bodyRotX = p.airBoostTimer > 0 ? 0.55 : 0.22;
+      headRotX = -bodyRotX * 0.7;
+      lLegX = -0.28 + Math.sin(this.elapsed * 10) * 0.12;
+      rLegX = 0.22 - Math.sin(this.elapsed * 10) * 0.12;
+      lShinX = 0.55;
+      rShinX = 0.35;
+      if (p.airBoostTimer > 0) {
+        lArmX = 1.22;
+        rArmX = 1.22;
+        lArmZ = -0.36;
+        rArmZ = 0.36;
+        lForeX = 0.18;
+        rForeX = 0.18;
+      } else {
+        lArmX = -0.65;
+        rArmX = -0.65;
+        lArmZ = -0.58;
+        rArmZ = 0.58;
+        lForeX = -0.3;
+        rForeX = -0.3;
+      }
+    } else if (p.isSkidding) {
+      // Sharp braking heel-plant skid pose + friction sparks
+      bodyY = 0.96;
+      bodyRotX = -0.26;
+      bodyRotY = 0.22;
+      headRotX = 0.18;
+      lLegX = -0.68;
+      lShinX = 0.25;
+      rLegX = 0.44;
+      rShinX = 0.72;
+      lArmX = -0.2;
+      rArmX = -0.2;
+      lArmZ = -0.82;
+      rArmZ = 0.82;
+      lForeX = -0.35;
+      rForeX = -0.35;
+
+      if (Math.random() < 0.85) {
+        this.spawnVfx(
+          p.position.x + (Math.random() - 0.5) * 0.4,
+          p.position.y + 0.1,
+          p.position.z + (Math.random() - 0.5) * 0.4,
+          (Math.random() - 0.5) * 5,
+          2 + Math.random() * 3,
+          (Math.random() - 0.5) * 5,
+          Math.random() < 0.5 ? 0xfef08a : 0x38bdf8,
+          0.95,
+          0.28
+        );
+      }
+    } else if (p.speed > 1.2) {
+      // Fluid Run -> Full Supersonic Aero Sprint cycle (phase-integrated so speed changes never jitter!)
+      this.runPhase += dt * (7.5 + speedRatio * 18.5);
+      const s = Math.sin(this.runPhase);
+      const c = Math.cos(this.runPhase);
+      const stride = 0.58 + speedRatio * 0.66;
+      const sprintBlend = THREE.MathUtils.smoothstep(p.speed, 7.5, 16.5);
+
+      // Footstep grass/dust puff OR water hydroplane spray when stride crosses peak
+      const footSign = s >= 0 ? 1 : -1;
+      if ((p.grounded || p.activeWall) && footSign !== this.prevFootSign) {
+        this.prevFootSign = footSign;
+        if (p.speed > 5) {
+          this.spawnVfx(
+            p.position.x + (Math.random() - 0.5) * 0.3,
+            p.position.y + (p.waterSkimming ? 0.06 : 0.12),
+            p.position.z + (Math.random() - 0.5) * 0.3,
+            (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
+            (p.waterSkimming ? 2.4 : 1.4) + Math.random() * 1.8,
+            (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
+            p.waterSkimming ? 0xe0f2fe : p.activeWall ? 0x22e8ff : p.isBoosting ? 0x38bdf8 : 0xbef264,
+            (p.waterSkimming ? 0.95 : 0.72) + speedRatio * 0.4,
+            0.34
+          );
+        }
+      }
+      if (p.waterSkimming && Math.random() < 0.78) {
+        this.spawnVfx(
+          p.position.x + (Math.random() - 0.5) * 0.55,
+          -0.22,
+          p.position.z + (Math.random() - 0.5) * 0.55,
+          -p.velocity.x * 0.14 + (Math.random() - 0.5) * 3.8,
+          1.8 + Math.random() * 2.8,
+          -p.velocity.z * 0.14 + (Math.random() - 0.5) * 3.8,
+          0xe0f2fe,
+          0.9 + Math.random() * 0.45,
+          0.32
+        );
+      }
+
+      // Vertical bounce + athletic hip counter-twist synced to strides
+      bodyY = 1.03 + Math.abs(c) * (0.06 + speedRatio * 0.05) - speedRatio * 0.04;
+      bodyRotX = 0.14 + speedRatio * 0.44;
+      bodyRotY = c * 0.14 * THREE.MathUtils.clamp(p.speed / 26, 0.35, 1);
+      bodyRotZ = s * 0.045;
+      headRotX = -bodyRotX * 0.78;
+      headRotY = -bodyRotY * 0.65;
+
+      // Athletic leg swing + crisp knee fold on back-kick recovery
+      lLegX = s * stride;
+      rLegX = -s * stride;
+      lShinX = THREE.MathUtils.clamp(-c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
+      rShinX = THREE.MathUtils.clamp(c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
+      lShoeX = c * 0.32;
+      rShoeX = -c * 0.32;
+
+      // Smooth arm transition from slow jog pump -> iconic Sonic swept-back Aero Sprint (+X rotates arms behind -Z)
+      const jogArmL = -s * 0.72;
+      const jogArmR = s * 0.72;
+      const aeroBase = 1.16 + speedRatio * 0.26;
+      const lAeroArm = aeroBase + s * 0.09;
+      const rAeroArm = aeroBase - s * 0.09;
+      lArmX = THREE.MathUtils.lerp(jogArmL, lAeroArm, sprintBlend);
+      rArmX = THREE.MathUtils.lerp(jogArmR, rAeroArm, sprintBlend);
+      lArmZ = THREE.MathUtils.lerp(-0.18, -0.34 - speedRatio * 0.08, sprintBlend);
+      rArmZ = THREE.MathUtils.lerp(0.18, 0.34 + speedRatio * 0.08, sprintBlend);
+      lForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
+      rForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
+    } else {
+      // Idle relaxed breathing & subtle weight shift
+      const breath = Math.sin(this.elapsed * 2.4);
+      bodyY = 1.03 + breath * 0.018;
+      bodyRotX = 0.03;
+      headRotY = Math.sin(this.elapsed * 0.9) * 0.1;
+      headRotX = breath * 0.03;
+      lLegX = -0.06;
+      rLegX = 0.06;
+      lShinX = 0.16;
+      rShinX = 0.12;
+      lArmX = 0.08 + breath * 0.04;
+      rArmX = 0.08 - breath * 0.04;
+      lForeX = -0.42;
+      rForeX = -0.42;
+    }
+
+    // Apply landing crouch compression & clamp so shoe soles never clip beneath terrain
+    if (this.landingSquash > 0 && !isBall) {
+      bodyY -= this.landingSquash * 0.16;
+      bodyRotX += this.landingSquash * 0.2;
+      lShinX += this.landingSquash * 0.62;
+      rShinX += this.landingSquash * 0.62;
+      lLegX -= this.landingSquash * 0.28;
+      rLegX -= this.landingSquash * 0.28;
+    }
+    bodyY = Math.max(isGrinding ? 0.88 : 0.95, bodyY);
+
+    const dampRate = 16;
+    this.hero.bodyGroup.position.y = THREE.MathUtils.damp(this.hero.bodyGroup.position.y, bodyY, dampRate, dt);
+    this.hero.bodyGroup.rotation.x = THREE.MathUtils.damp(this.hero.bodyGroup.rotation.x, bodyRotX, dampRate, dt);
+    this.hero.bodyGroup.rotation.y = THREE.MathUtils.damp(this.hero.bodyGroup.rotation.y, bodyRotY, dampRate, dt);
+    this.hero.bodyGroup.rotation.z = THREE.MathUtils.damp(this.hero.bodyGroup.rotation.z, bodyRotZ, dampRate, dt);
+    this.hero.headGroup.rotation.x = THREE.MathUtils.damp(this.hero.headGroup.rotation.x, headRotX, dampRate, dt);
+    this.hero.headGroup.rotation.y = THREE.MathUtils.damp(this.hero.headGroup.rotation.y, headRotY, 10, dt);
+
+    this.hero.leftLeg.rotation.x = THREE.MathUtils.damp(this.hero.leftLeg.rotation.x, lLegX, 20, dt);
+    this.hero.rightLeg.rotation.x = THREE.MathUtils.damp(this.hero.rightLeg.rotation.x, rLegX, 20, dt);
+    this.hero.leftShin.rotation.x = THREE.MathUtils.damp(this.hero.leftShin.rotation.x, lShinX, 20, dt);
+    this.hero.rightShin.rotation.x = THREE.MathUtils.damp(this.hero.rightShin.rotation.x, rShinX, 20, dt);
+    this.hero.leftShoe.rotation.x = THREE.MathUtils.damp(this.hero.leftShoe.rotation.x, lShoeX, 18, dt);
+    this.hero.rightShoe.rotation.x = THREE.MathUtils.damp(this.hero.rightShoe.rotation.x, rShoeX, 18, dt);
+
+    this.hero.leftArm.rotation.x = THREE.MathUtils.damp(this.hero.leftArm.rotation.x, lArmX, 18, dt);
+    this.hero.rightArm.rotation.x = THREE.MathUtils.damp(this.hero.rightArm.rotation.x, rArmX, 18, dt);
+    this.hero.leftArm.rotation.z = THREE.MathUtils.damp(this.hero.leftArm.rotation.z, lArmZ, 16, dt);
+    this.hero.rightArm.rotation.z = THREE.MathUtils.damp(this.hero.rightArm.rotation.z, rArmZ, 16, dt);
+    this.hero.leftForearm.rotation.x = THREE.MathUtils.damp(this.hero.leftForearm.rotation.x, lForeX, 18, dt);
+    this.hero.rightForearm.rotation.x = THREE.MathUtils.damp(this.hero.rightForearm.rotation.x, rForeX, 18, dt);
+
+    // Secondary motion: Quills & Ears subtly trail wind speed & stride
+    const windTrail = speedRatio * 0.24;
+    for (let i = 0; i < this.hero.quills.length; i++) {
+      const q = this.hero.quills[i];
+      const flutter = Math.sin(this.elapsed * (4 + speedRatio * 18) + i * 0.9) * (0.02 + speedRatio * 0.045);
+      q.mesh.rotation.x = THREE.MathUtils.damp(q.mesh.rotation.x, q.baseRotX - windTrail + flutter, 14, dt);
+    }
+    const earFlop = Math.sin(this.elapsed * 3.1) * 0.03 - speedRatio * 0.14;
+    this.hero.leftEar.rotation.x = THREE.MathUtils.damp(this.hero.leftEar.rotation.x, 0.18 + earFlop, 12, dt);
+    this.hero.rightEar.rotation.x = THREE.MathUtils.damp(this.hero.rightEar.rotation.x, 0.18 - earFlop * 0.5, 12, dt);
+
+    // Expressive Eye Animations: Blinking, Gaze Tracking, Boost Squint & Brow Furrow
+    this.blinkTimer += dt;
+    let isBlinking = false;
+    if (this.blinkTimer >= this.nextBlinkIn) {
+      if (this.blinkTimer < this.nextBlinkIn + 0.13) {
+        isBlinking = true;
+      } else {
+        this.blinkTimer = 0;
+        this.nextBlinkIn = 2.6 + Math.random() * 2.4;
+      }
+    }
+
+    const isFocused = p.isBoosting || p.airBoostTimer > 0 || p.isSuperForm || p.homingTimer > 0;
+    const isSurprised =
+      p.invulnTimer > 0.9 ||
+      (!p.grounded && p.velocity.y < -22) ||
+      (p.inWater && this.waterBreath < 4.5);
+    const targetLidScaleY = isBlinking ? 1.02 : isSurprised ? 0.01 : isFocused ? 0.18 : 0.03;
+    this.hero.leftEyelid.scale.y = THREE.MathUtils.damp(this.hero.leftEyelid.scale.y, targetLidScaleY, 26, dt);
+    this.hero.rightEyelid.scale.y = THREE.MathUtils.damp(this.hero.rightEyelid.scale.y, targetLidScaleY, 26, dt);
+
+    const targetBrowTilt = isSurprised ? -0.06 : isFocused ? 0.22 : 0.07;
+    const targetBrowY = isSurprised ? 0.285 : isFocused ? 0.238 : 0.262;
+    this.hero.leftBrow.rotation.z = THREE.MathUtils.damp(this.hero.leftBrow.rotation.z, Math.PI / 2 - targetBrowTilt, 16, dt);
+    this.hero.rightBrow.rotation.z = THREE.MathUtils.damp(this.hero.rightBrow.rotation.z, Math.PI / 2 + targetBrowTilt, 16, dt);
+    this.hero.leftBrow.position.y = THREE.MathUtils.damp(this.hero.leftBrow.position.y, targetBrowY, 16, dt);
+    this.hero.rightBrow.position.y = THREE.MathUtils.damp(this.hero.rightBrow.position.y, targetBrowY, 16, dt);
+
+    // Iris gaze tracking inside eyeball sockets (rotation around eye pivot so pupils stay inside sockets)
+    let wantLookX = THREE.MathUtils.clamp(-p.bankAngle * 0.34, -0.2, 0.2);
+    let wantLookY = THREE.MathUtils.clamp(-p.velocity.y * 0.006, -0.14, 0.14);
+    if (p.homingTarget) {
+      const dx = p.homingTarget.pos.x - p.position.x;
+      const dz = p.homingTarget.pos.z - p.position.z;
+      const ang = Math.atan2(dx, dz) - p.facingYaw;
+      wantLookX = THREE.MathUtils.clamp(Math.sin(ang) * 0.24, -0.22, 0.22);
+      wantLookY = THREE.MathUtils.clamp(-(p.homingTarget.pos.y - p.position.y) * 0.025, -0.15, 0.15);
+    }
+    this.eyeLookX = THREE.MathUtils.damp(this.eyeLookX, wantLookX, 14, dt);
+    this.eyeLookY = THREE.MathUtils.damp(this.eyeLookY, wantLookY, 14, dt);
+    this.hero.leftIris.rotation.y = 0.06 + this.eyeLookX;
+    this.hero.rightIris.rotation.y = -0.06 + this.eyeLookX;
+    this.hero.leftIris.rotation.x = this.eyeLookY;
+    this.hero.rightIris.rotation.x = this.eyeLookY;
+
+    // Boost cone, aura light & cyan/gold energy motes
+    const boostVisual = p.isBoosting || p.airBoostTimer > 0 || p.isSuperForm;
+    this.hero.boostCone.visible = p.isBoosting || p.airBoostTimer > 0;
+    if (this.hero.boostCone.visible) {
+      this.hero.boostCone.scale.setScalar(0.92 + Math.sin(this.elapsed * 40) * 0.06);
+    }
+    this.hero.auraLight.intensity = boostVisual ? (p.isSuperForm ? 2.1 : 1.35) : 0;
+
+    if ((boostVisual || p.movementState === 'wall_run') && Math.random() < 0.72) {
+      this.spawnVfx(
+        p.position.x + (Math.random() - 0.5) * 0.85,
+        p.position.y + 0.35 + Math.random() * 1.1,
+        p.position.z + (Math.random() - 0.5) * 0.85,
+        -p.velocity.x * 0.12 + (Math.random() - 0.5) * 2.5,
+        1.2 + Math.random() * 2.5,
+        -p.velocity.z * 0.12 + (Math.random() - 0.5) * 2.5,
+        p.isSuperForm ? 0xffd700 : 0x22e8ff,
+        0.75 + Math.random() * 0.45,
+        0.34
+      );
+    }
+
+    // Contact shadow grounded right below player on terrain / cyber platform
+    const gy = this.activeCyberStage
+      ? this.activeCyberStage.floorHeightAt(p.position.x, p.position.z, p.position.y)
+      : renderedGroundHeightAt(p.position.x, p.position.z);
+    const hasFloor = gy > -35;
+    const heightAboveGround = hasFloor ? Math.max(0, p.position.y - gy) : 20;
+    this.contactShadow.position.set(p.position.x, (hasFloor ? gy : p.position.y) + 0.04, p.position.z);
+    const shScale = THREE.MathUtils.clamp(1.2 - heightAboveGround * 0.06, 0.35, 1.2);
+    this.contactShadow.scale.setScalar(shScale);
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = p.activeWall || !hasFloor ? 0 : 0.52 * shScale;
+
+    // Update Cyloop Ribbon Line (Zero-GC buffer reuse)
+    if (p.cyloopPoints.length >= 2) {
+      this.cyloopLine.visible = true;
+      const posAttr = this.cyloopLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const count = Math.min(p.cyloopPoints.length, posAttr.count);
+      for (let i = 0; i < count; i++) {
+        const pt = p.cyloopPoints[i];
+        posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+      }
+      posAttr.needsUpdate = true;
+      this.cyloopLine.geometry.setDrawRange(0, count);
+    } else {
+      this.cyloopLine.visible = false;
+    }
+
+    // Update Boost Ribbon Trail (Zero-GC buffer reuse)
+    if (p.isBoosting || p.airBoostTimer > 0 || p.movementState === 'wall_run' || p.movementState === 'rail_grind') {
+      this.boostTrailPoints.push(new THREE.Vector3(p.position.x, p.position.y + 0.85, p.position.z));
+      if (this.boostTrailPoints.length > 22) this.boostTrailPoints.shift();
+    } else if (this.boostTrailPoints.length > 0) {
+      this.boostTrailPoints.shift();
+    }
+    if (this.boostTrailPoints.length >= 2) {
+      this.boostTrailLine.visible = true;
+      (this.boostTrailLine.material as THREE.LineBasicMaterial).color.setHex(
+        p.isSuperForm ? 0xffd700 : 0x22e8ff
+      );
+      const posAttr = this.boostTrailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const count = Math.min(this.boostTrailPoints.length, posAttr.count);
+      for (let i = 0; i < count; i++) {
+        const pt = this.boostTrailPoints[i];
+        posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+      }
+      posAttr.needsUpdate = true;
+      this.boostTrailLine.geometry.setDrawRange(0, count);
+    } else {
+      this.boostTrailLine.visible = false;
+    }
+
+    // Update Shockwave Rings
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.age += dt;
+      const t = sw.age / sw.maxAge;
+      if (t >= 1) {
+        this.scene.remove(sw.mesh);
+        sw.mesh.geometry.dispose();
+        (sw.mesh.material as THREE.Material).dispose();
+        this.shockwaves.splice(i, 1);
+      } else {
+        const s = 1 + t * sw.maxScale;
+        sw.mesh.scale.setScalar(s);
+        (sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      }
+    }
+
+    this.updateVfxPool(dt);
+  }
+
+  private updateCamera(dt: number): void {
+    const p = this.physics;
+    // Dynamic FOV widening with speed & Boost!
+    const targetFov =
+      p.airBoostTimer > 0 || p.isBoosting
+        ? 80
+        : 64 + THREE.MathUtils.clamp(p.speed / 32, 0, 1) * 10;
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 7, dt);
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Smoothly track character with look-ahead offset (Side-Scrolling 2D OR Chase 3D)
+    if (this.currentIn2D) {
+      const lookZ = p.velocity.z > 2.5 ? 2.5 : -3.4;
+      _camTarget.set(p.position.x, p.position.y + 1.85, p.position.z + lookZ);
+      _camDesired.set(p.position.x + 19.5, p.position.y + 3.4, p.position.z + lookZ * 0.75);
+    } else {
+      _camTarget.copy(p.position);
+      _camTarget.y += 1.65;
+
+      // Gentle auto-align behind hero when moving fast & not manually rotating camera
+      if (!this.pointerLocked && !this.isDraggingCam && p.speed > 18 && !p.activeWall) {
+        const desiredYaw = p.facingYaw + Math.PI;
+        const diff = Math.atan2(Math.sin(desiredYaw - this.cameraYaw), Math.cos(desiredYaw - this.cameraYaw));
+        this.cameraYaw += diff * (1 - Math.exp(-1.5 * dt));
+      }
+
+      const horizDist = Math.cos(this.cameraPitch) * this.cameraDist;
+      const vertDist = Math.sin(this.cameraPitch) * this.cameraDist;
+      _camDesired.set(
+        _camTarget.x + Math.sin(this.cameraYaw) * horizDist,
+        _camTarget.y + vertDist,
+        _camTarget.z + Math.cos(this.cameraYaw) * horizDist
+      );
+
+      // Prevent camera from dipping below terrain
+      if (!this.activeCyberStage) {
+        const camGround = renderedGroundHeightAt(_camDesired.x, _camDesired.z) + 1.2;
+        if (_camDesired.y < camGround) _camDesired.y = camGround;
+      }
+    }
+
+    if (this.cameraShake > 0) {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
+      _camDesired.x += (Math.random() - 0.5) * this.cameraShake;
+      _camDesired.y += (Math.random() - 0.5) * this.cameraShake;
+    }
+
+    this.camera.position.lerp(_camDesired, 1 - Math.exp(-12 * dt));
+    this.camera.lookAt(_camTarget);
+
+    // Keep DirectionalLight shadow frustum centered near player for razor-sharp shadows everywhere
+    this.sunLight.position.set(p.position.x + 55, p.position.y + 72, p.position.z - 68);
+    this.sunLight.target.position.copy(p.position);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const dt = this.lastTime ? Math.min((now - this.lastTime) / 1000, 0.05) : 0.016;
+    this.lastTime = now;
+    this.elapsed += dt;
+
+    // FPS measurement
+    this.fpsAccum += dt;
+    this.fpsFrames++;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+      this.fpsAccum = 0;
+      this.fpsFrames = 0;
+    }
+
+    // Update shader uniforms & atmospheric weather
+    this.oceanMat.uniforms.uTime.value = this.elapsed;
+    this.skyMat.uniforms.uTime.value = this.elapsed;
+    if (this.terrainMat.userData.shader) {
+      this.terrainMat.userData.shader.uniforms.uTime.value = this.elapsed;
+    }
+    if (this.ambientParticles) {
+      this.ambientParticles.rotation.y = this.elapsed * 0.012;
+    }
+    this.updateWeatherSystem(dt);
+
+    let interactPrompt: string | null = null;
+    if (this.cutsceneActive) {
+      this.updateIntroCutscene(dt);
+      this.updateHeroVisualsAndTrails(dt);
+    } else if (!this.paused) {
+      // Arrow keys orbit camera in 3D, or drive left/right in 2D Cyber stages
+      if (!this.currentIn2D) {
+        if (this.keys.has('ArrowLeft')) this.cameraYaw += 2.2 * dt;
+        if (this.keys.has('ArrowRight')) this.cameraYaw -= 2.2 * dt;
+      }
+
+      if (this.queuedSuper) {
+        this.queuedSuper = false;
+        this.triggerSuperTransformation();
+      }
+
+      const input: InputState = {
+        forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
+        backward: this.keys.has('KeyS') || this.keys.has('ArrowDown'),
+        left: this.keys.has('KeyA') || (this.currentIn2D && this.keys.has('ArrowLeft')),
+        right: this.keys.has('KeyD') || (this.currentIn2D && this.keys.has('ArrowRight')),
+        analogX: this.touchAnalogX,
+        analogY: this.touchAnalogY,
+        jumpPressed: this.queuedJump,
+        jumpHeld: this.keys.has('Space') || this.touchJumpHeld,
+        boostHeld: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoostHeld,
+        boostPressed: this.queuedBoost,
+        attackPressed: this.queuedAttack,
+        cyloopHeld: this.keys.has('KeyE') || this.keys.has('KeyC') || this.touchCyloopHeld,
+        stompPressed: this.queuedStomp,
+        superPressed: false,
+        interactPressed: this.queuedInteract,
+      };
+      this.queuedJump = false;
+      this.queuedBoost = false;
+      this.queuedAttack = false;
+      this.queuedStomp = false;
+
+      const activeVerts = this.activeCyberStage ? this.activeCyberStage.verticalSurfaces : this.world.verticalSurfaces;
+      const activeSolids = this.activeCyberStage ? this.activeCyberStage.solidColliders : this.world.solidColliders;
+      const activeRails = this.activeCyberStage ? this.activeCyberStage.grindRails : this.world.grindRails;
+      const activeEnemies = this.activeCyberStage ? this.activeCyberStage.enemies : this.world.enemies;
+
+      this.physics.update(
+        dt,
+        input,
+        this.cameraYaw,
+        activeVerts,
+        activeSolids,
+        activeRails,
+        activeEnemies,
+        this.handleCyloop,
+        this.handleBoostTrigger,
+        this.handleHomingImpact
+      );
+
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) this.comboCount = 0;
+      }
+
+      const inter = this.updateInteractionsAndWorld(dt);
+      interactPrompt = inter.interactPrompt;
+      this.updateHeroVisualsAndTrails(dt);
+      this.updateCamera(dt);
+    } else {
+      // Gentle scenic orbit on Title / Pause screens
+      const angle = this.elapsed * 0.14;
+      this.camera.position.set(
+        this.physics.position.x + Math.sin(angle) * 14,
+        this.physics.position.y + 6.5,
+        this.physics.position.z + Math.cos(angle) * 14
+      );
+      this.camera.lookAt(this.physics.position.x, this.physics.position.y + 2, this.physics.position.z - 12);
+    }
+
+    // Adaptive HD Web Audio Soundtrack Selection
+    const titan = this.world.enemies.find((e) => e.kind === 'titan');
+    const nearTitan = Boolean(
+      !this.activeCyberStage && titan && titan.alive && titan.position.distanceTo(this.physics.position) < 68
+    );
+    const speedIntensity = THREE.MathUtils.clamp(this.physics.speed / 44, 0.12, 1.0);
+    if (this.isTitleMusic) {
+      soundEngine.setMusicMode('title', 0.3);
+    } else if (this.cutsceneActive) {
+      soundEngine.setMusicMode('kronos', 0.45);
+    } else if (this.activeCyberStage) {
+      soundEngine.setMusicMode(
+        'cyberspace',
+        this.paused ? 0.35 : Math.max(0.55, speedIntensity),
+        this.activeCyberStage.meta.id
+      );
+    } else if (this.physics.isSuperForm) {
+      soundEngine.setMusicMode('super', 1.0);
+    } else if (nearTitan) {
+      soundEngine.setMusicMode('titan', this.paused ? 0.45 : 0.92);
+    } else {
+      soundEngine.setMusicMode('kronos', this.paused ? 0.18 : speedIntensity);
+    }
+
+    if (this.activeCyberStage) {
+      this.activeCyberStage.updateVisuals(this.elapsed, dt);
+    } else {
+      this.world.updateWorldVisuals(
+        this.elapsed,
+        dt,
+        this.physics.position,
+        this.weatherBlend.wind,
+        this.camera.position
+      );
+    }
+
+    // Emit HUD snapshot at ~30Hz to avoid excessive React re-renders
+    this.hudTimer += dt;
+    if (this.hudTimer >= 0.033) {
+      this.hudTimer = 0;
+      this.emitHud(interactPrompt);
+    }
+
+    if (this.isSoftwareGl || !this.composer || !this.bloomPass?.enabled) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private buildWorldQuests(): WorldQuestProgress[] {
+    const raceCurrent = this.raceCompleted ? 8 : this.raceActive ? this.raceGateIdx : 0;
+    return [
+      {
+        id: 'quest_speed_race',
+        kind: 'race',
+        title: 'Скоростные врата Запада',
+        description: 'Пройди 8 ворот на время (старт к западу от лагеря)',
+        current: raceCurrent,
+        target: this.world.speedGates.length || 8,
+        completed: this.raceCompleted,
+        reward: '+50 Колец',
+      },
+      {
+        id: 'quest_lost_koco',
+        kind: 'koco',
+        title: 'Спасение духов Коко',
+        description: 'Найди потерявшихся Коко под зелёными лучами',
+        current: this.rescuedKocos,
+        target: this.world.lostKocos.length || 6,
+        completed: this.rescuedKocos >= (this.world.lostKocos.length || 6),
+        reward: '+60 Колец',
+      },
+      {
+        id: 'quest_cyloop_obelisks',
+        kind: 'cyloop',
+        title: 'Резонанс Обелисков',
+        description: 'Очерти Циклопом [E] 4 древних каменных обелиска',
+        current: this.activatedObelisks,
+        target: this.world.cyloopObelisks.length || 4,
+        completed: this.activatedObelisks >= (this.world.cyloopObelisks.length || 4),
+        reward: '+50 Колец',
+      },
+      {
+        id: 'quest_guardian_patrol',
+        kind: 'patrol',
+        title: 'Зачистка патрулей',
+        description: 'Уничтожь 5 патрульных механизмов вокруг руин',
+        current: this.defeatedPatrolSet.size,
+        target: this.world.patrolEnemyIds.length || 5,
+        completed: this.defeatedPatrolSet.size >= (this.world.patrolEnemyIds.length || 5),
+        reward: '+40 Колец',
+      },
+    ];
+  }
+
+  private emitHud(interactPrompt: string | null): void {
+    const p = this.physics;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+
+    let homingScreenPos = { x: 0, y: 0, visible: false, label: '' };
+    if (p.homingTarget) {
+      _projVec.copy(p.homingTarget.pos).project(this.camera);
+      if (_projVec.z < 1) {
+        homingScreenPos = {
+          x: (_projVec.x * 0.5 + 0.5) * w,
+          y: (-_projVec.y * 0.5 + 0.5) * h,
+          visible: true,
+          label: p.homingTarget.label,
+        };
+      }
+    }
+
+    const titan = this.world.enemies.find((e) => e.kind === 'titan');
+    const bossActive = Boolean(!this.activeCyberStage && titan && titan.alive && titan.position.distanceTo(p.position) < 65);
+    const ch = this.chapters[this.chapterIndex] || this.chapters[0];
+    const cyber = this.activeCyberStage;
+    const redCollected = cyber ? cyber.redRings.filter((r) => r.collected).length : 0;
+
+    this.onHudUpdate({
+      speedKmh: Math.round(p.speed * 5.2),
+      maxSpeedKmh: p.isSuperForm ? 320 : 250,
+      rings: this.rings,
+      boostEnergy: Math.round(p.boostEnergy),
+      hp: this.hp,
+      maxHp: this.maxHp,
+      emeralds: this.emeralds,
+      totalEmeralds: 7,
+      emeraldMissions: this.emeraldMissions.map((m) => ({ ...m })),
+      worldQuests: this.buildWorldQuests(),
+      activeRace: this.raceActive
+        ? {
+            title: 'Скоростные врата Запада',
+            checkpoint: this.raceGateIdx,
+            total: this.world.speedGates.length || 8,
+            timeLeft: Math.max(0, this.raceTimeLeft),
+          }
+        : null,
+      memoryTokens: this.memoryTokens,
+      totalTokens: 8,
+      movementState: p.movementState,
+      isBoosting: p.isBoosting || p.airBoostTimer > 0,
+      isWallRunning: p.movementState === 'wall_run',
+      isGrinding: p.movementState === 'rail_grind',
+      isSuperForm: p.isSuperForm,
+      canTransformSuper: !p.isSuperForm,
+      hasHomingTarget: Boolean(p.homingTarget),
+      homingScreenPos,
+      interactPrompt,
+      chapterIndex: this.chapterIndex,
+      chapterTitle: ch.title,
+      chapterObjective: ch.objective,
+      bossActive,
+      bossName:
+        titan && titan.hp < 250
+          ? 'КОЛОСС «ГИГАНТО» · ФАЗА II (ЯРОСТЬ)'
+          : 'КОЛОСС «ГИГАНТО» — ТИТАН РУБЕЖА',
+      bossHp: titan ? Math.max(0, titan.hp) : 0,
+      bossMaxHp: titan ? titan.maxHp : 500,
+      bossShielded: Boolean(titan && titan.shielded),
+      bossPhase: titan && titan.hp < 250 ? 2 : 1,
+      bossAttackState: titan ? (titan.attackState || 'idle') : 'idle',
+      superFlightActive: p.isSuperForm,
+      comboCount: this.comboCount,
+      cyloopReady: p.grounded,
+      playerPos: { x: p.position.x, y: p.position.y, z: p.position.z },
+      playerYaw: p.facingYaw,
+      biomeName: cyber ? `Кибер ${cyber.meta.code}` : getBiomeName(p.position.x, p.position.z),
+      weather: this.weather,
+      fps: this.currentFps,
+      score: this.score,
+      isInWater: p.inWater,
+      waterBreath: this.waterBreath,
+      maxWaterBreath: this.maxWaterBreath,
+      cyberStage: cyber
+        ? {
+            id: cyber.meta.id,
+            code: cyber.meta.code,
+            title: cyber.meta.title,
+            projection: cyber.meta.projection,
+            in2DMode: this.currentIn2D,
+            time: this.cyberTimer,
+            sRankTime: cyber.meta.sRankTime,
+            sRankMinRedRings: cyber.meta.sRankMinRedRings,
+            redRings: redCollected,
+            totalRedRings: cyber.redRings.length,
+          }
+        : null,
+    });
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    soundEngine.init();
+    if (this.cutsceneActive || this.paused) {
+      return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+    }
+    if (!this.keys.has(e.code)) {
+      if (e.code === 'Space') this.queuedJump = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.queuedBoost = true;
+      if (e.code === 'KeyF') this.queuedAttack = true;
+      if (e.code === 'KeyQ' || e.code === 'ControlLeft') this.queuedStomp = true;
+      if (e.code === 'KeyG') this.queuedInteract = true;
+      if (e.code === 'KeyT') this.queuedSuper = true;
+      if (e.code === 'KeyV' && !this.activeCyberStage) {
+        this.cycleWeather();
+      }
+      if (e.code === 'KeyR' && this.activeCyberStage) {
+        this.restartCyberStage();
+      }
+    }
+    this.keys.add(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private tryAcquirePointerLock(): void {
+    if (this.pointerLocked || document.pointerLockElement === this.renderer.domElement) return;
+    const now = performance.now();
+    if (now - this.lastPointerLockExitAt < 1400) return;
+    try {
+      const result = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          this.lastPointerLockExitAt = performance.now();
+        });
+      }
+    } catch {
+      this.lastPointerLockExitAt = performance.now();
+    }
+  }
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (this.paused) return;
+    soundEngine.init();
+    if (e.target === this.renderer.domElement) {
+      if (e.button === 0) {
+        this.queuedAttack = true;
+        this.tryAcquirePointerLock();
+      } else if (e.button === 2) {
+        this.queuedBoost = true;
+        this.isDraggingCam = true;
+      }
+    }
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    if (e.button === 2) this.isDraggingCam = false;
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    if (this.paused) return;
+    if (this.pointerLocked || this.isDraggingCam) {
+      this.cameraYaw -= e.movementX * 0.0028;
+      this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + e.movementY * 0.0022, -0.15, 1.05);
+    }
+  };
+
+  private onPointerLockChange = () => {
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (this.pointerLocked && !locked) {
+      this.lastPointerLockExitAt = performance.now();
+    }
+    this.pointerLocked = locked;
+  };
+
+  private onPointerLockError = () => {
+    this.lastPointerLockExitAt = performance.now();
+    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+  };
+
+  public setTouchAnalog(x: number, y: number): void {
+    this.touchAnalogX = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchAnalogY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public setTouchButton(
+    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super',
+    pressed: boolean
+  ): void {
+    soundEngine.init();
+    if (action === 'jump') {
+      if (pressed && !this.touchJumpHeld) this.queuedJump = true;
+      this.touchJumpHeld = pressed;
+    } else if (action === 'boost') {
+      if (pressed && !this.touchBoostHeld) this.queuedBoost = true;
+      this.touchBoostHeld = pressed;
+    } else if (action === 'cyloop') {
+      this.touchCyloopHeld = pressed;
+    } else if (action === 'attack' && pressed) {
+      this.queuedAttack = true;
+    } else if (action === 'stomp' && pressed) {
+      this.queuedStomp = true;
+    } else if (action === 'interact' && pressed) {
+      this.queuedInteract = true;
+    } else if (action === 'super' && pressed) {
+      this.queuedSuper = true;
+    }
+  }
+
+  public rotateCameraByDelta(dx: number, dy: number): void {
+    if (this.paused) return;
+    this.cameraYaw -= dx * 0.0055;
+    this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + dy * 0.0042, -0.15, 1.05);
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    this.cameraDist = THREE.MathUtils.clamp(this.cameraDist + e.deltaY * 0.006, 5.5, 18);
+  };
+
+  private onResize = () => {
+    if (this.disposed) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.resolution.set(w, h);
+    }
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
+    this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
+    this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('resize', this.onResize);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.lastTime = 0;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
+    window.removeEventListener('resize', this.onResize);
+
+    this.scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+        else m.material?.dispose();
+      }
+    });
+    this.composer?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

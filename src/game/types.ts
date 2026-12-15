@@ -1,0 +1,307 @@
+import * as THREE from 'three';
+
+export type GraphicsQuality = 'ultra4k' | 'high' | 'performance';
+
+export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'starfall';
+
+export type GameScreen = 'title' | 'cutscene' | 'playing' | 'paused' | 'victory';
+
+export interface CutsceneSnapshot {
+  active: boolean;
+  sceneTitle: string;
+  locationLabel: string;
+  speaker: string;
+  subtitle: string;
+  progress: number; // 0..1
+}
+
+export type MovementState =
+  | 'idle'
+  | 'run'
+  | 'boost'
+  | 'air'
+  | 'air_boost'
+  | 'wall_run'
+  | 'rail_grind'
+  | 'homing'
+  | 'cyloop'
+  | 'super';
+
+export interface StoryChapter {
+  id: number;
+  title: string;
+  objective: string;
+  targetType: 'reach_monolith' | 'gather_emeralds' | 'awaken_super' | 'defeat_titan';
+  completed: boolean;
+}
+
+export interface DialogueEntry {
+  speaker: 'Соник' | 'Тейлз' | 'Сейдж' | 'Система';
+  portrait: 'hero' | 'tails' | 'sage' | 'system';
+  text: string;
+}
+
+export interface EmeraldMission {
+  id: string;
+  index: number; // 0..6
+  name: string;
+  emeraldColor: string;
+  emeraldHex: number;
+  emeraldName: string;
+  objective: string;
+  hint: string;
+  completed: boolean;
+  position: { x: number; y: number; z: number };
+}
+
+export interface WorldQuestProgress {
+  id: string;
+  kind: 'race' | 'koco' | 'patrol' | 'cyloop';
+  title: string;
+  description: string;
+  current: number;
+  target: number;
+  completed: boolean;
+  reward: string;
+}
+
+export interface HudSnapshot {
+  speedKmh: number;
+  maxSpeedKmh: number;
+  rings: number;
+  boostEnergy: number; // 0..100
+  hp: number;
+  maxHp: number;
+  emeralds: number; // 0..7
+  totalEmeralds: number;
+  emeraldMissions: EmeraldMission[];
+  worldQuests: WorldQuestProgress[];
+  activeRace: {
+    title: string;
+    checkpoint: number;
+    total: number;
+    timeLeft: number;
+  } | null;
+  memoryTokens: number; // 0..8
+  totalTokens: number;
+  movementState: MovementState;
+  isBoosting: boolean;
+  isWallRunning: boolean;
+  isGrinding: boolean;
+  isSuperForm: boolean;
+  canTransformSuper: boolean;
+  isInWater: boolean;
+  waterBreath: number;
+  maxWaterBreath: number;
+  hasHomingTarget: boolean;
+  homingScreenPos: { x: number; y: number; visible: boolean; label: string };
+  interactPrompt: string | null;
+  chapterIndex: number;
+  chapterTitle: string;
+  chapterObjective: string;
+  bossActive: boolean;
+  bossName: string;
+  bossHp: number;
+  bossMaxHp: number;
+  bossShielded: boolean;
+  bossPhase: number;
+  bossAttackState: string;
+  superFlightActive: boolean;
+  comboCount: number;
+  cyloopReady: boolean;
+  playerPos: { x: number; y: number; z: number };
+  playerYaw: number;
+  biomeName: string;
+  weather: WeatherType;
+  fps: number;
+  score: number;
+  cyberStage: {
+    id: string;
+    code: string;
+    title: string;
+    projection: '3d' | '2d' | 'hybrid';
+    in2DMode: boolean;
+    time: number;
+    sRankTime: number;
+    sRankMinRedRings: number;
+    redRings: number;
+    totalRedRings: number;
+  } | null;
+}
+
+export interface VerticalSurface {
+  id: string;
+  kind: 'box_wall' | 'cylinder_tower' | 'curved_ramp';
+  position: THREE.Vector3;
+  // For box_wall: half extents & yaw rotation
+  halfSize?: THREE.Vector3;
+  rotationY?: number;
+  // For cylinder_tower: radius and height
+  radius?: number;
+  height?: number;
+  // For curved_ramp: start pos, forward dir, width, radius, angleSpan
+  rampDir?: THREE.Vector3;
+  rampWidth?: number;
+  rampRadius?: number;
+}
+
+export interface GrindRail {
+  id: string;
+  curve: THREE.CatmullRomCurve3;
+  length: number;
+}
+
+export interface SpringPad {
+  id: string;
+  position: THREE.Vector3;
+  impulse: THREE.Vector3;
+  mesh: THREE.Group;
+  cooldown: number;
+}
+
+export interface DashRing {
+  id: string;
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  speed: number;
+  mesh: THREE.Group;
+  cooldown: number;
+}
+
+export interface CollectibleItem {
+  id: string;
+  kind: 'emerald' | 'token';
+  position: THREE.Vector3;
+  collected: boolean;
+  color: number;
+  mesh: THREE.Group;
+  label: string;
+}
+
+export interface EnemyEntity {
+  id: string;
+  kind: 'soldier' | 'shield_guardian' | 'titan';
+  position: THREE.Vector3;
+  homePosition: THREE.Vector3;
+  velocity: THREE.Vector3;
+  hp: number;
+  maxHp: number;
+  shielded: boolean;
+  alive: boolean;
+  hitFlash: number;
+  attackTimer: number;
+  stunTimer: number;
+  mesh: THREE.Group;
+  radius: number;
+  height: number;
+  phase?: number;
+  attackState?: 'idle' | 'stomp' | 'laser' | 'sweep' | 'barrage';
+  attackDuration?: number;
+}
+
+export interface NpcEntity {
+  id: string;
+  name: 'Тейлз' | 'Сейдж' | 'Коко-Старейшина';
+  portrait: 'tails' | 'sage' | 'system';
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  dialogue: DialogueEntry[];
+  talked: boolean;
+}
+
+export interface CyberPortal {
+  id: string;
+  title: string;
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  cleared: boolean;
+  rewardPosition: THREE.Vector3;
+}
+
+export interface SavedProgress {
+  rings: number;
+  emeralds: number;
+  memoryTokens: number;
+  chapterIndex: number;
+  score: number;
+  quality: GraphicsQuality;
+  muted: boolean;
+}
+
+export interface SolidCollider {
+  id: string;
+  kind: 'cylinder' | 'box';
+  x: number;
+  z: number;
+  minY: number;
+  maxY: number;
+  radius?: number;
+  halfX?: number;
+  halfZ?: number;
+  rotY?: number;
+  walkableTop?: boolean;
+}
+
+export interface DynamicProp {
+  id: string;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  radius: number;
+  broken: boolean;
+  respawnTimer: number;
+  homePos: THREE.Vector3;
+  mesh: THREE.Mesh;
+}
+
+export interface BoostPad {
+  id: string;
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  speed: number;
+  mesh: THREE.Group;
+  cooldown: number;
+}
+
+export interface CyberClearResult {
+  stageId: string;
+  code: string;
+  title: string;
+  projection: '3d' | '2d' | 'hybrid';
+  time: number;
+  sRankTime: number;
+  sRankMinRedRings: number;
+  rank: 'S' | 'A' | 'B' | 'C';
+  redRings: number;
+  totalRedRings: number;
+  ringsEarned: number;
+  scoreEarned: number;
+  nextStageId: string | null;
+}
+
+export interface SpeedGate {
+  id: string;
+  index: number;
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  ringMesh: THREE.Mesh;
+  beamMesh: THREE.Mesh;
+}
+
+export interface LostKoco {
+  id: string;
+  name: string;
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  beamMesh: THREE.Mesh;
+  rescued: boolean;
+}
+
+export interface CyloopObelisk {
+  id: string;
+  name: string;
+  position: THREE.Vector3;
+  mesh: THREE.Group;
+  crystalMesh: THREE.Mesh;
+  activated: boolean;
+}
