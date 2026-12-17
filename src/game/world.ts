@@ -21,6 +21,7 @@ import {
   createKocoModel,
   createSageModel,
   createTailsModel,
+  createWyvernModel,
 } from './characters';
 import { createGrassBladeMaterial, createTreeFoliageMaterial, ProceduralTextures } from './shaders';
 
@@ -132,22 +133,24 @@ export function groundNormalAt(x: number, z: number, target = new THREE.Vector3(
 const TERRAIN_MESH_SIZE = 3000;
 const TERRAIN_MESH_SEGS = 420;
 let renderedHeightGrid: Float32Array | null = null;
+let renderedHeightSegs = TERRAIN_MESH_SEGS;
 
 // Exact barycentric height on the rendered terrain triangles so Sonic never clips beneath concave bends
 export function renderedGroundHeightAt(x: number, z: number): number {
   if (!renderedHeightGrid) return groundHeightAt(x, z);
+  const segs = renderedHeightSegs;
   const half = TERRAIN_MESH_SIZE * 0.5;
-  const cell = TERRAIN_MESH_SIZE / TERRAIN_MESH_SEGS;
+  const cell = TERRAIN_MESH_SIZE / segs;
   const gx = (x + half) / cell;
   const gz = (z + half) / cell;
-  if (gx < 0 || gz < 0 || gx >= TERRAIN_MESH_SEGS || gz >= TERRAIN_MESH_SEGS) {
+  if (gx < 0 || gz < 0 || gx >= segs || gz >= segs) {
     return groundHeightAt(x, z);
   }
-  const ix = Math.min(TERRAIN_MESH_SEGS - 1, Math.max(0, Math.floor(gx)));
-  const iz = Math.min(TERRAIN_MESH_SEGS - 1, Math.max(0, Math.floor(gz)));
+  const ix = Math.min(segs - 1, Math.max(0, Math.floor(gx)));
+  const iz = Math.min(segs - 1, Math.max(0, Math.floor(gz)));
   const u = gx - ix;
   const v = gz - iz;
-  const stride = TERRAIN_MESH_SEGS + 1;
+  const stride = segs + 1;
   const i00 = iz * stride + ix;
   const h00 = renderedHeightGrid[i00];
   const h10 = renderedHeightGrid[i00 + 1];
@@ -170,7 +173,27 @@ export function renderedGroundNormalAt(x: number, z: number, target = new THREE.
   return target.set(hL - hR, 2 * eps, hD - hU).normalize();
 }
 
-export function getBiomeName(x: number, z: number): string {
+export function getBiomeName(
+  x: number,
+  z: number,
+  zone: 'kronos' | 'ares_city' = 'kronos'
+): string {
+  if (zone === 'ares_city') {
+    if (Math.hypot(x, z - 48) < 34) return 'Центральная Плаза Пробуждения';
+    if (Math.hypot(x, z + 165) < 58) return 'Цитадель Колосса Виверн';
+    if (Math.hypot(x - 95, z - 60) < 55) return 'Восточный Деловой Квартал';
+    if (Math.hypot(x + 100, z - 65) < 58) return 'Западные Башни и Джунгли';
+    if (Math.hypot(x - 140, z + 60) < 64) return 'Заросший Финансовый Сектор';
+    if (Math.hypot(x + 150, z + 75) < 68) return 'Разрушенная Автострада Запада';
+    if (Math.hypot(x, z + 325) < 75) return 'Северный Промышленный Парк';
+    if (Math.hypot(x, z - 265) < 72) return 'Южный Затопленный Порт';
+    if (Math.hypot(x - 260, z - 15) < 75) return 'Восточные Джунгли Мегаполиса';
+    if (Math.hypot(x + 260, z - 15) < 75) return 'Западный Каскад Небоскрёбов';
+    if (Math.hypot(x, z) > 920) return 'Разрушенное Побережье Ареса';
+    if (Math.abs(x) < 18 || Math.abs(z - 18) < 18) return 'Главный Разрушенный Проспект';
+    return 'Заросший Мегаполис Арес';
+  }
+
   if (Math.hypot(x, z + 680) < 110) return 'Северный Обсидиановый Хребет';
   if (Math.hypot(x - 620, z - 180) < 105) return 'Восточный Храм Рассвета';
   if (Math.hypot(x - 480, z + 260) < 95) return 'Солнечное Плато Ветров';
@@ -226,14 +249,16 @@ export interface WorldData {
     dt: number,
     playerPos?: THREE.Vector3,
     windStrength?: number,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    qualityScale?: number
   ) => void;
 }
 
 export function buildKronosWorld(
   scene: THREE.Scene,
   textures: ProceduralTextures,
-  terrainMaterial: THREE.MeshStandardMaterial
+  terrainMaterial: THREE.MeshStandardMaterial,
+  compactMode = false
 ): WorldData {
   const kronosGroup = new THREE.Group();
   scene.add(kronosGroup);
@@ -305,7 +330,8 @@ export function buildKronosWorld(
 
   // 1. 5x-Expanded High-Resolution Open-World Terrain Mesh (3,000m x 3,000m)
   const terrainSize = TERRAIN_MESH_SIZE;
-  const segs = TERRAIN_MESH_SEGS;
+  const segs = compactMode ? 240 : TERRAIN_MESH_SEGS;
+  renderedHeightSegs = segs;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -338,20 +364,28 @@ export function buildKronosWorld(
   terrainMesh.receiveShadow = true;
   worldScene.add(terrainMesh);
 
-  // Distant Outer Horizon Mountain Ring (scaled for 3,000m island)
+  // Distant Outer Horizon Mountain Ring (merged into single draw call)
   const horizonMat = new THREE.MeshStandardMaterial({
     color: 0x222c40,
     roughness: 0.92,
     metalness: 0.05,
   });
+  const mountainParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 36; i++) {
     const a = (i / 36) * Math.PI * 2;
+    // Leave wide northern sea bay open so the Overgrown Ruined Metropolis skyline is clearly visible in Chapter 1
+    if (Math.sin(a) < -0.38) continue;
     const dist = 1660 + (i % 4) * 145;
     const h = 155 + (i % 4) * 62;
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(185 + (i % 3) * 48, h, 7), horizonMat);
-    peak.position.set(Math.cos(a) * dist, h * 0.36 - 14, Math.sin(a) * dist);
-    peak.rotation.y = a;
-    worldScene.add(peak);
+    const peak = new THREE.ConeGeometry(185 + (i % 3) * 48, h, 7);
+    const peakNon = peak.index ? peak.toNonIndexed() : peak;
+    peakNon.rotateY(a);
+    peakNon.translate(Math.cos(a) * dist, h * 0.36 - 14, Math.sin(a) * dist);
+    mountainParts.push(peakNon);
+  }
+  const mergedMountains = mergeGeometries(mountainParts, false);
+  if (mergedMountains) {
+    worldScene.add(new THREE.Mesh(mergedMountains, horizonMat));
   }
 
   // Shared PBR Materials for Ancient Cyber Structures
@@ -1171,9 +1205,9 @@ export function buildKronosWorld(
   let pIdx = 0;
   let oIdx = 0;
   let plIdx = 0;
-  const pineTarget = 1250;
-  const oakTarget = 980;
-  const palmTarget = 670;
+  const pineTarget = compactMode ? 540 : 1250;
+  const oakTarget = compactMode ? 420 : 980;
+  const palmTarget = compactMode ? 320 : 670;
 
   for (let i = 0; i < 6500 && (pIdx < pineTarget || oIdx < oakTarget || plIdx < palmTarget); i++) {
     const angle = i * 2.39996;
@@ -1359,8 +1393,8 @@ export function buildKronosWorld(
   };
 
   const grassBladeMat = createGrassBladeMaterial();
-  const tuftGeo = buildRealisticGrassTuft(5, 0.48, 1.05, false);
-  const reedGeo = buildRealisticGrassTuft(3, 1.1, 1.62, true);
+  const tuftGeo = buildRealisticGrassTuft(compactMode ? 3 : 5, 0.48, 1.05, false);
+  const reedGeo = buildRealisticGrassTuft(compactMode ? 2 : 3, 1.1, 1.62, true);
   const fernGeo = buildFernClusterGeo();
 
   const grassChunks: VegChunk[] = [];
@@ -1384,7 +1418,7 @@ export function buildKronosWorld(
   );
 
   const grassCol = new THREE.Color();
-  const grassTarget = 145000;
+  const grassTarget = compactMode ? 46000 : 145000;
   let gPlaced = 0;
   for (let i = 0; i < 290000 && gPlaced < grassTarget; i++) {
     const a = i * 2.39996;
@@ -1411,7 +1445,7 @@ export function buildKronosWorld(
     gPlaced++;
   }
 
-  const reedTarget = 20000;
+  const reedTarget = compactMode ? 6500 : 20000;
   let rdPlaced = 0;
   for (let i = 0; i < 45000 && rdPlaced < reedTarget; i++) {
     const a = i * 2.137;
@@ -1437,7 +1471,7 @@ export function buildKronosWorld(
     rdPlaced++;
   }
 
-  const fernTarget = 6500;
+  const fernTarget = compactMode ? 2400 : 6500;
   let fnPlaced = 0;
   for (let i = 0; i < 16000 && fnPlaced < fernTarget; i++) {
     const a = i * 2.618;
@@ -1467,7 +1501,7 @@ export function buildKronosWorld(
   const flowerMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
   const flowerPalette = [0xfacc15, 0xf472b6, 0xf8fafc, 0x38bdf8];
   const flowerCol = new THREE.Color();
-  const flowerTarget = 4800;
+  const flowerTarget = compactMode ? 1800 : 4800;
   let flPlaced = 0;
   for (let i = 0; i < 12000 && flPlaced < flowerTarget; i++) {
     const a = i * 1.91;
@@ -1527,8 +1561,8 @@ export function buildKronosWorld(
     }
   }
 
-  // Instanced Solid Starfall Crystals (720 shards across 5x island)
-  const crystalCount = 720;
+  // Instanced Solid Starfall Crystals
+  const crystalCount = compactMode ? 320 : 720;
   const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
   crystalGeo.scale(0.65, 2.2, 0.65);
   crystalGeo.translate(0, 0.9, 0);
@@ -1564,11 +1598,11 @@ export function buildKronosWorld(
   crystalInst.computeBoundingSphere();
   worldScene.add(crystalInst);
 
-  // Instanced Solid Weathered Boulders (620 boulders across 5x island)
-  const rockCount = 620;
+  // Instanced Solid Weathered Boulders
+  const rockCount = compactMode ? 280 : 620;
   const rockGeo = new THREE.DodecahedronGeometry(1.65, 0);
   const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, rockCount);
-  rockInst.castShadow = true;
+  rockInst.castShadow = !compactMode;
   rockInst.receiveShadow = true;
   let rIdx = 0;
   for (let i = 0; i < 1500 && rIdx < rockCount; i++) {
@@ -2350,14 +2384,26 @@ export function buildKronosWorld(
     });
   });
 
-  // Per-frame animated world visuals (0 GC allocations)
-  const dummyRing = new THREE.Object3D();
+  // Per-frame animated world visuals (0 GC allocations & distance-culled ring matrices)
+  let ringsBootstrapped = false;
+  const cachedSubParts = new Map<THREE.Object3D, THREE.Object3D | null>();
+  const getCachedPart = (parent: THREE.Object3D, name: string): THREE.Object3D | null => {
+    let found = cachedSubParts.get(parent);
+    if (found === undefined) {
+      found = parent.getObjectByName(name) ?? null;
+      cachedSubParts.set(parent, found);
+    }
+    return found;
+  };
+  let cachedSageRing2: THREE.Object3D | null | undefined = undefined;
+
   const updateWorldVisuals = (
     time: number,
     dt: number,
     playerPos?: THREE.Vector3,
     windStrength = 1.0,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    qualityScale = 1.0
   ) => {
     if (grassBladeMat.userData.shader) {
       grassBladeMat.userData.shader.uniforms.uTime.value = time;
@@ -2367,7 +2413,9 @@ export function buildKronosWorld(
       }
     }
     if (playerPos || cameraPos) {
-      const grassMaxDistSq = 285 * 285;
+      const qScale = THREE.MathUtils.clamp(qualityScale, 0.35, 1.0);
+      const grassDist = (compactMode ? 175 : 285) * qScale;
+      const grassMaxDistSq = grassDist * grassDist;
       for (let i = 0; i < grassChunks.length; i++) {
         const ch = grassChunks[i];
         let vis = false;
@@ -2384,7 +2432,8 @@ export function buildKronosWorld(
         ch.mesh.visible = vis;
       }
 
-      const treeMaxDistSq = 820 * 820;
+      const treeDist = (compactMode ? 650 : 820) * THREE.MathUtils.lerp(0.55, 1.0, (qScale - 0.35) / 0.65);
+      const treeMaxDistSq = treeDist * treeDist;
       for (let i = 0; i < treeChunks.length; i++) {
         const ch = treeChunks[i];
         let vis = false;
@@ -2406,22 +2455,66 @@ export function buildKronosWorld(
       foliageMat.userData.shader.uniforms.uWind.value = windStrength;
     }
 
+    const ringArr = ringInstancedMesh.instanceMatrix.array as Float32Array;
+    const px = playerPos ? playerPos.x : 0;
+    const pz = playerPos ? playerPos.z : 0;
+    const ringAnimRadiusSq = (compactMode ? 125 : 185) ** 2;
+    let ringMatrixDirty = !ringsBootstrapped;
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
+      const base = i * 16;
       if (r.collected) {
         r.respawnTimer -= dt;
-        if (r.respawnTimer <= 0) r.collected = false;
-        dummyRing.position.set(0, -500, 0);
-        dummyRing.scale.setScalar(0.001);
-      } else {
-        dummyRing.position.set(r.position.x, r.baseY + Math.sin(time * 3 + i) * 0.18, r.position.z);
-        dummyRing.rotation.set(0, time * 2.6 + i * 0.3, 0);
-        dummyRing.scale.setScalar(1);
+        if (r.respawnTimer <= 0) {
+          r.collected = false;
+        } else {
+          if (ringArr[base + 13] > -400 || !ringsBootstrapped) {
+            ringArr[base + 0] = 0.001;
+            ringArr[base + 1] = 0;
+            ringArr[base + 2] = 0;
+            ringArr[base + 4] = 0;
+            ringArr[base + 5] = 0.001;
+            ringArr[base + 6] = 0;
+            ringArr[base + 8] = 0;
+            ringArr[base + 9] = 0;
+            ringArr[base + 10] = 0.001;
+            ringArr[base + 12] = 0;
+            ringArr[base + 13] = -500;
+            ringArr[base + 14] = 0;
+            ringArr[base + 15] = 1;
+            ringMatrixDirty = true;
+          }
+          continue;
+        }
       }
-      dummyRing.updateMatrix();
-      ringInstancedMesh.setMatrixAt(i, dummyRing.matrix);
+      const dx = r.position.x - px;
+      const dz = r.position.z - pz;
+      if (ringsBootstrapped && dx * dx + dz * dz > ringAnimRadiusSq && ringArr[base + 13] > -400) {
+        continue;
+      }
+      const ang = time * 2.6 + i * 0.3;
+      const c = Math.cos(ang);
+      const s = Math.sin(ang);
+      ringArr[base + 0] = c;
+      ringArr[base + 1] = 0;
+      ringArr[base + 2] = -s;
+      ringArr[base + 3] = 0;
+      ringArr[base + 4] = 0;
+      ringArr[base + 5] = 1;
+      ringArr[base + 6] = 0;
+      ringArr[base + 7] = 0;
+      ringArr[base + 8] = s;
+      ringArr[base + 9] = 0;
+      ringArr[base + 10] = c;
+      ringArr[base + 11] = 0;
+      ringArr[base + 12] = r.position.x;
+      ringArr[base + 13] = r.baseY + Math.sin(time * 3 + i) * 0.18;
+      ringArr[base + 14] = r.position.z;
+      ringArr[base + 15] = 1;
+      ringMatrixDirty = true;
     }
-    ringInstancedMesh.instanceMatrix.needsUpdate = true;
+    ringsBootstrapped = true;
+    if (ringMatrixDirty) ringInstancedMesh.instanceMatrix.needsUpdate = true;
 
     for (const c of collectibles) {
       const beam = emeraldBeams.get(c.id);
@@ -2452,26 +2545,26 @@ export function buildKronosWorld(
 
     for (const npc of npcs) {
       if (npc.id === 'npc_tails') {
-        const tails = npc.mesh.getObjectByName('twinTails');
+        const tails = getCachedPart(npc.mesh, 'twinTails');
         if (tails) tails.rotation.z = Math.sin(time * 5.4) * 0.24;
         npc.mesh.position.y = npc.position.y + Math.sin(time * 2.4) * 0.03;
       } else if (npc.id === 'npc_sage') {
         npc.mesh.position.y = npc.position.y + Math.sin(time * 2.1) * 0.25;
-        const r1 = npc.mesh.getObjectByName('sageRing1');
-        const r2 = npc.mesh.getObjectByName('sageRing2');
+        const r1 = getCachedPart(npc.mesh, 'sageRing1');
+        if (cachedSageRing2 === undefined) cachedSageRing2 = npc.mesh.getObjectByName('sageRing2') ?? null;
         if (r1) r1.rotation.z += dt * 1.8;
-        if (r2) r2.rotation.x += dt * 1.4;
+        if (cachedSageRing2) cachedSageRing2.rotation.x += dt * 1.4;
       }
     }
 
     for (const p of portals) {
-      const pr = p.mesh.getObjectByName('portalRing');
+      const pr = getCachedPart(p.mesh, 'portalRing');
       if (pr) pr.rotation.z += dt * 1.2;
     }
 
     for (const sp of springs) {
       if (sp.cooldown > 0) sp.cooldown = Math.max(0, sp.cooldown - dt);
-      const pad = sp.mesh.getObjectByName('springPad');
+      const pad = getCachedPart(sp.mesh, 'springPad');
       if (pad) {
         pad.position.y = sp.cooldown > 0 ? 0.62 + Math.sin((sp.cooldown / 0.35) * Math.PI) * 0.55 : 0.62;
       }
@@ -2484,6 +2577,110 @@ export function buildKronosWorld(
       if (bp.cooldown > 0) bp.cooldown -= dt;
     }
   };
+
+  // Monumental Overgrown Ruined Cyberpunk Metropolis Background Skyline across the northern open sea (beyond Kronos r=1280 coast)
+  const horizonSkylineMat = new THREE.MeshStandardMaterial({
+    map: textures.aresRuinedCityAlbedo,
+    normalMap: textures.aresRuinedCityNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    emissiveMap: textures.aresRuinedCityEmissive,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.72,
+    color: 0x8ea4bc,
+    roughness: 0.62,
+    metalness: 0.34,
+  });
+  const horizonMossMat = new THREE.MeshStandardMaterial({
+    color: 0x2d5e37,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const horizonBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0x00f5ff,
+  });
+  const horizonAmberMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a9d,
+  });
+
+  const horizonParts: THREE.BufferGeometry[] = [];
+  const horizonMossParts: THREE.BufferGeometry[] = [];
+  const horizonBeaconParts: THREE.BufferGeometry[] = [];
+  const horizonAmberParts: THREE.BufferGeometry[] = [];
+
+  for (let i = 0; i < 68; i++) {
+    const ang = -Math.PI * 0.74 + (i / 67) * Math.PI * 0.48;
+    const tier = i % 3;
+    const dist = 1880 + tier * 240 + ((i * 37) % 140);
+    const h = 230 + ((i * 67) % 280) + tier * 55;
+    const w = 52 + ((i * 23) % 52);
+    const d = 48 + ((i * 19) % 44);
+    const bx = Math.cos(ang) * dist;
+    const bz = Math.sin(ang) * dist;
+    const tilt = i % 5 === 1 ? 0.075 : i % 7 === 2 ? -0.065 : 0;
+
+    const mainTower = prepGeom(new THREE.BoxGeometry(w, h, d));
+    if (tilt !== 0) mainTower.rotateZ(tilt);
+    mainTower.rotateY(-ang + Math.PI * 0.5);
+    mainTower.translate(bx, h * 0.46 - 10, bz);
+    horizonParts.push(mainTower);
+
+    // Stepped upper crown / spire on hero towers
+    if (i % 2 === 0) {
+      const upperH = h * 0.34;
+      const crown = prepGeom(new THREE.BoxGeometry(w * 0.62, upperH, d * 0.62));
+      if (tilt !== 0) crown.rotateZ(tilt * 1.15);
+      crown.rotateY(-ang + Math.PI * 0.5);
+      crown.translate(bx, h * 0.92 + upperH * 0.4 - 10, bz);
+      horizonParts.push(crown);
+
+      // Distant city warning beacon or glowing cyber core line
+      const beacon = prepGeom(new THREE.BoxGeometry(w * 0.2, 8.0, d * 0.2));
+      beacon.translate(bx, h * 0.92 + upperH - 6, bz);
+      if (i % 4 === 0) horizonBeaconParts.push(beacon);
+      else horizonAmberParts.push(beacon);
+    }
+
+    // Lush jungle moss/vine canopy patches clinging to ruined skyscraper tops & sides
+    const mossCap = prepGeom(new THREE.DodecahedronGeometry(w * 0.48, 0));
+    mossCap.scale(1.2, 0.55, 1.2);
+    mossCap.translate(bx + (i % 2 === 0 ? w * 0.16 : -w * 0.16), h * 0.9 - 8, bz);
+    horizonMossParts.push(mossCap);
+  }
+
+  // Ruined Suspension Sea-Bridge / Viaduct marking the distant city harbor across the ocean
+  for (let s = 0; s < 16; s++) {
+    const t = s / 15;
+    const bx = THREE.MathUtils.lerp(-960, 960, t);
+    const bz = -1720 - Math.sin(t * Math.PI) * 85;
+    if (s === 7 || s === 8) continue; // Collapsed center shipping gap!
+    const deck = prepGeom(new THREE.BoxGeometry(122, 12, 34));
+    deck.rotateZ(s === 6 ? -0.15 : s === 9 ? 0.15 : 0);
+    deck.translate(bx, s === 6 || s === 9 ? 58 : 72, bz);
+    horizonParts.push(deck);
+    if (s % 3 === 1) {
+      const pylon = prepGeom(new THREE.BoxGeometry(24, 240, 42));
+      pylon.translate(bx, 110, bz);
+      horizonParts.push(pylon);
+    }
+  }
+
+  const horizonGeo = mergeGeometries(horizonParts, false);
+  if (horizonGeo) {
+    const horizonMesh = new THREE.Mesh(horizonGeo, horizonSkylineMat);
+    worldScene.add(horizonMesh);
+  }
+  const horizonMossGeo = mergeGeometries(horizonMossParts, false);
+  if (horizonMossGeo) {
+    worldScene.add(new THREE.Mesh(horizonMossGeo, horizonMossMat));
+  }
+  const horizonBeaconGeo = mergeGeometries(horizonBeaconParts, false);
+  if (horizonBeaconGeo) {
+    worldScene.add(new THREE.Mesh(horizonBeaconGeo, horizonBeaconMat));
+  }
+  const horizonAmberGeo = mergeGeometries(horizonAmberParts, false);
+  if (horizonAmberGeo) {
+    worldScene.add(new THREE.Mesh(horizonAmberGeo, horizonAmberMat));
+  }
 
   return {
     kronosGroup,
@@ -2510,21 +2707,57 @@ export function buildKronosWorld(
   };
 }
 
-// Analytical heightfield for Ares Overgrown Ruined City (Zone 2)
+// Analytical heightfield for Ares Overgrown Ruined City (Zone 2, exact 3,000m x 3,000m scale)
 export function aresGroundHeightAt(x: number, z: number): number {
   const r = Math.hypot(x, z);
   const islandMask = 1.0 - THREE.MathUtils.smoothstep(r, 1050, 1280);
 
+  // Rolling overgrown urban terrain + terraced hills
   const urbanHills =
-    Math.sin(x * 0.014) * Math.cos(z * 0.014) * 7.5 +
-    Math.sin(x * 0.032 + 0.8) * Math.sin(z * 0.028 - 0.4) * 3.0;
+    Math.sin(x * 0.011) * Math.cos(z * 0.012) * 5.8 +
+    Math.sin(x * 0.027 + 0.8) * Math.sin(z * 0.025 - 0.4) * 2.4 +
+    Math.cos((x - z) * 0.008) * 3.8;
 
-  const b1 = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x - 90, z - 70), 22, 55)) * 26.0;
-  const b2 = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x + 100, z - 80), 25, 58)) * 30.0;
-  const b3 = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x, z + 170), 32, 65)) * 25.0;
-  const highwayRamp = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x + 20, z + 20), 15, 80)) * 14.0;
+  // Flat Awakening Plaza around (0, 48) & Central Avenue
+  const startFlat = 1.0 - THREE.MathUtils.smoothstep(Math.hypot(x, z - 48), 24, 52);
 
-  const baseH = 5.5 + urbanHills + b1 + b2 + b3 + highwayRamp;
+  // Northern Wyvern Citadel Plateau around (0, -165)
+  const citadelPlateau = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x, z + 165), 34, 66)) * 16.5;
+
+  // Urban District Terraces
+  const eastDistrict = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x - 95, z - 60), 26, 56)) * 7.5;
+  const westDistrict = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x + 100, z - 65), 26, 58)) * 8.5;
+  const neSector = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x - 140, z + 60), 28, 60)) * 9.5;
+  const nwSector = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x + 150, z + 75), 28, 62)) * 10.5;
+  const farNorthPark = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x, z + 325), 35, 78)) * 14.0;
+  const southHarbor = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x, z - 265), 32, 68)) * 5.0;
+  const farEastJungle = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x - 260, z - 15), 34, 72)) * 10.0;
+  const farWestJungle = (1.0 - THREE.MathUtils.smoothstep(Math.hypot(x + 260, z - 15), 34, 72)) * 11.5;
+
+  // Flooded urban canal channel winding east-west through the southern outskirts
+  const canalCenterZ = 158 + Math.sin(x * 0.018) * 26;
+  const canalCut =
+    (1.0 - THREE.MathUtils.smoothstep(Math.abs(z - canalCenterZ), 6, 18)) *
+    (1.0 - THREE.MathUtils.smoothstep(Math.abs(x), 18, 42)) *
+    0.0 +
+    (1.0 - THREE.MathUtils.smoothstep(Math.abs(z - canalCenterZ), 5, 16)) *
+    THREE.MathUtils.smoothstep(Math.abs(x), 24, 52) *
+    6.4;
+
+  const baseH =
+    5.4 +
+    urbanHills * (1.0 - startFlat * 0.85) +
+    citadelPlateau +
+    eastDistrict +
+    westDistrict +
+    neSector +
+    nwSector +
+    farNorthPark +
+    southHarbor +
+    farEastJungle +
+    farWestJungle -
+    canalCut;
+
   return baseH * islandMask - (1.0 - islandMask) * 9.5;
 }
 
@@ -2540,7 +2773,8 @@ export function aresGroundNormalAt(x: number, z: number, target = new THREE.Vect
 export function buildAresRuinedCityWorld(
   scene: THREE.Scene,
   textures: ProceduralTextures,
-  terrainMaterial: THREE.MeshStandardMaterial
+  terrainMaterial: THREE.MeshStandardMaterial,
+  compactMode = false
 ): WorldData {
   const cityGroup = new THREE.Group();
   scene.add(cityGroup);
@@ -2564,16 +2798,35 @@ export function buildAresRuinedCityWorld(
   const patrolEnemyIds: string[] = [];
   const emeraldBeams = new Map<string, THREE.Mesh>();
 
-  const addCylCollider = (id: string, x: number, z: number, radius: number, minY: number, maxY: number, walkableTop = false) => {
+  const addCylCollider = (
+    id: string,
+    x: number,
+    z: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    walkableTop = false
+  ) => {
     solidColliders.push({ id, kind: 'cylinder', x, z, radius, minY, maxY, walkableTop });
   };
-  const addBoxCollider = (id: string, x: number, z: number, halfX: number, halfZ: number, rotY: number, minY: number, maxY: number, walkableTop = false) => {
+  const addBoxCollider = (
+    id: string,
+    x: number,
+    z: number,
+    halfX: number,
+    halfZ: number,
+    rotY: number,
+    minY: number,
+    maxY: number,
+    walkableTop = false
+  ) => {
     solidColliders.push({ id, kind: 'box', x, z, halfX, halfZ, rotY, minY, maxY, walkableTop });
   };
 
-  // Terrain Mesh for Ares Ruined City
+  // 1. 3,000m x 3,000m Overgrown Urban Terrain Mesh
   const terrainSize = TERRAIN_MESH_SIZE;
-  const segs = TERRAIN_MESH_SEGS;
+  const segs = compactMode ? 240 : TERRAIN_MESH_SEGS;
+  renderedHeightSegs = segs;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -2587,8 +2840,16 @@ export function buildAresRuinedCityWorld(
     const vy = aresGroundHeightAt(vx, vz);
     posAttr.setY(i, vy);
     heightGrid[i] = vy;
-    const n = Math.sin(vx * 0.02) * Math.cos(vz * 0.02);
-    tmpColor.setRGB(0.38 + n * 0.08, 0.52 + n * 0.08, 0.44);
+
+    const mossN = Math.sin(vx * 0.024) * Math.cos(vz * 0.024);
+    const slopeEst = Math.abs(aresGroundHeightAt(vx + 2, vz) - vy) + Math.abs(aresGroundHeightAt(vx, vz + 2) - vy);
+    if (vy < 1.3) {
+      tmpColor.setRGB(0.32, 0.34, 0.3);
+    } else if (slopeEst > 1.4) {
+      tmpColor.setRGB(0.28, 0.3, 0.32);
+    } else {
+      tmpColor.setRGB(0.4 + mossN * 0.06, 0.56 + mossN * 0.08, 0.38);
+    }
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
@@ -2601,48 +2862,1211 @@ export function buildAresRuinedCityWorld(
   terrainMesh.receiveShadow = true;
   worldScene.add(terrainMesh);
 
+  // 2. Shared 4K Architectural & Cyberpunk Materials (Strong Roughness, Rain Sheen & Neon Emissive Contrast)
+  const facadeMat = new THREE.MeshStandardMaterial({
+    map: textures.aresRuinedCityAlbedo,
+    normalMap: textures.aresRuinedCityNormal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    emissiveMap: textures.aresRuinedCityEmissive,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.85,
+    color: 0x8491a6,
+    roughness: 0.66,
+    metalness: 0.24,
+  });
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x525b66,
-    roughness: 0.85,
-    metalness: 0.1,
+    map: textures.stoneAlbedo,
+    normalMap: textures.stoneNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    color: 0x5c6573,
+    roughness: 0.88,
+    metalness: 0.08,
   });
-  const rustedMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x6e5238,
-    roughness: 0.7,
-    metalness: 0.6,
+  const darkSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x1b2230,
+    roughness: 0.36,
+    metalness: 0.85,
   });
+  const shatteredGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x183a52,
+    roughness: 0.06,
+    metalness: 0.86,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+  });
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    map: textures.asphaltAlbedo,
+    normalMap: textures.asphaltNormal,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughness: 0.34,
+    metalness: 0.24,
+  });
+  const rebarMat = new THREE.MeshStandardMaterial({
+    color: 0x5a3522,
+    roughness: 0.56,
+    metalness: 0.82,
+  });
+  const barkMat = new THREE.MeshStandardMaterial({
+    map: textures.barkAlbedo,
+    normalMap: textures.barkNormal,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const foliageMat = createTreeFoliageMaterial(textures.foliageAlbedo);
+  const amberTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.95,
+    roughness: 0.24,
+    metalness: 0.72,
+  });
+  const cyanTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x00e5ff,
+    emissive: 0x00c8ee,
+    emissiveIntensity: 1.25,
+    roughness: 0.2,
+    metalness: 0.55,
+  });
+  const magentaNeonMat = new THREE.MeshStandardMaterial({
+    color: 0xff2a9d,
+    emissive: 0xe6147e,
+    emissiveIntensity: 1.3,
+    roughness: 0.2,
+    metalness: 0.45,
+  });
+  const holoBillboardMat = new THREE.MeshStandardMaterial({
+    map: textures.cyberHoloAlbedo,
+    emissiveMap: textures.cyberHoloAlbedo,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.15,
+    roughness: 0.14,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+  });
+  const holoBillboards: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
 
-  // Ruined Skyscraper Towers Overgrown with Nature
-  const towerSpecs: Array<[number, number, number, number]> = [
-    [90, 70, 45, 18],
-    [-100, 80, 52, 20],
-    [0, -170, 60, 24],
-    [140, -60, 40, 16],
-    [-150, -80, 48, 18],
-    [70, -120, 38, 15],
-  ];
-  towerSpecs.forEach(([tx, tz, th, tw], idx) => {
-    const gy = aresGroundHeightAt(tx, tz);
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tw), concreteMat);
-    tower.position.set(tx, gy + th / 2, tz);
-    tower.castShadow = true;
-    tower.receiveShadow = true;
+  // 3. Central Overgrown Ruined Awakening Plaza & Monumental Broken Archway
+  const plazaY = aresGroundHeightAt(0, 48);
+  const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(16, 17, 0.5, 24), concreteMat);
+  plazaDisc.position.set(0, plazaY + 0.15, 48);
+  plazaDisc.receiveShadow = true;
+  worldScene.add(plazaDisc);
+
+  const plazaRing = new THREE.Mesh(new THREE.TorusGeometry(14.5, 0.28, 8, 40), amberTrimMat);
+  plazaRing.rotation.x = Math.PI / 2;
+  plazaRing.position.set(0, plazaY + 0.42, 48);
+  worldScene.add(plazaRing);
+
+  // Monumental Ruined City Gate on North edge of Plaza
+  const gateL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 13.5, 2.6), facadeMat);
+  gateL.position.set(-10.5, plazaY + 6.75, 26);
+  gateL.castShadow = true;
+  const gateR = new THREE.Mesh(new THREE.BoxGeometry(2.6, 15.0, 2.6), facadeMat);
+  gateR.position.set(10.5, plazaY + 7.5, 26);
+  gateR.castShadow = true;
+  const brokenLintel = new THREE.Mesh(new THREE.BoxGeometry(14.0, 2.0, 2.8), concreteMat);
+  brokenLintel.position.set(-4.2, plazaY + 13.6, 26);
+  brokenLintel.rotation.z = -0.18;
+  brokenLintel.castShadow = true;
+  worldScene.add(gateL, gateR, brokenLintel);
+  addBoxCollider('plaza_gate_L', -10.5, 26, 1.35, 1.35, 0, plazaY - 1, plazaY + 13.5, true);
+  addBoxCollider('plaza_gate_R', 10.5, 26, 1.35, 1.35, 0, plazaY - 1, plazaY + 15.0, true);
+
+  // 4. Composite 4K Heavily Shattered Cyberpunk Skyscrapers (Merged Static Sub-Parts to Slash Draw Calls)
+  const prepCityGeom = (g: THREE.BufferGeometry) => {
+    const nonIdx = g.index ? g.toNonIndexed() : g;
+    if (nonIdx.attributes.color) nonIdx.deleteAttribute('color');
+    return nonIdx;
+  };
+  const staticCityParts = {
+    concrete: [] as THREE.BufferGeometry[],
+    darkSteel: [] as THREE.BufferGeometry[],
+    rebar: [] as THREE.BufferGeometry[],
+    glass: [] as THREE.BufferGeometry[],
+    cyan: [] as THREE.BufferGeometry[],
+    magenta: [] as THREE.BufferGeometry[],
+    amber: [] as THREE.BufferGeometry[],
+  };
+  const _mTower = new THREE.Matrix4();
+  const _mShaft = new THREE.Matrix4();
+  const _mUpper = new THREE.Matrix4();
+  const _mLocal = new THREE.Matrix4();
+  const _mWorld = new THREE.Matrix4();
+  const _eTmp = new THREE.Euler();
+  const _qTmp = new THREE.Quaternion();
+  const _vPos = new THREE.Vector3();
+  const _vScale = new THREE.Vector3(1, 1, 1);
+
+  const pushStaticPart = (
+    bucket: THREE.BufferGeometry[],
+    geom: THREE.BufferGeometry,
+    parentMat: THREE.Matrix4,
+    px: number,
+    py: number,
+    pz: number,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    _eTmp.set(rx, ry, rz);
+    _qTmp.setFromEuler(_eTmp);
+    _vPos.set(px, py, pz);
+    _mLocal.compose(_vPos, _qTmp, _vScale);
+    _mWorld.multiplyMatrices(parentMat, _mLocal);
+    const ng = prepCityGeom(geom);
+    ng.applyMatrix4(_mWorld);
+    bucket.push(ng);
+  };
+
+  let skyBuildIdx = 0;
+  const buildHeroSkyscraper = (
+    id: string,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    rotY: number,
+    tiltZ: number,
+    addRunnableWall: boolean
+  ) => {
+    const idx = skyBuildIdx++;
+    const gy = aresGroundHeightAt(x, z);
+    const tower = new THREE.Group();
+    tower.position.set(x, gy, z);
+    tower.rotation.y = rotY;
+    tower.updateMatrix();
+    _mTower.copy(tower.matrix);
+
+    // Stepped dark cyber-concrete lobby podium with neon cornice trim (merged)
+    const podiumH = Math.min(8.5, h * 0.18);
+    pushStaticPart(staticCityParts.concrete, new THREE.BoxGeometry(w * 1.18, podiumH, d * 1.18), _mTower, 0, podiumH * 0.5 - 0.5, 0);
+    pushStaticPart(
+      idx % 2 === 0 ? staticCityParts.cyan : staticCityParts.magenta,
+      new THREE.BoxGeometry(w * 1.2, 0.35, d * 1.2),
+      _mTower,
+      0,
+      podiumH - 0.55,
+      0
+    );
+
+    // Main Shattered Shaft Group
+    const shaftGroup = new THREE.Group();
+    shaftGroup.rotation.z = tiltZ;
+    shaftGroup.updateMatrix();
+    _mShaft.multiplyMatrices(_mTower, shaftGroup.matrix);
+
+    const lowerH = h * 0.52;
+    const upperH = h * 0.32;
+    const breachY = lowerH + h * 0.08;
+
+    const lowerShaft = new THREE.Mesh(new THREE.BoxGeometry(w, lowerH, d), facadeMat);
+    lowerShaft.position.y = lowerH * 0.5;
+    lowerShaft.castShadow = !compactMode;
+    lowerShaft.receiveShadow = true;
+    shaftGroup.add(lowerShaft);
+
+    // Blown-out structural dark steel core & diagonal snapped girders (merged)
+    pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(w * 0.64, h * 0.24, d * 0.64), _mShaft, 0, breachY, 0);
+    for (let g = 0; g < 6; g++) {
+      const sideX = g % 2 === 0 ? -1 : 1;
+      const sideZ = g < 3 ? -1 : 1;
+      pushStaticPart(
+        staticCityParts.rebar,
+        new THREE.BoxGeometry(0.55, h * 0.22, 0.55),
+        _mShaft,
+        sideX * w * 0.38,
+        breachY,
+        sideZ * d * 0.38,
+        (g % 3 - 1) * 0.34,
+        0.2,
+        (g % 2 === 0 ? 1 : -1) * 0.42
+      );
+    }
+
+    // Tilted, fractured upper tower chunk collapsing sideways above the blast zone
+    const upperGroup = new THREE.Group();
+    upperGroup.position.set(w * 0.06 * (idx % 2 === 0 ? 1 : -1), lowerH + h * 0.14, 0);
+    upperGroup.rotation.z = tiltZ * 2.4 + (idx % 2 === 0 ? 0.085 : -0.09);
+    upperGroup.rotation.x = idx % 3 === 0 ? 0.05 : -0.04;
+    upperGroup.updateMatrix();
+    _mUpper.multiplyMatrices(_mShaft, upperGroup.matrix);
+
+    const upperShaft = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, upperH, d * 0.94), facadeMat);
+    upperShaft.position.y = upperH * 0.5;
+    upperShaft.castShadow = !compactMode;
+    upperShaft.receiveShadow = true;
+    upperGroup.add(upperShaft);
+
+    // Crown parapet, bent rebar ribs, antenna spire & beacon (merged)
+    pushStaticPart(
+      staticCityParts.concrete,
+      new THREE.BoxGeometry(w * 0.88, 2.4, d * 0.88),
+      _mUpper,
+      w * 0.05,
+      upperH - 0.4,
+      -d * 0.04,
+      0,
+      0,
+      idx % 2 === 0 ? 0.14 : -0.15
+    );
+    const rebarCount = compactMode ? 4 : 8;
+    for (let r = 0; r < rebarCount; r++) {
+      pushStaticPart(
+        staticCityParts.rebar,
+        new THREE.CylinderGeometry(0.12, 0.15, 6.2, 5),
+        _mUpper,
+        (-0.38 + (r % 4) * 0.25) * w,
+        upperH + 1.9,
+        (r < 4 ? -0.28 : 0.28) * d,
+        (r % 2 === 0 ? 1 : -1) * 0.35,
+        0,
+        ((r % 3) - 1) * 0.38
+      );
+    }
+    const spireH = 10 + (idx % 3) * 4;
+    pushStaticPart(staticCityParts.darkSteel, new THREE.CylinderGeometry(0.12, 0.42, spireH, 6), _mUpper, -w * 0.22, upperH + spireH * 0.5, d * 0.18);
+    pushStaticPart(
+      idx % 2 === 0 ? staticCityParts.magenta : staticCityParts.cyan,
+      new THREE.SphereGeometry(0.65, 8, 8),
+      _mUpper,
+      -w * 0.22,
+      upperH + spireH,
+      d * 0.18
+    );
+
+    shaftGroup.add(upperGroup);
+
+    // Reflective dark cyber-glass curtain strips & concrete corner exoskeleton piers (merged)
+    pushStaticPart(staticCityParts.glass, new THREE.BoxGeometry(w * 1.01, lowerH * 0.82, d * 0.36), _mShaft, 0, lowerH * 0.48, 0);
+    pushStaticPart(staticCityParts.glass, new THREE.BoxGeometry(w * 0.36, lowerH * 0.82, d * 1.01), _mShaft, 0, lowerH * 0.48, 0);
+    [-1, 1].forEach((sx) => {
+      [-1, 1].forEach((sz, ci) => {
+        const pierH = ci === 1 && idx % 2 === 0 ? lowerH * 0.92 : h * 0.94;
+        pushStaticPart(staticCityParts.concrete, new THREE.BoxGeometry(w * 0.13, pierH, d * 0.13), _mShaft, sx * w * 0.48, pierH * 0.5, sz * d * 0.48);
+      });
+    });
+
+    // Vertical Neon Strips (merged)
+    pushStaticPart(
+      idx % 2 === 0 ? staticCityParts.magenta : staticCityParts.cyan,
+      new THREE.BoxGeometry(0.38, lowerH * 0.72, 0.38),
+      _mShaft,
+      -w * 0.49,
+      lowerH * 0.52,
+      d * 0.49
+    );
+    pushStaticPart(
+      idx % 2 === 0 ? staticCityParts.cyan : staticCityParts.amber,
+      new THREE.BoxGeometry(0.38, upperH * 0.65, 0.38),
+      _mShaft,
+      w * 0.49,
+      lowerH + h * 0.28,
+      -d * 0.49
+    );
+
+    // Giant Glowing Holographic Billboard (frame merged, animated holoFace stays separate)
+    const boardW = Math.max(9.5, w * 0.72);
+    const boardH = boardW * 0.58;
+    const boardY = Math.min(h * 0.44, 24 + (idx % 3) * 5);
+    const holoTilt = idx % 3 === 1 ? -0.14 : 0;
+    pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(boardW + 0.8, boardH + 0.8, 0.45), _mShaft, 0, boardY, d * 0.55, 0, 0, holoTilt);
+    const holoFace = new THREE.Mesh(new THREE.PlaneGeometry(boardW, boardH), holoBillboardMat);
+    holoFace.position.set(0, boardY, d * 0.55 + 0.32);
+    if (holoTilt !== 0) holoFace.rotation.z = holoTilt;
+    shaftGroup.add(holoFace);
+    holoBillboards.push({ mesh: holoFace, phase: idx * 1.37, baseY: boardY });
+
+    // Lush Jungle Canopy & Overgrowth Vines overtaking the ruined cyberpunk ledges
+    const roofMoss = new THREE.Mesh(new THREE.DodecahedronGeometry(w * 0.28, 1), foliageMat);
+    roofMoss.scale.set(1.35, 0.55, 1.15);
+    roofMoss.position.set(-w * 0.2, breachY + 1.4, d * 0.24);
+    const roofMoss2 = new THREE.Mesh(new THREE.DodecahedronGeometry(w * 0.24, 1), foliageMat);
+    roofMoss2.scale.set(1.2, 0.65, 1.2);
+    roofMoss2.position.set(w * 0.22, h * 0.86, -d * 0.25);
+    shaftGroup.add(roofMoss, roofMoss2);
+
+    const vineCount = compactMode ? 2 : 4;
+    for (let v = 0; v < vineCount; v++) {
+      const vineH = lowerH * (0.45 + (v % 2) * 0.28);
+      const vine = new THREE.Mesh(new THREE.BoxGeometry(1.1, vineH, 0.45), foliageMat);
+      vine.position.set((-0.34 + v * (compactMode ? 0.68 : 0.22)) * w, lowerH - vineH * 0.5, d * 0.51);
+      shaftGroup.add(vine);
+    }
+
+    tower.add(shaftGroup);
     worldScene.add(tower);
-    addBoxCollider(`tower_${idx}`, tx, tz, tw / 2, tw / 2, 0, gy, gy + th, true);
-  });
 
-  // 7 Zone 2 Chaos Emeralds scattered across the Ruined City
-  const aresEmeraldSpecs: Array<[string, number, number, number, string, string, number]> = [
-    ['ares_em_1', 0, aresGroundHeightAt(0, 24) + 2.0, 24, 'Центральная Плаза', 'У подножия центрального разрушенного перекрёстка', 0x10ff68],
-    ['ares_em_2', 75, aresGroundHeightAt(75, 45) + 18.0, 45, 'Автострада Руин', 'На вершине разрушенного автодорожного моста', 0x00e5ff],
-    ['ares_em_3', -85, aresGroundHeightAt(-85, 55) + 22.0, 55, 'Западный Небоскрёб', 'На крыше заросшего плющом здания', 0xffd700],
-    ['ares_em_4', 0, aresGroundHeightAt(0, -140) + 32.0, -140, 'Цитадель Виверна', 'У логова босса Колосса Виверн', 0xff4500],
-    ['ares_em_5', 120, aresGroundHeightAt(120, -40) + 15.0, -40, 'Восточный Парк', 'Среди гигантских деревьев в разрушенном парке', 0x9370db],
-    ['ares_em_6', -120, aresGroundHeightAt(-120, -50) + 16.0, -50, 'Западные Руины', 'На обломках эстакады', 0xff69b4],
-    ['ares_em_7', 0, aresGroundHeightAt(0, 110) + 4.0, 110, 'Северные Ворота', 'В конце главной городской аллеи', 0x00ffff],
+    // Solid walkable tower collider
+    addBoxCollider(id, x, z, w * 0.52, d * 0.52, rotY, gy - 2, gy + h, true);
+
+    // Allow Sonic to wall-run straight up major skyscrapers!
+    if (addRunnableWall) {
+      verticalSurfaces.push({
+        id: `${id}_wall`,
+        kind: 'box_wall',
+        position: new THREE.Vector3(x, gy - 0.5, z),
+        halfSize: new THREE.Vector3(w * 0.52, h, d * 0.52),
+        rotationY: rotY,
+        height: h + 0.5,
+      });
+
+      // Glowing cyan cyber run-guide strips (merged)
+      pushStaticPart(staticCityParts.cyan, new THREE.BoxGeometry(0.42, h * 0.82, 0.35), _mShaft, -w * 0.3, h * 0.44, d * 0.52);
+      pushStaticPart(staticCityParts.cyan, new THREE.BoxGeometry(0.42, h * 0.82, 0.35), _mShaft, w * 0.3, h * 0.44, d * 0.52);
+    }
+  };
+
+  // 18 Hero 4K Skyscrapers forming the Dense Ruined Metropolis Core
+  const heroSkyscrapers: Array<[string, number, number, number, number, number, number, number, boolean]> = [
+    ['sky_central_e1', 56, 72, 18, 18, 46, 0.12, -0.02, true],
+    ['sky_central_w1', -58, 68, 20, 18, 52, -0.15, 0.03, true],
+    ['sky_east_hub', 95, 60, 20, 20, 48, 0.28, 0.02, true],
+    ['sky_west_hub', -100, 65, 22, 20, 56, -0.22, -0.03, true],
+    ['sky_ave_ne', 44, -28, 18, 18, 62, 0.05, 0.02, true],
+    ['sky_ave_nw', -46, -34, 18, 20, 58, -0.08, -0.02, true],
+    ['sky_fin_1', 140, -60, 22, 18, 66, 0.35, 0.04, true],
+    ['sky_fin_2', 112, -108, 16, 16, 44, -0.18, -0.03, false],
+    ['sky_west_ruin1', -150, -75, 22, 22, 64, -0.32, -0.04, true],
+    ['sky_west_ruin2', -112, -118, 18, 18, 42, 0.22, 0.02, false],
+    ['sky_citadel_flank_l', -42, -162, 16, 16, 54, 0.18, 0.04, true],
+    ['sky_citadel_flank_r', 42, -162, 16, 16, 54, -0.18, -0.04, true],
+    ['sky_south_harbor_e', 62, 185, 20, 20, 44, 0.4, 0.02, false],
+    ['sky_south_harbor_w', -68, 192, 22, 18, 48, -0.35, -0.02, false],
+    ['sky_outer_e1', 245, 25, 24, 22, 72, 0.14, 0.03, false],
+    ['sky_outer_w1', -245, 28, 24, 24, 70, -0.2, -0.03, false],
+    ['sky_outer_n1', 64, -275, 22, 22, 76, 0.1, 0.02, false],
+    ['sky_outer_n2', -68, -282, 24, 20, 68, -0.14, -0.02, false],
+  ];
+  heroSkyscrapers.forEach((spec) => buildHeroSkyscraper(...spec));
+
+  // 34 Outer Skyline Merged Ruined Towers (r = 320..920m) giving authentic 3,000m mega-city horizon
+  const outerSkylineParts: THREE.BufferGeometry[] = [];
+  const prepGeom = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
+  for (let i = 0; i < 34; i++) {
+    const ang = (i / 34) * Math.PI * 2 + 0.17;
+    const dist = 340 + ((i * 89) % 520);
+    const tx = Math.cos(ang) * dist;
+    const tz = Math.sin(ang) * dist;
+    const ty = aresGroundHeightAt(tx, tz);
+    if (ty < 1.5) continue;
+    const tw = 22 + (i % 5) * 6;
+    const th = 58 + ((i * 23) % 72);
+    const towerGeo = prepGeom(new THREE.BoxGeometry(tw, th, tw));
+    if (i % 4 === 1) towerGeo.rotateZ(0.05);
+    towerGeo.rotateY(i * 0.4);
+    towerGeo.translate(tx, ty + th * 0.5 - 2, tz);
+    outerSkylineParts.push(towerGeo);
+  }
+  const mergedOuterTowers = mergeGeometries(outerSkylineParts, false);
+  if (mergedOuterTowers) {
+    const skylineMesh = new THREE.Mesh(mergedOuterTowers, facadeMat);
+    skylineMesh.castShadow = !compactMode;
+    skylineMesh.receiveShadow = true;
+    worldScene.add(skylineMesh);
+  }
+
+  // 5. Elevated Ruined Highways, Concrete T-Piers, Abandoned Vehicles & Multi-Span Grind Rails
+  const highwaySpecs: Array<[string, number, number, number, number, number, number, number]> = [
+    ['hwy_central', 0, -4, 130, 10.5, 11.5, 0, 0],
+    ['hwy_east', 86, 12, 115, 10.0, 14.5, 0.58, 0.04],
+    ['hwy_west', -88, 18, 120, 10.0, 13.5, -0.52, -0.03],
+    ['hwy_south', 0, 132, 110, 11.0, 10.5, Math.PI * 0.48, 0.02],
+    ['hwy_north_e', 78, -110, 105, 9.5, 16.0, -0.78, 0],
+    ['hwy_north_w', -78, -110, 105, 9.5, 16.0, 0.78, 0],
   ];
 
-  aresEmeraldSpecs.forEach(([id, ex, ey, ez, name, hint, colorHex]) => {
+  highwaySpecs.forEach(([hid, hx, hz, hlen, hwidth, hheight, rotY, tiltX]) => {
+    const gy = aresGroundHeightAt(hx, hz);
+    const hwyGroup = new THREE.Group();
+    hwyGroup.position.set(hx, gy + hheight, hz);
+    hwyGroup.rotation.y = rotY;
+    hwyGroup.rotation.x = tiltX;
+    hwyGroup.updateMatrix();
+    _mTower.copy(hwyGroup.matrix);
+
+    // 4K Cracked Asphalt Road Deck
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(hwidth, 1.4, hlen), asphaltMat);
+    deck.castShadow = !compactMode;
+    deck.receiveShadow = true;
+    hwyGroup.add(deck);
+    worldScene.add(hwyGroup);
+
+    // Barriers, Concrete T-Piers, Rebar & Neon Highway Gantries (merged!)
+    [-1, 1].forEach((side) => {
+      pushStaticPart(staticCityParts.concrete, new THREE.BoxGeometry(0.85, 1.35, hlen), _mTower, side * (hwidth * 0.5 - 0.45), 1.15, 0);
+    });
+    for (const pz of [-hlen * 0.34, 0, hlen * 0.34]) {
+      pushStaticPart(staticCityParts.concrete, new THREE.CylinderGeometry(1.5, 1.9, hheight + 6, 8), _mTower, 0, -(hheight + 6) * 0.5, pz);
+      pushStaticPart(staticCityParts.concrete, new THREE.BoxGeometry(hwidth * 0.9, 1.4, 2.8), _mTower, 0, -1.2, pz);
+    }
+    for (let r = 0; r < 4; r++) {
+      pushStaticPart(
+        staticCityParts.rebar,
+        new THREE.CylinderGeometry(0.09, 0.1, 4.2, 5),
+        _mTower,
+        (-1.5 + r) * 1.6,
+        0.2,
+        hlen * 0.5 + 1.5,
+        Math.PI / 2 + (r % 2 === 0 ? 0.18 : -0.14),
+        0,
+        0
+      );
+    }
+    for (const gz of [-hlen * 0.28, hlen * 0.28]) {
+      const tilt = gz > 0 ? 0.08 : -0.06;
+      pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(0.45, 5.2, 0.45), _mTower, -hwidth * 0.48, 3.3, gz);
+      pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(0.45, 5.2, 0.45), _mTower, hwidth * 0.48, 3.3, gz);
+      pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(hwidth * 1.02, 0.55, 0.55), _mTower, 0, 5.8, gz, 0, 0, tilt);
+      pushStaticPart(
+        gz > 0 ? staticCityParts.magenta : staticCityParts.cyan,
+        new THREE.BoxGeometry(hwidth * 0.75, 0.22, 0.62),
+        _mTower,
+        0,
+        5.52,
+        gz,
+        0,
+        0,
+        tilt
+      );
+    }
+
+    addBoxCollider(hid, hx, hz, hwidth * 0.5, hlen * 0.5, rotY, gy + hheight - 1.5, gy + hheight + 0.8, true);
+
+    // Grind Rail running along top of highway barrier!
+    const sin = Math.sin(rotY);
+    const cos = Math.cos(rotY);
+    const railOffX = (hwidth * 0.5 - 0.45) * cos;
+    const railOffZ = -(hwidth * 0.5 - 0.45) * sin;
+    const pStart = new THREE.Vector3(
+      hx + railOffX - sin * (hlen * 0.48),
+      gy + hheight + 1.9,
+      hz + railOffZ - cos * (hlen * 0.48)
+    );
+    const pMid = new THREE.Vector3(hx + railOffX, gy + hheight + 2.3, hz + railOffZ);
+    const pEnd = new THREE.Vector3(
+      hx + railOffX + sin * (hlen * 0.48),
+      gy + hheight + 1.9,
+      hz + railOffZ + cos * (hlen * 0.48)
+    );
+    const curve = new THREE.CatmullRomCurve3([pStart, pMid, pEnd]);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.22, 8, false), amberTrimMat);
+    worldScene.add(tube);
+    grindRails.push({ id: `${hid}_rail`, curve, length: hlen });
+  });
+
+  // Cyberpunk Tilted Neon Streetlights lining Central Plaza & North Boulevard (merged!)
+  for (let i = -3; i <= 4; i++) {
+    const lz = 36 - i * 24;
+    if (Math.abs(lz - 48) < 12) continue;
+    for (const side of [-1, 1]) {
+      const lx = side * 11.2;
+      const ly = aresGroundHeightAt(lx, lz);
+      if (ly < 1.8) continue;
+      const lampRotZ = side * (i % 2 === 0 ? 0.14 : -0.09);
+      _eTmp.set(0, 0, lampRotZ);
+      _qTmp.setFromEuler(_eTmp);
+      _vPos.set(lx, ly, lz);
+      _mTower.compose(_vPos, _qTmp, _vScale);
+      pushStaticPart(staticCityParts.darkSteel, new THREE.CylinderGeometry(0.16, 0.22, 7.2, 6), _mTower, 0, 3.6, 0);
+      pushStaticPart(staticCityParts.darkSteel, new THREE.BoxGeometry(2.6, 0.22, 0.26), _mTower, -side * 1.1, 7.1, 0);
+      pushStaticPart(
+        (i + side) % 2 === 0 ? staticCityParts.cyan : staticCityParts.magenta,
+        new THREE.BoxGeometry(1.4, 0.18, 0.32),
+        _mTower,
+        -side * 1.6,
+        6.95,
+        0
+      );
+    }
+  }
+
+  // Emit merged static city parts (~7 draw calls instead of ~520!)
+  const emitMerged = (parts: THREE.BufferGeometry[], mat: THREE.Material, receive = true) => {
+    if (parts.length === 0) return;
+    const merged = mergeGeometries(parts, false);
+    if (!merged) return;
+    const m = new THREE.Mesh(merged, mat);
+    m.receiveShadow = receive;
+    worldScene.add(m);
+  };
+  emitMerged(staticCityParts.concrete, concreteMat, true);
+  emitMerged(staticCityParts.darkSteel, darkSteelMat, true);
+  emitMerged(staticCityParts.rebar, rebarMat, false);
+  emitMerged(staticCityParts.glass, shatteredGlassMat, false);
+  emitMerged(staticCityParts.cyan, cyanTrimMat, false);
+  emitMerged(staticCityParts.magenta, magentaNeonMat, false);
+  emitMerged(staticCityParts.amber, amberTrimMat, false);
+
+  // Grand Sky-Rail linking Central Plaza to Wyvern Citadel across the Ruined Skyline
+  const grandSkyPts = [
+    new THREE.Vector3(-42, aresGroundHeightAt(-42, 48) + 22, 48),
+    new THREE.Vector3(-22, aresGroundHeightAt(-22, 0) + 34, 0),
+    new THREE.Vector3(0, aresGroundHeightAt(0, -68) + 38, -68),
+    new THREE.Vector3(24, aresGroundHeightAt(24, -125) + 32, -125),
+    new THREE.Vector3(0, aresGroundHeightAt(0, -150) + 26, -150),
+  ];
+  const grandCurve = new THREE.CatmullRomCurve3(grandSkyPts);
+  const grandTube = new THREE.Mesh(new THREE.TubeGeometry(grandCurve, 56, 0.26, 8, false), cyanTrimMat);
+  worldScene.add(grandTube);
+  grindRails.push({ id: 'ares_grand_sky_rail', curve: grandCurve, length: grandCurve.getLength() });
+
+  // Flooded Urban Canal Water Plane (calm dark turquoise surface along southern river cut)
+  const canalWater = new THREE.Mesh(
+    new THREE.PlaneGeometry(1400, 44),
+    new THREE.MeshStandardMaterial({
+      color: 0x0b5359,
+      roughness: 0.26,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.82,
+    })
+  );
+  canalWater.rotation.x = -Math.PI / 2;
+  canalWater.position.set(0, 1.4, 158);
+  worldScene.add(canalWater);
+
+  // 6. Dense Tropical Jungle Canopy (8x8 Chunked Instanced Trees: Giant Banyans, Tropical Palms, Jungle Oaks)
+  const colorizeFoliage = (
+    geom: THREE.BufferGeometry,
+    seed: number,
+    amp: number,
+    baseHueTint: [number, number, number],
+    perturb = true
+  ) => {
+    const g = prepGeom(geom);
+    const pos = g.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    g.computeBoundingBox();
+    const minY = g.boundingBox ? g.boundingBox.min.y : 0;
+    const maxY = g.boundingBox ? g.boundingBox.max.y : 1;
+    const spanY = Math.max(0.01, maxY - minY);
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i);
+      let vy = pos.getY(i);
+      let vz = pos.getZ(i);
+      const n =
+        Math.sin(vx * 2.5 + seed) * Math.cos(vz * 2.5 - seed * 0.7) * amp +
+        Math.sin(vy * 3.4 + vx * 1.8) * (amp * 0.45);
+      if (perturb) {
+        vx *= 1 + n;
+        vy *= 1 + n * 0.45;
+        vz *= 1 + n;
+        pos.setXYZ(i, vx, vy, vz);
+      }
+      const hNorm = THREE.MathUtils.clamp((vy - minY) / spanY, 0, 1);
+      const shade = 0.46 + hNorm * 0.56 + n * 0.22;
+      cols[i * 3] = THREE.MathUtils.clamp(baseHueTint[0] * shade, 0, 1.25);
+      cols[i * 3 + 1] = THREE.MathUtils.clamp(baseHueTint[1] * shade, 0, 1.25);
+      cols[i * 3 + 2] = THREE.MathUtils.clamp(baseHueTint[2] * shade, 0, 1.25);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    return g;
+  };
+
+  // Archetype A: Giant Rainforest Banyan / Kapok Tree with Buttress Roots & Spreading Canopy
+  const banyanTrunkParts: THREE.BufferGeometry[] = [];
+  const bMain = new THREE.CylinderGeometry(0.45, 0.95, 11.5, 7);
+  bMain.translate(0, 5.75, 0);
+  banyanTrunkParts.push(prepGeom(bMain));
+  for (let r = 0; r < 5; r++) {
+    const a = (r / 5) * Math.PI * 2;
+    const buttress = new THREE.CylinderGeometry(0.18, 0.52, 3.6, 5);
+    buttress.rotateZ(0.48);
+    buttress.rotateY(a);
+    buttress.translate(Math.cos(a) * 0.85, 1.2, Math.sin(a) * 0.85);
+    banyanTrunkParts.push(prepGeom(buttress));
+  }
+  for (let b = 0; b < 5; b++) {
+    const a = b * 2.399;
+    const br = new THREE.CylinderGeometry(0.12, 0.28, 4.4, 5);
+    br.translate(0, 2.2, 0);
+    br.rotateZ(-0.92);
+    br.rotateY(a);
+    br.translate(0, 8.6 + (b % 2) * 0.9, 0);
+    banyanTrunkParts.push(prepGeom(br));
+  }
+  const banyanTrunkGeo = mergeGeometries(banyanTrunkParts, false)!;
+
+  const banyanCrownParts: THREE.BufferGeometry[] = [];
+  for (let c = 0; c < 10; c++) {
+    const a = c * 2.399;
+    const dist = c < 2 ? 0.5 : 2.1 + (c % 3) * 0.7;
+    const cy = 9.8 + (c % 4) * 0.85 + (c < 2 ? 1.4 : 0);
+    const rad = c < 2 ? 2.5 : 1.7 + (c % 3) * 0.35;
+    const puff = new THREE.IcosahedronGeometry(rad, 1);
+    puff.scale(1.32, 0.58, 1.22);
+    puff.translate(Math.cos(a) * dist, cy, Math.sin(a) * dist);
+    banyanCrownParts.push(colorizeFoliage(puff, c * 1.7, 0.22, [0.58, 0.98, 0.52]));
+  }
+  const banyanCrownGeo = mergeGeometries(banyanCrownParts, false)!;
+
+  // Archetype B: Tropical Rainforest Broadleaf Tree
+  const jungleOakTrunkParts: THREE.BufferGeometry[] = [];
+  const joMain = new THREE.CylinderGeometry(0.24, 0.58, 7.6, 6);
+  joMain.translate(0, 3.8, 0);
+  jungleOakTrunkParts.push(prepGeom(joMain));
+  for (let b = 0; b < 4; b++) {
+    const a = (b / 4) * Math.PI * 2 + 0.5;
+    const br = new THREE.CylinderGeometry(0.08, 0.18, 2.8, 5);
+    br.translate(0, 1.4, 0);
+    br.rotateZ(-0.78);
+    br.rotateY(a);
+    br.translate(0, 5.2, 0);
+    jungleOakTrunkParts.push(prepGeom(br));
+  }
+  const jungleOakTrunkGeo = mergeGeometries(jungleOakTrunkParts, false)!;
+
+  const jungleOakCrownParts: THREE.BufferGeometry[] = [];
+  for (let c = 0; c < 7; c++) {
+    const a = c * 2.399;
+    const dist = c === 0 ? 0 : 1.35 + (c % 3) * 0.45;
+    const cy = 6.5 + (c % 3) * 0.7 + (c === 0 ? 1.0 : 0);
+    const g = new THREE.IcosahedronGeometry(c === 0 ? 1.9 : 1.35, 1);
+    g.scale(1.2, 0.72, 1.12);
+    g.translate(Math.cos(a) * dist, cy, Math.sin(a) * dist);
+    jungleOakCrownParts.push(colorizeFoliage(g, c * 2.1, 0.2, [0.72, 1.04, 0.56]));
+  }
+  const jungleOakCrownGeo = mergeGeometries(jungleOakCrownParts, false)!;
+
+  // Archetype C: Tropical Jungle Palm
+  const palmTrunkParts: THREE.BufferGeometry[] = [];
+  let pxOff = 0;
+  for (let seg = 0; seg < 5; seg++) {
+    const cyl = new THREE.CylinderGeometry(0.28 - seg * 0.036, 0.34 - seg * 0.036, 1.75, 6);
+    const tilt = seg * 0.1;
+    cyl.rotateZ(-tilt);
+    cyl.translate(pxOff, seg * 1.56 + 0.875, 0);
+    pxOff += Math.sin(tilt) * 0.95;
+    palmTrunkParts.push(prepGeom(cyl));
+  }
+  const palmTrunkGeo = mergeGeometries(palmTrunkParts, false)!;
+
+  const palmCrownParts: THREE.BufferGeometry[] = [];
+  for (let f = 0; f < 8; f++) {
+    const a = (f / 8) * Math.PI * 2;
+    const frond = new THREE.PlaneGeometry(1.15, 3.8, 1, 3);
+    const fp = frond.attributes.position;
+    for (let v = 0; v < fp.count; v++) {
+      const fy = fp.getY(v) + 1.9;
+      const t = fy / 3.8;
+      fp.setXYZ(v, fp.getX(v) * (1 - t * 0.76), fy * 0.56, -t * t * 1.4 + t * 0.55);
+    }
+    frond.rotateX(0.92 + (f % 2) * 0.18);
+    frond.rotateY(a);
+    frond.translate(pxOff, 7.75, 0);
+    palmCrownParts.push(colorizeFoliage(frond, f * 1.3, 0.06, [0.78, 1.08, 0.48], false));
+  }
+  const palmCrownGeo = mergeGeometries(palmCrownParts, false)!;
+
+  interface VegChunk {
+    cx: number;
+    cz: number;
+    mesh: THREE.InstancedMesh;
+  }
+  const treeChunks: VegChunk[] = [];
+  const TREE_GRID = 8;
+  const TREE_SPAN = 320;
+  const treeCells = Array.from({ length: TREE_GRID * TREE_GRID }, () => ({
+    banyans: [] as { mat: number[]; col: [number, number, number] }[],
+    oaks: [] as { mat: number[]; col: [number, number, number] }[],
+    palms: [] as { mat: number[]; col: [number, number, number] }[],
+  }));
+
+  const dummy = new THREE.Object3D();
+  const treeCol = new THREE.Color();
+  let bIdx = 0;
+  let oIdx = 0;
+  let plIdx = 0;
+  const banyanTarget = compactMode ? 380 : 920;
+  const oakTarget = compactMode ? 400 : 960;
+  const palmTarget = compactMode ? 260 : 620;
+
+  for (let i = 0; i < 6500 && (bIdx < banyanTarget || oIdx < oakTarget || plIdx < palmTarget); i++) {
+    const angle = i * 2.39996;
+    const rad = 26 + Math.sqrt((i * 197) % 1060000);
+    const tx = Math.cos(angle) * rad;
+    const tz = Math.sin(angle) * rad;
+    const ty = aresGroundHeightAt(tx, tz);
+    if (ty < 1.9) continue;
+    // Keep major plazas & avenues clear of tree trunks
+    if (
+      Math.hypot(tx, tz - 48) < 22 ||
+      Math.hypot(tx, tz + 165) < 42 ||
+      Math.abs(tx) < 12.5 ||
+      Math.abs(tz - 18) < 12.5
+    ) {
+      continue;
+    }
+
+    let insideTower = false;
+    for (const [_, sx, sz, sw, sd] of heroSkyscrapers) {
+      if (Math.abs(tx - sx) < sw * 0.72 && Math.abs(tz - sz) < sd * 0.72) {
+        insideTower = true;
+        break;
+      }
+    }
+    if (insideTower) continue;
+
+    const s = 0.88 + ((i * 37) % 54) / 100;
+    dummy.position.set(tx, ty - 0.35, tz);
+    dummy.rotation.set((((i * 7) % 10) - 5) * 0.014, (i * 1.17) % (Math.PI * 2), (((i * 11) % 10) - 5) * 0.014);
+    dummy.scale.set(s, s * (0.9 + ((i * 13) % 28) / 100), s);
+    dummy.updateMatrix();
+
+    const ci = THREE.MathUtils.clamp(Math.floor((tx + 1280) / TREE_SPAN), 0, TREE_GRID - 1);
+    const cj = THREE.MathUtils.clamp(Math.floor((tz + 1280) / TREE_SPAN), 0, TREE_GRID - 1);
+    const cell = treeCells[cj * TREE_GRID + ci];
+
+    const isPalm = (ty < 5.0 || rad > 820 || (tz > 140 && rad > 250)) && plIdx < palmTarget && i % 3 !== 0;
+    const isBanyan = !isPalm && i % 3 === 0 && bIdx < banyanTarget;
+
+    if (isPalm) {
+      treeCol.setHSL(0.25 + ((i % 7) - 3) * 0.012, 0.56, 0.42 + (i % 4) * 0.04);
+      cell.palms.push({ mat: Array.from(dummy.matrix.elements), col: [treeCol.r, treeCol.g, treeCol.b] });
+      addCylCollider(`ares_palm_${plIdx}`, tx, tz, 0.52 * s, ty - 0.5, ty + 6.5 * s, false);
+      plIdx++;
+    } else if (isBanyan) {
+      treeCol.setHSL(0.32 + ((i % 7) - 3) * 0.014, 0.54, 0.36 + (i % 4) * 0.04);
+      cell.banyans.push({ mat: Array.from(dummy.matrix.elements), col: [treeCol.r, treeCol.g, treeCol.b] });
+      addCylCollider(`ares_banyan_${bIdx}`, tx, tz, 0.85 * s, ty - 0.5, ty + 8.5 * s, false);
+      bIdx++;
+    } else if (oIdx < oakTarget) {
+      treeCol.setHSL(0.28 + ((i % 7) - 3) * 0.014, 0.55, 0.4 + (i % 4) * 0.04);
+      cell.oaks.push({ mat: Array.from(dummy.matrix.elements), col: [treeCol.r, treeCol.g, treeCol.b] });
+      addCylCollider(`ares_oak_${oIdx}`, tx, tz, 0.62 * s, ty - 0.5, ty + 5.8 * s, false);
+      oIdx++;
+    }
+  }
+
+  const tmpMat4 = new THREE.Matrix4();
+  const buildTreeChunkPair = (
+    cx: number,
+    cz: number,
+    trunkGeo: THREE.BufferGeometry,
+    crownGeo: THREE.BufferGeometry,
+    entries: { mat: number[]; col: [number, number, number] }[]
+  ) => {
+    if (entries.length === 0) return;
+    const trunks = new THREE.InstancedMesh(trunkGeo, barkMat, entries.length);
+    const crowns = new THREE.InstancedMesh(crownGeo, foliageMat, entries.length);
+    trunks.castShadow = true;
+    trunks.receiveShadow = true;
+    for (let k = 0; k < entries.length; k++) {
+      tmpMat4.fromArray(entries[k].mat);
+      trunks.setMatrixAt(k, tmpMat4);
+      crowns.setMatrixAt(k, tmpMat4);
+      treeCol.setRGB(entries[k].col[0], entries[k].col[1], entries[k].col[2]);
+      crowns.setColorAt(k, treeCol);
+    }
+    trunks.instanceMatrix.needsUpdate = true;
+    crowns.instanceMatrix.needsUpdate = true;
+    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    trunks.computeBoundingSphere();
+    crowns.computeBoundingSphere();
+    worldScene.add(trunks, crowns);
+    treeChunks.push({ cx, cz, mesh: trunks }, { cx, cz, mesh: crowns });
+  };
+
+  for (let cj = 0; cj < TREE_GRID; cj++) {
+    for (let ci = 0; ci < TREE_GRID; ci++) {
+      const cx = -1280 + (ci + 0.5) * TREE_SPAN;
+      const cz = -1280 + (cj + 0.5) * TREE_SPAN;
+      const cell = treeCells[cj * TREE_GRID + ci];
+      buildTreeChunkPair(cx, cz, banyanTrunkGeo, banyanCrownGeo, cell.banyans);
+      buildTreeChunkPair(cx, cz, jungleOakTrunkGeo, jungleOakCrownGeo, cell.oaks);
+      buildTreeChunkPair(cx, cz, palmTrunkGeo, palmCrownGeo, cell.palms);
+    }
+  }
+
+  // 7. Dense Jungle Undergrowth (16x16 Chunked Wind-Reactive Grass, Reeds, Tropical Ferns & Wildflowers)
+  const buildRealisticGrassTuft = (blades: number, minH: number, maxH: number, goldenTip: boolean): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    for (let b = 0; b < blades; b++) {
+      const yaw = (b / blades) * Math.PI * 2 + (b % 2) * 0.45;
+      const lean = 0.16 + (b % 4) * 0.09;
+      const height = minH + ((b * 37) % 100) / 100 * (maxH - minH);
+      const w0 = goldenTip ? 0.056 : 0.084;
+      const w1 = goldenTip ? 0.036 : 0.056;
+      const dx = Math.cos(yaw);
+      const dz = Math.sin(yaw);
+      const px = -dz;
+      const pz = dx;
+      const ox0 = dx * (goldenTip ? 0.08 : 0.16);
+      const oz0 = dz * (goldenTip ? 0.08 : 0.16);
+      const x1 = ox0 + dx * lean * 0.42;
+      const y1 = height * 0.48;
+      const z1 = oz0 + dz * lean * 0.42;
+      const x2 = ox0 + dx * lean;
+      const y2 = height;
+      const z2 = oz0 + dz * lean;
+
+      const verts = new Float32Array([
+        ox0 - px * w0, 0, oz0 - pz * w0,
+        ox0 + px * w0, 0, oz0 + pz * w0,
+        x1 + px * w1, y1, z1 + pz * w1,
+        ox0 - px * w0, 0, oz0 - pz * w0,
+        x1 + px * w1, y1, z1 + pz * w1,
+        x1 - px * w1, y1, z1 - pz * w1,
+        x1 - px * w1, y1, z1 - pz * w1,
+        x1 + px * w1, y1, z1 + pz * w1,
+        x2, y2, z2,
+      ]);
+      const c0 = [0.09, 0.24, 0.08];
+      const c1 = [0.24, 0.56, 0.18];
+      const c2 = goldenTip ? [0.84, 0.8, 0.32] : [0.56, 0.9, 0.28];
+      const cols = new Float32Array([
+        ...c0, ...c0, ...c1,
+        ...c0, ...c1, ...c1,
+        ...c1, ...c1, ...c2,
+      ]);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      g.computeVertexNormals();
+      parts.push(g);
+    }
+    return mergeGeometries(parts, false)!;
+  };
+
+  const buildFernClusterGeo = (): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < 6; f++) {
+      const ang = (f / 6) * Math.PI * 2 + (f % 2) * 0.25;
+      const frond = new THREE.PlaneGeometry(0.52, 1.55, 1, 3);
+      const fp = frond.attributes.position;
+      const cols = new Float32Array(fp.count * 3);
+      for (let v = 0; v < fp.count; v++) {
+        const fy = fp.getY(v) + 0.775;
+        const t = fy / 1.55;
+        fp.setXYZ(v, fp.getX(v) * (1 - t * 0.72), fy * 0.74, -t * t * 0.5 + t * 0.25);
+        cols[v * 3] = 0.14 + t * 0.22;
+        cols[v * 3 + 1] = 0.4 + t * 0.4;
+        cols[v * 3 + 2] = 0.12 + t * 0.1;
+      }
+      frond.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      frond.rotateX(0.68 + (f % 2) * 0.16);
+      frond.rotateY(ang);
+      frond.computeVertexNormals();
+      parts.push(prepGeom(frond));
+    }
+    return mergeGeometries(parts, false)!;
+  };
+
+  const grassBladeMat = createGrassBladeMaterial();
+  const tuftGeo = buildRealisticGrassTuft(compactMode ? 3 : 5, 0.52, 1.15, false);
+  const reedGeo = buildRealisticGrassTuft(compactMode ? 2 : 3, 1.15, 1.75, true);
+  const fernGeo = buildFernClusterGeo();
+
+  const grassChunks: VegChunk[] = [];
+  const GRID_N = 16;
+  const CHUNK_SPAN = 160;
+  const grassGrid: { mat: number[]; col: [number, number, number] }[][] = Array.from({ length: GRID_N * GRID_N }, () => []);
+  const reedGrid: { mat: number[]; col: [number, number, number] }[][] = Array.from({ length: GRID_N * GRID_N }, () => []);
+  const fernGrid: { mat: number[]; col: [number, number, number] }[][] = Array.from({ length: GRID_N * GRID_N }, () => []);
+  const flowerGrid: { mat: number[]; col: [number, number, number] }[][] = Array.from({ length: GRID_N * GRID_N }, () => []);
+
+  const grassCol = new THREE.Color();
+  const grassTarget = compactMode ? 42000 : 128000;
+  let gPlaced = 0;
+  for (let i = 0; i < 260000 && gPlaced < grassTarget; i++) {
+    const a = i * 2.39996;
+    const rad = 5 + Math.sqrt((i * 173) % 1210000);
+    const gx = Math.cos(a) * rad;
+    const gz = Math.sin(a) * rad;
+    if (Math.hypot(gx, gz - 48) < 11.5) continue;
+    const gy = aresGroundHeightAt(gx, gz);
+    if (gy < 1.8 || gy > 24.0) continue;
+
+    const ci = THREE.MathUtils.clamp(Math.floor((gx + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    const cj = THREE.MathUtils.clamp(Math.floor((gz + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    dummy.position.set(gx, gy - 0.05, gz);
+    dummy.rotation.set(0, (i * 1.7) % (Math.PI * 2), 0);
+    const gs = 0.9 + (i % 7) * 0.18;
+    dummy.scale.set(gs, gs * (0.88 + (i % 5) * 0.19), gs);
+    dummy.updateMatrix();
+    grassCol.setHSL(0.28 + ((i % 11) - 5) * 0.012, 0.56, 0.68 + (i % 6) * 0.07);
+    grassGrid[cj * GRID_N + ci].push({
+      mat: Array.from(dummy.matrix.elements),
+      col: [grassCol.r, grassCol.g, grassCol.b],
+    });
+    gPlaced++;
+  }
+
+  let rdPlaced = 0;
+  const aresReedTarget = compactMode ? 6000 : 18000;
+  for (let i = 0; i < 42000 && rdPlaced < aresReedTarget; i++) {
+    const a = i * 2.137;
+    const rad = 10 + Math.sqrt((i * 269) % 1180000);
+    const rx = Math.cos(a) * rad;
+    const rz = Math.sin(a) * rad;
+    if (Math.hypot(rx, rz - 48) < 12.0) continue;
+    const ry = aresGroundHeightAt(rx, rz);
+    if (ry < 1.5 || ry > 18.0) continue;
+    const ci = THREE.MathUtils.clamp(Math.floor((rx + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    const cj = THREE.MathUtils.clamp(Math.floor((rz + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    dummy.position.set(rx, ry - 0.05, rz);
+    dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
+    dummy.scale.setScalar(0.96 + (i % 5) * 0.2);
+    dummy.updateMatrix();
+    grassCol.setHSL(0.2 + (i % 7) * 0.015, 0.54, 0.8);
+    reedGrid[cj * GRID_N + ci].push({
+      mat: Array.from(dummy.matrix.elements),
+      col: [grassCol.r, grassCol.g, grassCol.b],
+    });
+    rdPlaced++;
+  }
+
+  let fnPlaced = 0;
+  const aresFernTarget = compactMode ? 3200 : 9500;
+  for (let i = 0; i < 24000 && fnPlaced < aresFernTarget; i++) {
+    const a = i * 2.618;
+    const rad = 12 + Math.sqrt((i * 211) % 1140000);
+    const fx = Math.cos(a) * rad;
+    const fz = Math.sin(a) * rad;
+    if (Math.hypot(fx, fz - 48) < 12.0) continue;
+    const fy = aresGroundHeightAt(fx, fz);
+    if (fy < 1.8 || fy > 21.0) continue;
+    const ci = THREE.MathUtils.clamp(Math.floor((fx + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    const cj = THREE.MathUtils.clamp(Math.floor((fz + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    dummy.position.set(fx, fy - 0.06, fz);
+    dummy.rotation.set(0, (i * 1.4) % (Math.PI * 2), 0);
+    dummy.scale.setScalar(0.95 + (i % 5) * 0.24);
+    dummy.updateMatrix();
+    grassCol.setHSL(0.32 + ((i % 7) - 3) * 0.014, 0.56, 0.66 + (i % 4) * 0.08);
+    fernGrid[cj * GRID_N + ci].push({
+      mat: Array.from(dummy.matrix.elements),
+      col: [grassCol.r, grassCol.g, grassCol.b],
+    });
+    fnPlaced++;
+  }
+
+  const flowerGeo = new THREE.DodecahedronGeometry(0.22, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
+  const flowerPalette = [0xf59e0b, 0xf43f5e, 0xfef08a, 0x38bdf8];
+  const flowerCol = new THREE.Color();
+  let flPlaced = 0;
+  const aresFlowerTarget = compactMode ? 1600 : 4500;
+  for (let i = 0; i < 12000 && flPlaced < aresFlowerTarget; i++) {
+    const a = i * 1.91;
+    const rad = 10 + Math.sqrt((i * 179) % 1120000);
+    const fx = Math.cos(a) * rad;
+    const fz = Math.sin(a) * rad;
+    if (Math.hypot(fx, fz - 48) < 12.0) continue;
+    const fy = aresGroundHeightAt(fx, fz);
+    if (fy < 2.2 || fy > 18.0) continue;
+    const ci = THREE.MathUtils.clamp(Math.floor((fx + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    const cj = THREE.MathUtils.clamp(Math.floor((fz + 1280) / CHUNK_SPAN), 0, GRID_N - 1);
+    dummy.position.set(fx, fy + 0.28, fz);
+    dummy.rotation.set(0, i * 0.7, 0);
+    dummy.scale.setScalar(0.9 + (i % 4) * 0.25);
+    dummy.updateMatrix();
+    flowerCol.setHex(flowerPalette[i % flowerPalette.length]);
+    flowerGrid[cj * GRID_N + ci].push({
+      mat: Array.from(dummy.matrix.elements),
+      col: [flowerCol.r, flowerCol.g, flowerCol.b],
+    });
+    flPlaced++;
+  }
+
+  const buildVegChunk = (
+    cx: number,
+    cz: number,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    entries: { mat: number[]; col: [number, number, number] }[]
+  ) => {
+    if (entries.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, entries.length);
+    for (let k = 0; k < entries.length; k++) {
+      tmpMat4.fromArray(entries[k].mat);
+      inst.setMatrixAt(k, tmpMat4);
+      grassCol.setRGB(entries[k].col[0], entries[k].col[1], entries[k].col[2]);
+      inst.setColorAt(k, grassCol);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    worldScene.add(inst);
+    grassChunks.push({ cx, cz, mesh: inst });
+  };
+
+  for (let cj = 0; cj < GRID_N; cj++) {
+    for (let ci = 0; ci < GRID_N; ci++) {
+      const idx = cj * GRID_N + ci;
+      const cx = -1280 + (ci + 0.5) * CHUNK_SPAN;
+      const cz = -1280 + (cj + 0.5) * CHUNK_SPAN;
+      buildVegChunk(cx, cz, tuftGeo, grassBladeMat, grassGrid[idx]);
+      buildVegChunk(cx, cz, reedGeo, grassBladeMat, reedGrid[idx]);
+      buildVegChunk(cx, cz, fernGeo, foliageMat, fernGrid[idx]);
+      buildVegChunk(cx, cz, flowerGeo, flowerMat, flowerGrid[idx]);
+    }
+  }
+
+  // 8. Instanced Ruined Concrete Debris Slabs & Mossy Boulders
+  const debrisTarget = compactMode ? 240 : 520;
+  const debrisGeo = new THREE.BoxGeometry(2.6, 1.4, 2.2);
+  const debrisInst = new THREE.InstancedMesh(debrisGeo, concreteMat, debrisTarget);
+  debrisInst.castShadow = !compactMode;
+  debrisInst.receiveShadow = true;
+  let debIdx = 0;
+  for (let i = 0; i < 1400 && debIdx < debrisTarget; i++) {
+    const a = i * 1.618 * Math.PI * 2;
+    const rad = 28 + Math.sqrt((i * 239) % 1040000);
+    const rx = Math.cos(a) * rad;
+    const rz = Math.sin(a) * rad;
+    const ry = aresGroundHeightAt(rx, rz);
+    if (ry < 1.2 || Math.hypot(rx, rz - 48) < 20 || Math.abs(rx) < 11) continue;
+    const sc = 0.65 + ((i * 17) % 90) / 100;
+    dummy.position.set(rx, ry + 0.3 * sc, rz);
+    dummy.rotation.set(((i % 5) - 2) * 0.14, i * 1.1, (((i + 1) % 5) - 2) * 0.14);
+    dummy.scale.set(sc * 1.3, sc * 0.85, sc);
+    dummy.updateMatrix();
+    debrisInst.setMatrixAt(debIdx, dummy.matrix);
+    addCylCollider(`ares_debris_${debIdx}`, rx, rz, 1.35 * sc, ry - 0.8, ry + 1.1 * sc, true);
+    debIdx++;
+  }
+  debrisInst.count = debIdx;
+  debrisInst.instanceMatrix.needsUpdate = true;
+  debrisInst.computeBoundingSphere();
+  worldScene.add(debrisInst);
+
+  // Breakable Urban Cyber Crates
+  const crateGeo = new THREE.BoxGeometry(1.3, 1.3, 1.3);
+  const crateMat = new THREE.MeshStandardMaterial({
+    map: textures.cyberWallAlbedo,
+    emissiveMap: textures.cyberWallEmissive,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+    metalness: 0.5,
+  });
+  const crateCoords: [number, number][] = [
+    [-5, 22], [5, 22], [18, 40], [-18, 40],
+    [42, 10], [-42, 10], [82, 48], [-82, 48],
+    [16, -64], [-16, -64], [0, -112], [0, 108],
+  ];
+  crateCoords.forEach(([cx, cz], idx) => {
+    const cy = aresGroundHeightAt(cx, cz) + 0.65;
+    const mesh = new THREE.Mesh(crateGeo, crateMat);
+    mesh.position.set(cx, cy, cz);
+    mesh.castShadow = true;
+    worldScene.add(mesh);
+    dynamicProps.push({
+      id: `ares_crate_${idx}`,
+      position: new THREE.Vector3(cx, cy, cz),
+      velocity: new THREE.Vector3(),
+      rotVel: new THREE.Vector3(),
+      radius: 0.9,
+      broken: false,
+      respawnTimer: 0,
+      homePos: new THREE.Vector3(cx, cy, cz),
+      mesh,
+    });
+  });
+
+  // 9. Springs, Dash Rings & Boost Pads across the Ruined Metropolis
+  const springBaseMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.25 });
+  const springPadMat = new THREE.MeshStandardMaterial({ color: 0xff2a3a, emissive: 0xaa0011, emissiveIntensity: 0.55, roughness: 0.3 });
+  const springCoilMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.75, roughness: 0.25 });
+  const addSpring = (id: string, x: number, z: number, impX: number, impY: number, impZ: number, yOffset = 0) => {
+    const gy = aresGroundHeightAt(x, z) + yOffset;
+    const g = new THREE.Group();
+    g.position.set(x, gy, z);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.35, 16), springBaseMat);
+    base.position.y = 0.175;
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.38, 12), springCoilMat);
+    coil.position.y = 0.44;
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.32, 0.3, 18), springPadMat);
+    pad.name = 'springPad';
+    pad.position.y = 0.62;
+    g.add(base, coil, pad);
+    worldScene.add(g);
+    springs.push({
+      id,
+      position: new THREE.Vector3(x, gy + 0.62, z),
+      impulse: new THREE.Vector3(impX, impY, impZ),
+      mesh: g,
+      cooldown: 0,
+    });
+  };
+  addSpring('ares_spring_plaza', 0, 14, 0, 40, -24);
+  addSpring('ares_spring_e_tower', 42, 68, 12, 44, 0);
+  addSpring('ares_spring_w_tower', -44, 64, -12, 46, 0);
+  addSpring('ares_spring_hwy_e', 62, 18, 16, 40, -14);
+  addSpring('ares_spring_hwy_w', -64, 24, -16, 40, -14);
+  addSpring('ares_spring_citadel', 0, -112, 0, 44, -26);
+  addSpring('ares_spring_south', 0, 120, 0, 42, -22);
+  addSpring('ares_spring_far_e', 180, 16, 14, 42, -12);
+  addSpring('ares_spring_far_w', -180, 16, -14, 42, -12);
+
+  const dashRingMat = new THREE.MeshStandardMaterial({
+    color: 0xffc824,
+    emissive: 0xee7700,
+    emissiveIntensity: 0.68,
+    metalness: 0.75,
+    roughness: 0.2,
+  });
+  const addDashRing = (id: string, x: number, yOffset: number, z: number, dirX: number, dirY: number, dirZ: number, speed = 64) => {
+    const gy = aresGroundHeightAt(x, z) + yOffset;
+    const g = new THREE.Group();
+    g.position.set(x, gy, z);
+    const dir = new THREE.Vector3(dirX, dirY, dirZ).normalize();
+    g.lookAt(x + dir.x, gy + dir.y, z + dir.z);
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.24, 12, 28), dashRingMat));
+    worldScene.add(g);
+    dashRings.push({ id, position: new THREE.Vector3(x, gy, z), direction: dir, speed, mesh: g, cooldown: 0 });
+  };
+  addDashRing('ares_dash_1', 0, 16, -6, 0, 0.25, -1, 62);
+  addDashRing('ares_dash_2', 58, 22, 44, 0.5, 0.35, -0.8, 62);
+  addDashRing('ares_dash_3', -60, 22, 44, -0.5, 0.35, -0.8, 62);
+  addDashRing('ares_dash_4', 0, 26, -78, 0, 0.28, -1, 66);
+  addDashRing('ares_dash_5', 110, 24, -20, 0.4, 0.3, -0.8, 62);
+  addDashRing('ares_dash_6', -110, 24, -20, -0.4, 0.3, -0.8, 62);
+
+  const boostPadMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+    metalness: 0.5,
+  });
+  const addBoostPad = (id: string, x: number, z: number, dirX: number, dirZ: number, speed = 52) => {
+    const gy = aresGroundHeightAt(x, z);
+    const dir = new THREE.Vector3(dirX, 0, dirZ).normalize();
+    const g = new THREE.Group();
+    g.position.set(x, gy + 0.08, z);
+    g.lookAt(x + dir.x, gy + 0.08, z + dir.z);
+    g.add(
+      new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 4.6), concreteMat),
+      new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 3.9), boostPadMat)
+    );
+    worldScene.add(g);
+    boostPads.push({ id, position: new THREE.Vector3(x, gy + 0.2, z), direction: dir, speed, mesh: g, cooldown: 0 });
+  };
+  addBoostPad('ares_pad_plaza', 0, 32, 0, -1, 50);
+  addBoostPad('ares_pad_ave_n', 0, -48, 0, -1, 54);
+  addBoostPad('ares_pad_east', 54, 18, 1, 0, 52);
+  addBoostPad('ares_pad_west', -54, 18, -1, 0, 52);
+  addBoostPad('ares_pad_south', 0, 92, 0, 1, 52);
+  addBoostPad('ares_pad_citadel', 0, -98, 0, -1, 56);
+
+  // 10. 7 Scattered Chaos Emeralds + 8 Memory Tokens
+  const aresEmeraldSpecs: Array<[string, number, number, number, string, number]> = [
+    ['ares_em_1', 0, aresGroundHeightAt(0, 22) + 2.2, 22, 'Изумруд Центральной Плазы', 0x10ff68],
+    ['ares_em_2', 86, aresGroundHeightAt(86, 12) + 16.5, 12, 'Изумруд Восточной Эстакады', 0x00e5ff],
+    ['ares_em_3', -100, aresGroundHeightAt(-100, 65) + 58.0, 65, 'Изумруд Крыши Небоскрёба', 0xffd700],
+    ['ares_em_4', 0, aresGroundHeightAt(0, -138) + 2.5, -138, 'Изумруд Цитадели Виверна', 0xff4500],
+    ['ares_em_5', 140, aresGroundHeightAt(140, -60) + 68.0, -60, 'Изумруд Финансовой Башни', 0x9370db],
+    ['ares_em_6', -88, aresGroundHeightAt(-88, 18) + 15.5, 18, 'Изумруд Западного Моста', 0xff69b4],
+    ['ares_em_7', 0, aresGroundHeightAt(0, 132) + 12.5, 132, 'Изумруд Южного Перехода', 0x00ffff],
+  ];
+
+  aresEmeraldSpecs.forEach(([id, ex, ey, ez, name, colorHex]) => {
     const g = new THREE.Group();
     g.position.set(ex, ey, ez);
     const gemMesh = new THREE.Mesh(
@@ -2656,16 +4080,14 @@ export function buildAresRuinedCityWorld(
       })
     );
     gemMesh.castShadow = true;
-    g.add(gemMesh);
-
-    const beamGeo = new THREE.CylinderGeometry(0.18, 0.18, 48, 12);
-    const beamMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 });
-    const beam = new THREE.Mesh(beamGeo, beamMat);
-    beam.position.y = 24;
-    g.add(beam);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.55, 58, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+    );
+    beam.position.y = 29;
+    g.add(gemMesh, beam);
     emeraldBeams.set(id, beam);
     worldScene.add(g);
-
     collectibles.push({
       id,
       kind: 'emerald',
@@ -2677,9 +4099,250 @@ export function buildAresRuinedCityWorld(
     });
   });
 
-  // Zone 2 Boss: Wyvern Mech at (0, -165)
+  // 8 Memory Tokens in Ruined City
+  const tokenSpots: Array<[number, number, number, string]> = [
+    [16, 1.8, 36, 'Токен Ареса I'],
+    [-22, 1.8, -14, 'Токен Ареса II'],
+    [56, 48.0, 72, 'Токен Крыши Востока'],
+    [-58, 54.0, 68, 'Токен Крыши Запада'],
+    [95, 50.0, 60, 'Токен Небоскрёба'],
+    [0, 39.0, -68, 'Токен Небесного Рельса'],
+    [180, 2.2, 22, 'Токен Восточных Джунглей'],
+    [-180, 2.2, 22, 'Токен Западных Джунглей'],
+  ];
+  tokenSpots.forEach(([tx, tyOff, tz, label], idx) => {
+    const ty = aresGroundHeightAt(tx, tz) + tyOff;
+    const g = new THREE.Group();
+    g.position.set(tx, ty, tz);
+    g.add(
+      new THREE.Mesh(
+        new THREE.TorusGeometry(0.75, 0.18, 8, 20),
+        new THREE.MeshStandardMaterial({ color: 0xff55aa, emissive: 0xcc2277, emissiveIntensity: 0.65, roughness: 0.25 })
+      )
+    );
+    worldScene.add(g);
+    collectibles.push({
+      id: `ares_token_${idx}`,
+      kind: 'token',
+      position: new THREE.Vector3(tx, ty, tz),
+      mesh: g,
+      collected: false,
+      label,
+      color: 0xff55aa,
+    });
+  });
+
+  // 11. Cyber Space Portals in Ares City
+  const addPortal = (id: string, title: string, x: number, z: number) => {
+    const gy = aresGroundHeightAt(x, z);
+    const g = new THREE.Group();
+    g.position.set(x, gy, z);
+    const archL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 7.5, 1.6), concreteMat);
+    archL.position.set(-3.2, 3.75, 0);
+    const archR = new THREE.Mesh(new THREE.BoxGeometry(1.4, 7.5, 1.6), concreteMat);
+    archR.position.set(3.2, 3.75, 0);
+    const archT = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.4, 1.8), concreteMat);
+    archT.position.set(0, 7.6, 0);
+    const vortex = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.22, 12, 36), amberTrimMat);
+    vortex.name = 'portalRing';
+    vortex.position.set(0, 3.8, 0);
+    const core = new THREE.Mesh(
+      new THREE.CircleGeometry(2.35, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.4, side: THREE.DoubleSide })
+    );
+    core.position.set(0, 3.8, 0);
+    g.add(archL, archR, archT, vortex, core);
+    worldScene.add(g);
+    addBoxCollider(`${id}_pL`, x - 3.2, z, 0.75, 0.85, 0, gy - 0.5, gy + 7.5, true);
+    addBoxCollider(`${id}_pR`, x + 3.2, z, 0.75, 0.85, 0, gy - 0.5, gy + 7.5, true);
+    portals.push({ id, title, position: new THREE.Vector3(x, gy + 3.5, z), mesh: g, cleared: false, rewardPosition: new THREE.Vector3(x, gy + 2, z + 6) });
+  };
+  addPortal('portal_1_3', 'Кибер-Пространство 2-1: Speed Highway (3D)', 48, 26);
+  addPortal('portal_1_5', 'Кибер-Пространство 2-2: Rooftop Run (3D)', -52, 26);
+  addPortal('portal_1_6', 'Кибер-Пространство 2-3: Crisis City (3D+2D)', 0, -92);
+
+  // 12. Story NPCs in Ares City (Tails & Sage)
+  const tailsMesh = createTailsModel(textures);
+  const tailsPos = new THREE.Vector3(-8, aresGroundHeightAt(-8, 42), 42);
+  tailsMesh.position.copy(tailsPos);
+  tailsMesh.rotation.y = 0.55;
+  worldScene.add(tailsMesh);
+  addCylCollider('ares_npc_tails_col', tailsPos.x, tailsPos.z, 0.65, tailsPos.y - 0.5, tailsPos.y + 1.8, false);
+  npcs.push({
+    id: 'npc_tails',
+    name: 'Тейлз',
+    portrait: 'tails',
+    position: tailsPos,
+    mesh: tailsMesh,
+    talked: false,
+    dialogue: [
+      { speaker: 'Тейлз', portrait: 'tails', text: 'Соник! Похоже, тот красный колосс сбил «Торнадо» прямо над заросшим мегаполисом Арес!' },
+      { speaker: 'Тейлз', portrait: 'tails', text: 'Изумруды Хаоса разбросало по крышам 4K-небоскрёбов, разрушенным автострадам и джунглям. Беги с [Shift] прямо по вертикальным фасадам зданий!' },
+      { speaker: 'Соник', portrait: 'hero', text: 'Мы в порядке, Тейлз! Я соберу все 7 Изумрудов и разберусь с «Колоссом Виверн»!' },
+    ],
+  });
+
+  const sageMesh = createSageModel();
+  const sagePos = new THREE.Vector3(16, aresGroundHeightAt(16, -68), -68);
+  sageMesh.position.copy(sagePos);
+  sageMesh.rotation.y = -0.4;
+  worldScene.add(sageMesh);
+  addCylCollider('ares_npc_sage_col', sagePos.x, sagePos.z, 0.7, sagePos.y - 0.5, sagePos.y + 2.2, false);
+  npcs.push({
+    id: 'npc_sage',
+    name: 'Сейдж',
+    portrait: 'sage',
+    position: sagePos,
+    mesh: sageMesh,
+    talked: false,
+    dialogue: [
+      { speaker: 'Сейдж', portrait: 'sage', text: 'Город Арес был центром древней цивилизации до того, как джунгли поглотили башни.' },
+      { speaker: 'Сейдж', portrait: 'sage', text: 'Колосс «Виверн» намного быстрее Гиганто. Собери 7 Изумрудов Хаоса, активируй Супер-Форму [T] и разрушь его красный барьер.' },
+    ],
+  });
+
+  // 13. Open-World Quests (Speed Gates, Lost Kocos, Cyloop Obelisks)
+  const gateCoords: Array<[number, number]> = [
+    [-26, 36], [-38, 8], [-58, -16], [-78, 18],
+    [-82, 54], [-54, 72], [-28, 76], [0, 82],
+  ];
+  gateCoords.forEach(([gx, gz], idx) => {
+    const gy = aresGroundHeightAt(gx, gz);
+    const nextPt = gateCoords[Math.min(gateCoords.length - 1, idx + 1)];
+    const prevPt = gateCoords[Math.max(0, idx - 1)];
+    const yaw = Math.atan2(nextPt[0] - prevPt[0], nextPt[1] - prevPt[1]);
+    const g = new THREE.Group();
+    g.position.set(gx, gy, gz);
+    g.rotation.y = yaw;
+    const pL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.2, 0.65), concreteMat);
+    pL.position.set(-3.2, 2.6, 0);
+    const pR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.2, 0.65), concreteMat);
+    pR.position.set(3.2, 2.6, 0);
+    const ringMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(2.85, 0.2, 10, 28),
+      new THREE.MeshStandardMaterial({
+        color: idx === 0 ? 0xfbbf24 : 0x22d3ee,
+        emissive: idx === 0 ? 0xf59e0b : 0x06b6d4,
+        emissiveIntensity: idx === 0 ? 0.9 : 0.45,
+      })
+    );
+    ringMesh.position.set(0, 3.1, 0);
+    const beamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.6, 40, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: idx === 0 ? 0xfbbf24 : 0x22d3ee, transparent: true, opacity: idx === 0 ? 0.22 : 0, side: THREE.DoubleSide, depthWrite: false })
+    );
+    beamMesh.position.set(0, 20, 0);
+    g.add(pL, pR, ringMesh, beamMesh);
+    worldScene.add(g);
+    speedGates.push({ id: `ares_gate_${idx}`, index: idx, position: new THREE.Vector3(gx, gy + 2.8, gz), mesh: g, ringMesh, beamMesh });
+  });
+
+  const lostKocoSpecs: Array<[string, string, number, number]> = [
+    ['ares_koco_0', 'Коко-Архитектор', -34, 58],
+    ['ares_koco_1', 'Коко у Эстакады', 72, 34],
+    ['ares_koco_2', 'Коко Джунглей', -126, 26],
+    ['ares_koco_3', 'Коко Финансов', 132, -32],
+    ['ares_koco_4', 'Коко Южного Канала', 32, 128],
+    ['ares_koco_5', 'Коко Цитадели', -46, -118],
+  ];
+  lostKocoSpecs.forEach(([kid, kname, kx, kz]) => {
+    const ky = aresGroundHeightAt(kx, kz);
+    const kMesh = createKocoModel();
+    kMesh.position.set(kx, ky + 0.15, kz);
+    kMesh.scale.setScalar(1.22);
+    worldScene.add(kMesh);
+    const beamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.42, 34, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.17, side: THREE.DoubleSide, depthWrite: false })
+    );
+    beamMesh.position.set(kx, ky + 17, kz);
+    worldScene.add(beamMesh);
+    lostKocos.push({ id: kid, name: kname, position: new THREE.Vector3(kx, ky + 0.8, kz), mesh: kMesh, beamMesh, rescued: false });
+  });
+
+  const obeliskSpecs: Array<[string, string, number, number]> = [
+    ['ares_ob_0', 'Обелиск Плазы', 26, 56],
+    ['ares_ob_1', 'Обелиск Небоскрёбов', -66, -10],
+    ['ares_ob_2', 'Обелиск Автострады', 96, -24],
+    ['ares_ob_3', 'Обелиск Порта', 0, 114],
+  ];
+  obeliskSpecs.forEach(([oid, oname, ox, oz]) => {
+    const oy = aresGroundHeightAt(ox, oz);
+    const g = new THREE.Group();
+    g.position.set(ox, oy, oz);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.2, 0.7, 8), concreteMat);
+    base.position.y = 0.35;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 5.2, 6), concreteMat);
+    shaft.position.y = 3.1;
+    const ringBase = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.1, 8, 28), amberTrimMat);
+    ringBase.rotation.x = Math.PI / 2;
+    ringBase.position.y = 0.2;
+    const crystalMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.85, 0),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.85, roughness: 0.15, metalness: 0.4 })
+    );
+    crystalMesh.position.y = 6.7;
+    crystalMesh.scale.set(1, 1.45, 1);
+    g.add(base, shaft, ringBase, crystalMesh);
+    worldScene.add(g);
+    addCylCollider(`${oid}_col`, ox, oz, 1.3, oy - 0.5, oy + 5.8, false);
+    cyloopObelisks.push({ id: oid, name: oname, position: new THREE.Vector3(ox, oy + 1.0, oz), mesh: g, crystalMesh, activated: false });
+  });
+
+  // 14. Enemies, Patrol Quest & Boss «КОЛОСС ВИВЕРН» (Wyvern)
+  const addAresEnemy = (id: string, kind: 'soldier' | 'shield_guardian', x: number, z: number) => {
+    const gy = aresGroundHeightAt(x, z);
+    const mesh = createEnemyModel(kind);
+    mesh.position.set(x, gy, z);
+    worldScene.add(mesh);
+    const hp = kind === 'shield_guardian' ? 45 : 22;
+    enemies.push({
+      id,
+      kind,
+      position: new THREE.Vector3(x, gy, z),
+      homePosition: new THREE.Vector3(x, gy, z),
+      velocity: new THREE.Vector3(),
+      hp,
+      maxHp: hp,
+      shielded: kind === 'shield_guardian',
+      alive: true,
+      hitFlash: 0,
+      attackTimer: 0,
+      stunTimer: 0,
+      mesh,
+      radius: kind === 'shield_guardian' ? 2.1 : 1.3,
+      height: 2.2,
+      phase: 1,
+      attackState: 'idle',
+      attackDuration: 0,
+    });
+  };
+  addAresEnemy('ares_sol_1', 'soldier', 14, -12);
+  addAresEnemy('ares_sol_2', 'soldier', -18, -22);
+  addAresEnemy('ares_sol_3', 'soldier', 74, 24);
+  addAresEnemy('ares_sol_4', 'soldier', -72, 12);
+  addAresEnemy('ares_sol_5', 'soldier', 195, 22);
+  addAresEnemy('ares_sol_6', 'soldier', -195, 28);
+  addAresEnemy('ares_grd_1', 'shield_guardian', 8, -54);
+  addAresEnemy('ares_grd_2', 'shield_guardian', 90, 6);
+  addAresEnemy('ares_grd_3', 'shield_guardian', -92, 12);
+  addAresEnemy('ares_grd_4', 'shield_guardian', 238, 18);
+
+  const aresPatrols: Array<[string, 'soldier' | 'shield_guardian', number, number]> = [
+    ['ares_patrol_1', 'soldier', 68, 18],
+    ['ares_patrol_2', 'soldier', 112, -22],
+    ['ares_patrol_3', 'soldier', -74, -18],
+    ['ares_patrol_4', 'shield_guardian', 38, -76],
+    ['ares_patrol_5', 'soldier', -40, -76],
+  ];
+  for (const [pid, pkind, px, pz] of aresPatrols) {
+    addAresEnemy(pid, pkind, px, pz);
+    patrolEnemyIds.push(pid);
+  }
+
+  // Winged Biomechanical Boss «КОЛОСС ВИВЕРН» at Northern Citadel (0, -165)
   const wyvernY = aresGroundHeightAt(0, -165);
-  const wyvernMesh = createEnemyModel('titan');
+  const wyvernMesh = createWyvernModel();
   wyvernMesh.position.set(0, wyvernY, -165);
   worldScene.add(wyvernMesh);
   enemies.push({
@@ -2688,66 +4351,256 @@ export function buildAresRuinedCityWorld(
     position: new THREE.Vector3(0, wyvernY, -165),
     homePosition: new THREE.Vector3(0, wyvernY, -165),
     velocity: new THREE.Vector3(),
-    hp: 600,
-    maxHp: 600,
+    hp: 650,
+    maxHp: 650,
     shielded: true,
     alive: true,
     hitFlash: 0,
     attackTimer: 0,
     stunTimer: 0,
     mesh: wyvernMesh,
-    radius: 15.0,
+    radius: 15.5,
     height: 36.0,
     phase: 1,
     attackState: 'idle',
     attackDuration: 0,
   });
 
-  // Rings and standard props for Ares City
+  // 15. Instanced Animated Golden Rings across Avenues, Highways, Rails & Plazas (360 rings)
   const rings: RingInstanceData[] = [];
-  const ringGeo = new THREE.TorusGeometry(0.55, 0.12, 8, 20);
-  ringGeo.rotateX(Math.PI / 2);
-  const ringMat = new THREE.MeshStandardMaterial({
-    color: 0xffd700,
-    emissive: 0xffa500,
-    emissiveIntensity: 0.8,
-    roughness: 0.2,
-    metalness: 0.9,
-  });
-  const ringInstancedMesh = new THREE.InstancedMesh(ringGeo, ringMat, 180);
-  ringInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  ringInstancedMesh.castShadow = true;
-  worldScene.add(ringInstancedMesh);
+  const pushRing = (x: number, y: number, z: number) => {
+    rings.push({
+      position: new THREE.Vector3(x, y, z),
+      collected: false,
+      respawnTimer: 0,
+      baseY: y,
+    });
+  };
 
-  let ringIdx = 0;
-  for (let i = 0; i < 180; i++) {
-    const angle = (i / 180) * Math.PI * 2;
-    const dist = 35 + (i * 19) % 450;
+  for (let i = 0; i < 16; i++) {
+    const rz = 40 - i * 4.5;
+    pushRing(0, aresGroundHeightAt(0, rz) + 1.15, rz);
+  }
+  grindRails.forEach((rail) => {
+    for (let i = 1; i <= 14; i++) {
+      const p = rail.curve.getPointAt(i / 15);
+      pushRing(p.x, p.y + 1.0, p.z);
+    }
+  });
+  for (let i = 0; i < 246; i++) {
+    const angle = i * 2.39996;
+    const dist = 36 + Math.sqrt((i * 211) % 620000);
     const rx = Math.cos(angle) * dist;
     const rz = Math.sin(angle) * dist;
     const ry = aresGroundHeightAt(rx, rz) + 1.2;
-    rings.push({
-      position: new THREE.Vector3(rx, ry, rz),
-      collected: false,
-      respawnTimer: 0,
-      baseY: ry,
-    });
+    if (ry > 2.2) pushRing(rx, ry, rz);
   }
 
-  const updateWorldVisuals = (time: number, dt: number, playerPos?: THREE.Vector3) => {
-    for (let i = 0; i < rings.length; i++) {
-      const r = rings[i];
-      if (r.collected) {
-        r.respawnTimer -= dt;
-        if (r.respawnTimer <= 0) r.collected = false;
+  const ringGeo = new THREE.TorusGeometry(0.65, 0.16, 10, 20);
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700,
+    emissive: 0xdd8800,
+    emissiveIntensity: 0.48,
+    metalness: 0.9,
+    roughness: 0.2,
+  });
+  const ringInstancedMesh = new THREE.InstancedMesh(ringGeo, ringMat, Math.max(1, rings.length));
+  ringInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  worldScene.add(ringInstancedMesh);
+
+  // 16. Zero-Allocation Per-Frame World Visual Updater (Distance-Culled Ring Matrices + Cached Sub-Parts)
+  let ringsBootstrapped = false;
+  const cachedSubParts = new Map<THREE.Object3D, THREE.Object3D | null>();
+  const getCachedPart = (parent: THREE.Object3D, name: string): THREE.Object3D | null => {
+    let found = cachedSubParts.get(parent);
+    if (found === undefined) {
+      found = parent.getObjectByName(name) ?? null;
+      cachedSubParts.set(parent, found);
+    }
+    return found;
+  };
+  let cachedSageRing2: THREE.Object3D | null | undefined = undefined;
+
+  const updateWorldVisuals = (
+    time: number,
+    dt: number,
+    playerPos?: THREE.Vector3,
+    windStrength = 1.0,
+    cameraPos?: THREE.Vector3,
+    qualityScale = 1.0
+  ) => {
+    if (grassBladeMat.userData.shader) {
+      grassBladeMat.userData.shader.uniforms.uTime.value = time;
+      grassBladeMat.userData.shader.uniforms.uWind.value = windStrength;
+      if (playerPos) grassBladeMat.userData.shader.uniforms.uPlayerPos.value.copy(playerPos);
+    }
+    if (foliageMat.userData.shader) {
+      foliageMat.userData.shader.uniforms.uTime.value = time;
+      foliageMat.userData.shader.uniforms.uWind.value = windStrength;
+    }
+
+    if (playerPos || cameraPos) {
+      const qScale = THREE.MathUtils.clamp(qualityScale, 0.35, 1.0);
+      const grassDist = (compactMode ? 175 : 285) * qScale;
+      const grassMaxDistSq = grassDist * grassDist;
+      for (let i = 0; i < grassChunks.length; i++) {
+        const ch = grassChunks[i];
+        let vis = false;
+        if (playerPos) {
+          const dx = ch.cx - playerPos.x;
+          const dz = ch.cz - playerPos.z;
+          if (dx * dx + dz * dz <= grassMaxDistSq) vis = true;
+        }
+        if (!vis && cameraPos) {
+          const dx = ch.cx - cameraPos.x;
+          const dz = ch.cz - cameraPos.z;
+          if (dx * dx + dz * dz <= grassMaxDistSq) vis = true;
+        }
+        ch.mesh.visible = vis;
+      }
+
+      const treeDist = (compactMode ? 650 : 820) * THREE.MathUtils.lerp(0.55, 1.0, (qScale - 0.35) / 0.65);
+      const treeMaxDistSq = treeDist * treeDist;
+      for (let i = 0; i < treeChunks.length; i++) {
+        const ch = treeChunks[i];
+        let vis = false;
+        if (playerPos) {
+          const dx = ch.cx - playerPos.x;
+          const dz = ch.cz - playerPos.z;
+          if (dx * dx + dz * dz <= treeMaxDistSq) vis = true;
+        }
+        if (!vis && cameraPos) {
+          const dx = ch.cx - cameraPos.x;
+          const dz = ch.cz - cameraPos.z;
+          if (dx * dx + dz * dz <= treeMaxDistSq) vis = true;
+        }
+        ch.mesh.visible = vis;
       }
     }
+
+    const ringArr = ringInstancedMesh.instanceMatrix.array as Float32Array;
+    const px = playerPos ? playerPos.x : 0;
+    const pz = playerPos ? playerPos.z : 0;
+    const ringAnimRadiusSq = (compactMode ? 125 : 185) ** 2;
+    let ringMatrixDirty = !ringsBootstrapped;
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      const base = i * 16;
+      if (r.collected) {
+        r.respawnTimer -= dt;
+        if (r.respawnTimer <= 0) {
+          r.collected = false;
+        } else {
+          if (ringArr[base + 13] > -400 || !ringsBootstrapped) {
+            ringArr[base + 0] = 0.001;
+            ringArr[base + 1] = 0;
+            ringArr[base + 2] = 0;
+            ringArr[base + 4] = 0;
+            ringArr[base + 5] = 0.001;
+            ringArr[base + 6] = 0;
+            ringArr[base + 8] = 0;
+            ringArr[base + 9] = 0;
+            ringArr[base + 10] = 0.001;
+            ringArr[base + 12] = 0;
+            ringArr[base + 13] = -500;
+            ringArr[base + 14] = 0;
+            ringArr[base + 15] = 1;
+            ringMatrixDirty = true;
+          }
+          continue;
+        }
+      }
+      const dx = r.position.x - px;
+      const dz = r.position.z - pz;
+      if (ringsBootstrapped && dx * dx + dz * dz > ringAnimRadiusSq && ringArr[base + 13] > -400) {
+        continue;
+      }
+      const ang = time * 2.6 + i * 0.3;
+      const c = Math.cos(ang);
+      const s = Math.sin(ang);
+      ringArr[base + 0] = c;
+      ringArr[base + 1] = 0;
+      ringArr[base + 2] = -s;
+      ringArr[base + 3] = 0;
+      ringArr[base + 4] = 0;
+      ringArr[base + 5] = 1;
+      ringArr[base + 6] = 0;
+      ringArr[base + 7] = 0;
+      ringArr[base + 8] = s;
+      ringArr[base + 9] = 0;
+      ringArr[base + 10] = c;
+      ringArr[base + 11] = 0;
+      ringArr[base + 12] = r.position.x;
+      ringArr[base + 13] = r.baseY + Math.sin(time * 3 + i) * 0.18;
+      ringArr[base + 14] = r.position.z;
+      ringArr[base + 15] = 1;
+      ringMatrixDirty = true;
+    }
+    ringsBootstrapped = true;
+    if (ringMatrixDirty) ringInstancedMesh.instanceMatrix.needsUpdate = true;
+
     for (const c of collectibles) {
       const beam = emeraldBeams.get(c.id);
       if (beam) beam.visible = !c.collected;
       if (c.collected) continue;
-      c.mesh.rotation.y += dt * 2.0;
-      c.mesh.position.y = c.position.y + Math.sin(time * 3 + c.position.x) * 0.25;
+      c.mesh.rotation.y += dt * 1.9;
+      c.mesh.position.y = c.position.y + Math.sin(time * 2.5 + c.position.x) * 0.25;
+    }
+
+    for (const k of lostKocos) {
+      if (k.rescued) continue;
+      k.mesh.rotation.y += dt * 1.3;
+      k.mesh.position.y = aresGroundHeightAt(k.position.x, k.position.z) + 0.18 + Math.sin(time * 3.1 + k.position.x) * 0.2;
+    }
+
+    for (const ob of cyloopObelisks) {
+      ob.crystalMesh.rotation.y += dt * (ob.activated ? 3.2 : 1.4);
+      ob.crystalMesh.position.y = 6.7 + Math.sin(time * 2.4 + ob.position.x) * 0.22;
+    }
+
+    for (const sg of speedGates) {
+      sg.ringMesh.rotation.z += dt * 1.1;
+    }
+
+    for (const npc of npcs) {
+      if (npc.id === 'npc_tails') {
+        const tails = getCachedPart(npc.mesh, 'twinTails');
+        if (tails) tails.rotation.z = Math.sin(time * 5.4) * 0.24;
+        npc.mesh.position.y = npc.position.y + Math.sin(time * 2.4) * 0.03;
+      } else if (npc.id === 'npc_sage') {
+        npc.mesh.position.y = npc.position.y + Math.sin(time * 2.1) * 0.25;
+        const r1 = getCachedPart(npc.mesh, 'sageRing1');
+        if (cachedSageRing2 === undefined) cachedSageRing2 = npc.mesh.getObjectByName('sageRing2') ?? null;
+        if (r1) r1.rotation.z += dt * 1.8;
+        if (cachedSageRing2) cachedSageRing2.rotation.x += dt * 1.4;
+      }
+    }
+
+    for (const p of portals) {
+      const pr = getCachedPart(p.mesh, 'portalRing');
+      if (pr) pr.rotation.z += dt * 1.2;
+    }
+
+    for (const sp of springs) {
+      if (sp.cooldown > 0) sp.cooldown = Math.max(0, sp.cooldown - dt);
+      const pad = getCachedPart(sp.mesh, 'springPad');
+      if (pad) pad.position.y = sp.cooldown > 0 ? 0.62 + Math.sin((sp.cooldown / 0.35) * Math.PI) * 0.55 : 0.62;
+    }
+    for (const dr of dashRings) {
+      if (dr.cooldown > 0) dr.cooldown -= dt;
+      dr.mesh.rotation.z += dt * 2.2;
+    }
+    for (const bp of boostPads) {
+      if (bp.cooldown > 0) bp.cooldown -= dt;
+    }
+
+    // Subtle cyberpunk hologram glitch & neon facade pulse (Zero allocations)
+    facadeMat.emissiveIntensity = 0.85 + Math.sin(time * 2.1) * 0.08;
+    for (let i = 0; i < holoBillboards.length; i++) {
+      const hb = holoBillboards[i];
+      const glitch = Math.sin(time * 17.0 + hb.phase * 5.0) * Math.sin(time * 3.7 + hb.phase);
+      hb.mesh.visible = glitch > -0.82;
+      hb.mesh.position.y = hb.baseY + Math.sin(time * 2.2 + hb.phase) * 0.16;
     }
   };
 

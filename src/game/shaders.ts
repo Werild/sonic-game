@@ -19,6 +19,12 @@ export interface ProceduralTextures {
   barkAlbedo: THREE.CanvasTexture;
   barkNormal: THREE.CanvasTexture;
   foliageAlbedo: THREE.CanvasTexture;
+  aresRuinedCityAlbedo: THREE.CanvasTexture;
+  aresRuinedCityNormal: THREE.CanvasTexture;
+  aresRuinedCityEmissive: THREE.CanvasTexture;
+  cyberHoloAlbedo: THREE.CanvasTexture;
+  asphaltAlbedo: THREE.CanvasTexture;
+  asphaltNormal: THREE.CanvasTexture;
 }
 
 function buildNormalFromHeightCanvas(src: HTMLCanvasElement, strength = 2.2): THREE.CanvasTexture {
@@ -66,11 +72,13 @@ function buildNormalFromHeightCanvas(src: HTMLCanvasElement, strength = 2.2): TH
 export function createProceduralTextures(
   maxAnisotropy: number,
   maxTextureSize = 4096,
-  isSoftwareGl = false
+  isSoftwareGl = false,
+  compactMode = false
 ): ProceduralTextures {
-  const cap = (target: number) => Math.min(target, maxTextureSize, isSoftwareGl ? 1024 : 4096);
+  const cap = (target: number) => Math.min(target, maxTextureSize, compactMode ? 1024 : isSoftwareGl ? 1024 : 4096);
+  const capNorm = (target: number) => Math.min(target, maxTextureSize, compactMode ? 512 : isSoftwareGl ? 1024 : 2048);
 
-  // 1. 4K-Grade Ancient Weathered Monolith Stone + Moss Crevices (2048px)
+  // 1. 4K-Grade Ancient Weathered Monolith Stone + Moss Crevices
   const stoneSize = cap(2048);
   const stoneCanvas = document.createElement('canvas');
   stoneCanvas.width = stoneSize;
@@ -80,7 +88,8 @@ export function createProceduralTextures(
   sCtx.fillRect(0, 0, stoneSize, stoneSize);
 
   const stoneScale = stoneSize / 512;
-  for (let i = 0; i < 32000; i++) {
+  const stoneDots = compactMode ? 12000 : 32000;
+  for (let i = 0; i < stoneDots; i++) {
     const x = Math.random() * stoneSize;
     const y = Math.random() * stoneSize;
     const v = 32 + Math.floor(Math.random() * 62);
@@ -145,7 +154,7 @@ export function createProceduralTextures(
   stoneAlbedo.anisotropy = maxAnisotropy;
 
   const stoneNormCanvas = document.createElement('canvas');
-  const stoneNormSz = cap(1024);
+  const stoneNormSz = capNorm(1024);
   stoneNormCanvas.width = stoneNormSz;
   stoneNormCanvas.height = stoneNormSz;
   stoneNormCanvas.getContext('2d')!.drawImage(stoneCanvas, 0, 0, stoneNormSz, stoneNormSz);
@@ -258,8 +267,8 @@ export function createProceduralTextures(
     }
   }
 
-  // Over 140k razor-sharp 4K grass blades, clover & mossy grit
-  const bladeCount = grassSize >= 4096 ? 145000 : 78000;
+  // Over 140k razor-sharp 4K grass blades, clover & mossy grit (scaled cleanly on mobile)
+  const bladeCount = compactMode ? 24000 : grassSize >= 4096 ? 145000 : 78000;
   for (let i = 0; i < bladeCount; i++) {
     const x = Math.random() * grassSize;
     const y = Math.random() * grassSize;
@@ -281,7 +290,8 @@ export function createProceduralTextures(
     gCtx.stroke();
   }
 
-  for (let i = 0; i < 6200; i++) {
+  const gritExtra = compactMode ? 1800 : 6200;
+  for (let i = 0; i < gritExtra; i++) {
     const x = Math.random() * grassSize;
     const y = Math.random() * grassSize;
     if (i % 7 === 0) {
@@ -300,8 +310,8 @@ export function createProceduralTextures(
   grassAlbedo.repeat.set(280, 280);
   grassAlbedo.anisotropy = maxAnisotropy;
 
-  // Matching High-Res Grass Height -> Tangent-Space Normal Map (2048px on hardware GL)
-  const grassNormSz = cap(2048);
+  // Matching High-Res Grass Height -> Tangent-Space Normal Map
+  const grassNormSz = capNorm(2048);
   const grassHeightCanvas = document.createElement('canvas');
   grassHeightCanvas.width = grassNormSz;
   grassHeightCanvas.height = grassNormSz;
@@ -604,7 +614,12 @@ export function createProceduralTextures(
   barkAlbedo.repeat.set(2, 3);
   barkAlbedo.anisotropy = maxAnisotropy;
 
-  const barkNormal = buildNormalFromHeightCanvas(barkCanvas, 3.6);
+  const barkNormSz = capNorm(1024);
+  const barkNormCanvas = document.createElement('canvas');
+  barkNormCanvas.width = barkNormSz;
+  barkNormCanvas.height = barkNormSz;
+  barkNormCanvas.getContext('2d')!.drawImage(barkCanvas, 0, 0, barkNormSz, barkNormSz);
+  const barkNormal = buildNormalFromHeightCanvas(barkNormCanvas, 3.6);
   barkNormal.repeat.set(2, 3);
   barkNormal.anisotropy = maxAnisotropy;
 
@@ -646,6 +661,401 @@ export function createProceduralTextures(
   foliageAlbedo.repeat.set(2, 2);
   foliageAlbedo.anisotropy = maxAnisotropy;
 
+  // 10. True 4K Overgrown Ruined Skyscraper Facade (Concrete Spandrels, Shattered Glass, Rebar & Jungle Ivy)
+  const aresSz = cap(4096);
+  const aScale = aresSz / 2048;
+  const aresCanvas = document.createElement('canvas');
+  aresCanvas.width = aresSz;
+  aresCanvas.height = aresSz;
+  const aCtx = aresCanvas.getContext('2d')!;
+
+  // Base weathered brutalist concrete
+  aCtx.fillStyle = '#4f565f';
+  aCtx.fillRect(0, 0, aresSz, aresSz);
+
+  // Concrete aggregate grit & weathering stains
+  const gritCount = compactMode ? 10000 : aresSz >= 4096 ? 48000 : 24000;
+  for (let i = 0; i < gritCount; i++) {
+    const x = Math.random() * aresSz;
+    const y = Math.random() * aresSz;
+    const v = 54 + Math.floor(Math.random() * 44);
+    aCtx.fillStyle = i % 6 === 0 ? `rgba(30, 36, 42, 0.42)` : `rgba(${v}, ${v + 3}, ${v + 8}, 0.55)`;
+    aCtx.fillRect(x, y, (2 + Math.random() * 6) * aScale, (2 + Math.random() * 6) * aScale);
+  }
+
+  // Curtain-wall architectural grid: 8 columns x 8 stories per tile
+  const cols = 8;
+  const rows = 8;
+  const cellW = aresSz / cols;
+  const cellH = aresSz / rows;
+
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * cellH;
+    // Horizontal concrete floor spandrel slab
+    const spandrelH = cellH * 0.24;
+    const spGrad = aCtx.createLinearGradient(0, y0, 0, y0 + spandrelH);
+    spGrad.addColorStop(0, '#6a727c');
+    spGrad.addColorStop(0.65, '#4c535d');
+    spGrad.addColorStop(1, '#313740');
+    aCtx.fillStyle = spGrad;
+    aCtx.fillRect(0, y0, aresSz, spandrelH);
+
+    // Rainwater rust & soot drip streaks under floor ledge
+    for (let s = 0; s < 48; s++) {
+      const sx = Math.random() * aresSz;
+      const sh = (18 + Math.random() * 68) * aScale;
+      aCtx.fillStyle = s % 3 === 0 ? 'rgba(66, 44, 28, 0.24)' : 'rgba(18, 22, 28, 0.28)';
+      aCtx.fillRect(sx, y0 + spandrelH * 0.6, (3 + Math.random() * 7) * aScale, sh);
+    }
+
+    for (let c = 0; c < cols; c++) {
+      const x0 = c * cellW;
+      const padX = cellW * 0.1;
+      const winX = x0 + padX;
+      const winY = y0 + spandrelH + cellH * 0.04;
+      const winW = cellW - padX * 2;
+      const winH = cellH - spandrelH - cellH * 0.08;
+
+      // Dark steel window frame mullion
+      aCtx.fillStyle = '#1f252e';
+      aCtx.fillRect(winX - 4 * aScale, winY - 4 * aScale, winW + 8 * aScale, winH + 8 * aScale);
+
+      const paneHash = Math.abs(Math.sin((r * 13.7 + c * 29.3) * 437.1));
+      if (paneHash > 0.34) {
+        // Intact / cracked tinted architectural glass
+        const gGrad = aCtx.createLinearGradient(winX, winY, winX + winW, winY + winH);
+        gGrad.addColorStop(0, '#183244');
+        gGrad.addColorStop(0.45, '#254a60');
+        gGrad.addColorStop(1, '#0d1b28');
+        aCtx.fillStyle = gGrad;
+        aCtx.fillRect(winX, winY, winW, winH);
+
+        // Diagonal sky reflection sheen
+        aCtx.fillStyle = 'rgba(148, 206, 228, 0.16)';
+        aCtx.beginPath();
+        aCtx.moveTo(winX, winY);
+        aCtx.lineTo(winX + winW * 0.65, winY);
+        aCtx.lineTo(winX, winY + winH * 0.72);
+        aCtx.closePath();
+        aCtx.fill();
+
+        // Sub-mullion center bar
+        aCtx.fillStyle = '#192028';
+        aCtx.fillRect(winX + winW * 0.5 - 2 * aScale, winY, 4 * aScale, winH);
+
+        // Glass fracture spiderweb cracks on ~40% of panes
+        if (paneHash < 0.58) {
+          aCtx.strokeStyle = 'rgba(208, 232, 245, 0.52)';
+          aCtx.lineWidth = 1.6 * aScale;
+          const cx = winX + winW * 0.35;
+          const cy = winY + winH * 0.45;
+          for (let k = 0; k < 6; k++) {
+            const ang = k * 1.05 + paneHash * 3.0;
+            aCtx.beginPath();
+            aCtx.moveTo(cx, cy);
+            aCtx.lineTo(cx + Math.cos(ang) * winW * 0.52, cy + Math.sin(ang) * winH * 0.5);
+            aCtx.stroke();
+          }
+        }
+      } else {
+        // Shattered dark concrete interior room with jagged glass shards & bent rebar
+        aCtx.fillStyle = '#0c1017';
+        aCtx.fillRect(winX, winY, winW, winH);
+        // Interior depth floor & column shadow
+        aCtx.fillStyle = '#1b2029';
+        aCtx.fillRect(winX, winY + winH * 0.65, winW, winH * 0.35);
+        // Jagged remaining glass shards at top corners
+        aCtx.fillStyle = 'rgba(72, 126, 152, 0.55)';
+        aCtx.beginPath();
+        aCtx.moveTo(winX, winY);
+        aCtx.lineTo(winX + winW * 0.32, winY);
+        aCtx.lineTo(winX + winW * 0.12, winY + winH * 0.28);
+        aCtx.closePath();
+        aCtx.fill();
+        // Exposed rusty rebar bars inside blown bay
+        aCtx.strokeStyle = '#6e3a24';
+        aCtx.lineWidth = 2.4 * aScale;
+        aCtx.beginPath();
+        aCtx.moveTo(winX + winW * 0.28, winY + winH);
+        aCtx.lineTo(winX + winW * 0.34, winY + winH * 0.42);
+        aCtx.moveTo(winX + winW * 0.68, winY);
+        aCtx.lineTo(winX + winW * 0.62, winY + winH * 0.52);
+        aCtx.stroke();
+      }
+    }
+  }
+
+  // Deep structural concrete cracks across tiles
+  aCtx.strokeStyle = 'rgba(14, 18, 24, 0.72)';
+  aCtx.lineWidth = 2.8 * aScale;
+  for (let cr = 0; cr < 56; cr++) {
+    let cx = Math.random() * aresSz;
+    let cy = Math.random() * aresSz;
+    aCtx.beginPath();
+    aCtx.moveTo(cx, cy);
+    for (let seg = 0; seg < 6; seg++) {
+      cx += (Math.random() - 0.5) * 72 * aScale;
+      cy += (Math.random() - 0.35) * 76 * aScale;
+      aCtx.lineTo(cx, cy);
+    }
+    aCtx.stroke();
+  }
+
+  // Lush jungle ivy vines & mossy overgrowth cascading down concrete spandrels & mullions
+  for (let v = 0; v < 42; v++) {
+    let vx = Math.random() * aresSz;
+    let vy = Math.random() * aresSz * 0.75;
+    const vineLen = 8 + Math.floor(Math.random() * 18);
+    for (let step = 0; step < vineLen; step++) {
+      vx += (Math.random() - 0.5) * 26 * aScale;
+      vy += (14 + Math.random() * 20) * aScale;
+      const leafR = (8 + Math.random() * 14) * aScale;
+      aCtx.fillStyle =
+        step % 3 === 0
+          ? 'rgba(72, 140, 52, 0.84)'
+          : step % 2 === 0
+          ? 'rgba(34, 88, 36, 0.88)'
+          : 'rgba(20, 58, 24, 0.9)';
+      aCtx.beginPath();
+      aCtx.ellipse(vx, vy % aresSz, leafR, leafR * 0.7, Math.random() * Math.PI, 0, Math.PI * 2);
+      aCtx.fill();
+    }
+  }
+
+  const aresRuinedCityAlbedo = new THREE.CanvasTexture(aresCanvas);
+  aresRuinedCityAlbedo.colorSpace = THREE.SRGBColorSpace;
+  aresRuinedCityAlbedo.wrapS = THREE.RepeatWrapping;
+  aresRuinedCityAlbedo.wrapT = THREE.RepeatWrapping;
+  aresRuinedCityAlbedo.repeat.set(2, 4);
+  aresRuinedCityAlbedo.anisotropy = maxAnisotropy;
+
+  const aresNormSz = capNorm(2048);
+  const aresNormCanvas = document.createElement('canvas');
+  aresNormCanvas.width = aresNormSz;
+  aresNormCanvas.height = aresNormSz;
+  aresNormCanvas.getContext('2d')!.drawImage(aresCanvas, 0, 0, aresNormSz, aresNormSz);
+  const aresRuinedCityNormal = buildNormalFromHeightCanvas(aresNormCanvas, 3.8);
+  aresRuinedCityNormal.repeat.set(2, 4);
+  aresRuinedCityNormal.anisotropy = maxAnisotropy;
+
+  // 10b. Cyberpunk Neon Emissive Map for Ruined Skyscrapers (Glowing Windows, Vertical Light Bars & Glitch Panels)
+  const emSz = cap(1024);
+  const emScale = emSz / 1024;
+  const aresEmCanvas = document.createElement('canvas');
+  aresEmCanvas.width = emSz;
+  aresEmCanvas.height = emSz;
+  const aresECtx = aresEmCanvas.getContext('2d')!;
+  aresECtx.fillStyle = '#000000';
+  aresECtx.fillRect(0, 0, emSz, emSz);
+
+  const emCellW = emSz / cols;
+  const emCellH = emSz / rows;
+  const neonColors = ['#00f5ff', '#ff1e90', '#a855f7', '#fbbf24', '#38bdf8'];
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * emCellH;
+    const spandrelH = emCellH * 0.24;
+    // Horizontal cyberpunk neon cornice strips on select damaged floors
+    if (r % 4 === 1) {
+      aresECtx.fillStyle = r % 8 === 1 ? 'rgba(0, 240, 255, 0.85)' : 'rgba(255, 30, 144, 0.85)';
+      aresECtx.fillRect(0, y0 + spandrelH * 0.22, emSz, 5 * emScale);
+    }
+    for (let c = 0; c < cols; c++) {
+      const x0 = c * emCellW;
+      const padX = emCellW * 0.12;
+      const winX = x0 + padX;
+      const winY = y0 + spandrelH + emCellH * 0.05;
+      const winW = emCellW - padX * 2;
+      const winH = emCellH - spandrelH - emCellH * 0.1;
+      const hVal = Math.abs(Math.sin((r * 19.3 + c * 41.7) * 213.4));
+      if (hVal > 0.72) {
+        const nc = neonColors[(r * 7 + c * 3) % neonColors.length];
+        aresECtx.fillStyle = nc;
+        aresECtx.fillRect(winX, winY, winW, winH);
+        // Dark horizontal blinds / broken shard silhouette inside glowing office window
+        aresECtx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        for (let b = 1; b <= 3; b++) {
+          aresECtx.fillRect(winX, winY + winH * (b * 0.24), winW, 2.2 * emScale);
+        }
+        if (hVal > 0.88) {
+          // Flickering half-shattered blackout corner
+          aresECtx.fillStyle = '#000000';
+          aresECtx.beginPath();
+          aresECtx.moveTo(winX + winW, winY);
+          aresECtx.lineTo(winX + winW * 0.35, winY);
+          aresECtx.lineTo(winX + winW, winY + winH * 0.65);
+          aresECtx.closePath();
+          aresECtx.fill();
+        }
+      } else if (hVal > 0.64) {
+        // Subtle server-rack LED dot array inside dark ruined rooms
+        aresECtx.fillStyle = c % 2 === 0 ? '#00e5ff' : '#ff2a85';
+        for (let d = 0; d < 3; d++) {
+          aresECtx.fillRect(winX + winW * (0.2 + d * 0.25), winY + winH * 0.45, 4 * emScale, 4 * emScale);
+        }
+      }
+    }
+  }
+  const aresRuinedCityEmissive = new THREE.CanvasTexture(aresEmCanvas);
+  aresRuinedCityEmissive.colorSpace = THREE.SRGBColorSpace;
+  aresRuinedCityEmissive.wrapS = THREE.RepeatWrapping;
+  aresRuinedCityEmissive.wrapT = THREE.RepeatWrapping;
+  aresRuinedCityEmissive.repeat.set(2, 4);
+  aresRuinedCityEmissive.anisotropy = maxAnisotropy;
+
+  // 10c. Cyberpunk Holographic Billboard Atlas (Scanlines, Neon Frames & Futuristic Graphics)
+  const holoSz = cap(1024);
+  const hScale = holoSz / 1024;
+  const holoCanvas = document.createElement('canvas');
+  holoCanvas.width = holoSz;
+  holoCanvas.height = holoSz;
+  const hCtx = holoCanvas.getContext('2d')!;
+  const hBg = hCtx.createLinearGradient(0, 0, holoSz, holoSz);
+  hBg.addColorStop(0, '#070b1e');
+  hBg.addColorStop(0.5, '#19082b');
+  hBg.addColorStop(1, '#041d2e');
+  hCtx.fillStyle = hBg;
+  hCtx.fillRect(0, 0, holoSz, holoSz);
+
+  // Subtle circuit & grid lines
+  hCtx.strokeStyle = 'rgba(0, 240, 255, 0.22)';
+  hCtx.lineWidth = 2 * hScale;
+  for (let g = 0; g <= holoSz; g += 64 * hScale) {
+    hCtx.beginPath();
+    hCtx.moveTo(g, 0);
+    hCtx.lineTo(g, holoSz);
+    hCtx.stroke();
+    hCtx.beginPath();
+    hCtx.moveTo(0, g);
+    hCtx.lineTo(holoSz, g);
+    hCtx.stroke();
+  }
+  // Glowing outer neon border & corner brackets
+  hCtx.strokeStyle = '#00f5ff';
+  hCtx.lineWidth = 14 * hScale;
+  hCtx.strokeRect(24 * hScale, 24 * hScale, holoSz - 48 * hScale, holoSz - 48 * hScale);
+  hCtx.strokeStyle = '#ff1e90';
+  hCtx.lineWidth = 8 * hScale;
+  hCtx.strokeRect(48 * hScale, 48 * hScale, holoSz - 96 * hScale, holoSz - 96 * hScale);
+
+  // Geometric futuristic cyber emblem + glowing ring
+  hCtx.strokeStyle = '#00f5ff';
+  hCtx.lineWidth = 10 * hScale;
+  hCtx.beginPath();
+  hCtx.arc(holoSz * 0.25, holoSz * 0.45, 130 * hScale, 0, Math.PI * 2);
+  hCtx.stroke();
+  hCtx.strokeStyle = '#ff2a9d';
+  hCtx.beginPath();
+  hCtx.arc(holoSz * 0.25, holoSz * 0.45, 86 * hScale, 0.4, Math.PI * 1.65);
+  hCtx.stroke();
+
+  // Bold cyber typography & data bars
+  hCtx.fillStyle = '#00f5ff';
+  hCtx.font = `900 ${Math.round(92 * hScale)}px sans-serif`;
+  hCtx.fillText('ARES // 2099', holoSz * 0.43, holoSz * 0.36);
+  hCtx.fillStyle = '#ff2a9d';
+  hCtx.font = `800 ${Math.round(58 * hScale)}px sans-serif`;
+  hCtx.fillText('SECTOR-09 NEXUS', holoSz * 0.43, holoSz * 0.50);
+  hCtx.fillStyle = '#fbbf24';
+  hCtx.font = `700 ${Math.round(44 * hScale)}px monospace`;
+  hCtx.fillText('>> WARNING: TITAN ZONE', holoSz * 0.43, holoSz * 0.64);
+
+  // Hazard chevron strip along bottom
+  hCtx.fillStyle = '#ff1e90';
+  for (let i = 0; i < 12; i++) {
+    const bx = (75 + i * 74) * hScale;
+    hCtx.beginPath();
+    hCtx.moveTo(bx, holoSz * 0.78);
+    hCtx.lineTo(bx + 42 * hScale, holoSz * 0.78);
+    hCtx.lineTo(bx + 18 * hScale, holoSz * 0.87);
+    hCtx.lineTo(bx - 24 * hScale, holoSz * 0.87);
+    hCtx.closePath();
+    hCtx.fill();
+  }
+  // CRT holographic scanlines + glitch tear slices
+  hCtx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  for (let y = 0; y < holoSz; y += 8 * hScale) {
+    hCtx.fillRect(0, y, holoSz, 3 * hScale);
+  }
+  hCtx.fillStyle = 'rgba(0, 255, 255, 0.28)';
+  hCtx.fillRect(0, holoSz * 0.29, holoSz, 10 * hScale);
+  hCtx.fillStyle = 'rgba(255, 20, 147, 0.28)';
+  hCtx.fillRect(0, holoSz * 0.68, holoSz, 14 * hScale);
+
+  const cyberHoloAlbedo = new THREE.CanvasTexture(holoCanvas);
+  cyberHoloAlbedo.colorSpace = THREE.SRGBColorSpace;
+  cyberHoloAlbedo.anisotropy = maxAnisotropy;
+
+  // 11. 4K Rain-Slick Cracked Overgrown Urban Highway Asphalt & Neon/Yellow Lane Markings
+  const aspSz = cap(2048);
+  const aspScale = aspSz / 1024;
+  const aspCanvas = document.createElement('canvas');
+  aspCanvas.width = aspSz;
+  aspCanvas.height = aspSz;
+  const asCtx = aspCanvas.getContext('2d')!;
+  asCtx.fillStyle = '#181c24';
+  asCtx.fillRect(0, 0, aspSz, aspSz);
+  for (let i = 0; i < (compactMode ? 12000 : 42000); i++) {
+    const x = Math.random() * aspSz;
+    const y = Math.random() * aspSz;
+    const v = 16 + Math.floor(Math.random() * 28);
+    asCtx.fillStyle = i % 16 === 0 ? 'rgba(28, 72, 34, 0.4)' : `rgb(${v}, ${v + 3}, ${v + 8})`;
+    asCtx.fillRect(x, y, (1.5 + Math.random() * 3.5) * aspScale, (1.5 + Math.random() * 3.5) * aspScale);
+  }
+  // Glossy dark rain puddles reflecting neon sky tones
+  for (let p = 0; p < 14; p++) {
+    const px = Math.random() * aspSz;
+    const py = Math.random() * aspSz;
+    const pr = (48 + Math.random() * 72) * aspScale;
+    const pGrad = asCtx.createRadialGradient(px, py, 4, px, py, pr);
+    pGrad.addColorStop(0, p % 2 === 0 ? 'rgba(8, 38, 56, 0.52)' : 'rgba(42, 12, 48, 0.45)');
+    pGrad.addColorStop(1, 'rgba(18, 22, 30, 0)');
+    asCtx.fillStyle = pGrad;
+    asCtx.beginPath();
+    asCtx.ellipse(px, py, pr * 1.35, pr * 0.78, Math.random() * Math.PI, 0, Math.PI * 2);
+    asCtx.fill();
+  }
+  // Twin highway center yellow/amber lines & cyan cyber edge stripes
+  asCtx.fillStyle = 'rgba(235, 180, 42, 0.76)';
+  asCtx.fillRect(aspSz * 0.475, 0, aspSz * 0.014, aspSz);
+  asCtx.fillRect(aspSz * 0.511, 0, aspSz * 0.014, aspSz);
+  asCtx.fillStyle = 'rgba(0, 220, 255, 0.62)';
+  asCtx.fillRect(aspSz * 0.068, 0, aspSz * 0.018, aspSz);
+  asCtx.fillRect(aspSz * 0.914, 0, aspSz * 0.018, aspSz);
+
+  // Asphalt fracture lines with moss sprouting from cracks
+  for (let c = 0; c < 42; c++) {
+    let cx = Math.random() * aspSz;
+    let cy = Math.random() * aspSz;
+    asCtx.strokeStyle = 'rgba(10, 12, 16, 0.9)';
+    asCtx.lineWidth = 2.4 * aspScale;
+    asCtx.beginPath();
+    asCtx.moveTo(cx, cy);
+    for (let s = 0; s < 6; s++) {
+      cx += (Math.random() - 0.5) * 65 * aspScale;
+      cy += (Math.random() - 0.5) * 65 * aspScale;
+      asCtx.lineTo(cx, cy);
+      if (s % 2 === 0) {
+        asCtx.fillStyle = 'rgba(44, 98, 38, 0.52)';
+        asCtx.fillRect(cx - 4 * aspScale, cy - 4 * aspScale, 8 * aspScale, 8 * aspScale);
+      }
+    }
+    asCtx.stroke();
+  }
+  const asphaltAlbedo = new THREE.CanvasTexture(aspCanvas);
+  asphaltAlbedo.colorSpace = THREE.SRGBColorSpace;
+  asphaltAlbedo.wrapS = THREE.RepeatWrapping;
+  asphaltAlbedo.wrapT = THREE.RepeatWrapping;
+  asphaltAlbedo.repeat.set(1, 6);
+  asphaltAlbedo.anisotropy = maxAnisotropy;
+
+  const aspNormCanvas = document.createElement('canvas');
+  aspNormCanvas.width = capNorm(1024);
+  aspNormCanvas.height = capNorm(1024);
+  aspNormCanvas.getContext('2d')!.drawImage(aspCanvas, 0, 0, aspNormCanvas.width, aspNormCanvas.height);
+  const asphaltNormal = buildNormalFromHeightCanvas(aspNormCanvas, 3.2);
+  asphaltNormal.repeat.set(1, 6);
+  asphaltNormal.anisotropy = maxAnisotropy;
+
   return {
     stoneAlbedo,
     stoneNormal,
@@ -665,6 +1075,12 @@ export function createProceduralTextures(
     barkAlbedo,
     barkNormal,
     foliageAlbedo,
+    aresRuinedCityAlbedo,
+    aresRuinedCityNormal,
+    aresRuinedCityEmissive,
+    cyberHoloAlbedo,
+    asphaltAlbedo,
+    asphaltNormal,
   };
 }
 
@@ -678,6 +1094,7 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
       uOvercast: { value: 0 },
       uNight: { value: 0 },
       uLightning: { value: 0 },
+      uCityMode: { value: 0 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -693,6 +1110,7 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
       uniform float uOvercast;
       uniform float uNight;
       uniform float uLightning;
+      uniform float uCityMode;
       varying vec3 vWorldPos;
 
       float hash(vec2 p) {
@@ -725,59 +1143,74 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
         vec3 dir = normalize(vWorldPos);
         float h = clamp(dir.y, -0.2, 1.0);
 
-        // Clear golden twilight (calibrated in linear HDR space for OutputPass ACES)
-        vec3 zenithClear = vec3(0.014, 0.032, 0.11);
-        vec3 midClear = vec3(0.06, 0.14, 0.30);
-        vec3 horizonClear = vec3(0.46, 0.24, 0.17);
+        // Balanced sapphire-to-golden-apricot twilight sky (Kronos)
+        vec3 zenithClear = vec3(0.015, 0.048, 0.145);
+        vec3 midClear = vec3(0.068, 0.17, 0.36);
+        vec3 horizonClear = vec3(0.46, 0.24, 0.155);
 
         // Overcast / storm clouds
-        vec3 zenithStorm = vec3(0.018, 0.030, 0.055);
-        vec3 midStorm = vec3(0.055, 0.08, 0.125);
-        vec3 horizonStorm = vec3(0.11, 0.14, 0.19);
+        vec3 zenithStorm = vec3(0.020, 0.033, 0.062);
+        vec3 midStorm = vec3(0.060, 0.088, 0.135);
+        vec3 horizonStorm = vec3(0.12, 0.15, 0.205);
 
         // Starfall night sky
-        vec3 zenithNight = vec3(0.004, 0.008, 0.032);
-        vec3 midNight = vec3(0.014, 0.032, 0.088);
-        vec3 horizonNight = vec3(0.04, 0.085, 0.18);
+        vec3 zenithNight = vec3(0.005, 0.011, 0.042);
+        vec3 midNight = vec3(0.018, 0.042, 0.115);
+        vec3 horizonNight = vec3(0.05, 0.105, 0.22);
+
+        // Ares Cyberpunk Neon Dusk Sky (deep indigo + electric violet + magenta-cyan smog horizon)
+        vec3 zenithCyber = vec3(0.010, 0.012, 0.056);
+        vec3 midCyber = vec3(0.058, 0.024, 0.14);
+        float azimWave = 0.5 + 0.5 * sin(dir.x * 2.8 + dir.z * 1.9);
+        vec3 horizonCyber = mix(vec3(0.28, 0.048, 0.18), vec3(0.032, 0.18, 0.29), azimWave * 0.65);
 
         vec3 zenith = mix(zenithClear, zenithStorm, uOvercast);
         zenith = mix(zenith, zenithNight, uNight);
+        zenith = mix(zenith, zenithCyber, uCityMode * (1.0 - uOvercast * 0.45));
+
         vec3 midSky = mix(midClear, midStorm, uOvercast);
         midSky = mix(midSky, midNight, uNight);
+        midSky = mix(midSky, midCyber, uCityMode * (1.0 - uOvercast * 0.45));
+
         vec3 horizon = mix(horizonClear, horizonStorm, uOvercast);
         horizon = mix(horizon, horizonNight, uNight);
+        horizon = mix(horizon, horizonCyber, uCityMode * (1.0 - uOvercast * 0.4));
 
         vec3 col = mix(horizon, midSky, smoothstep(-0.02, 0.26, h));
         col = mix(col, zenith, smoothstep(0.20, 0.85, h));
 
-        float sunVisibility = (1.0 - uOvercast * 0.86) * (1.0 - uNight * 0.85);
+        float sunVisibility = (1.0 - uOvercast * 0.86) * (1.0 - uNight * 0.85) * (1.0 - uCityMode * 0.35);
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        col += vec3(0.75, 0.38, 0.16) * pow(sunDot, 14.0) * 0.26 * sunVisibility;
-        col += vec3(0.95, 0.72, 0.45) * smoothstep(0.9972, 0.9995, sunDot) * 0.55 * sunVisibility;
+        vec3 sunGlowTint = mix(vec3(0.75, 0.38, 0.16), vec3(0.82, 0.18, 0.50), uCityMode);
+        col += sunGlowTint * pow(sunDot, 14.0) * 0.22 * sunVisibility;
+        col += vec3(0.92, 0.70, 0.45) * smoothstep(0.9972, 0.9995, sunDot) * 0.46 * sunVisibility;
 
-        // Starlight field during Starfall night
-        if (uNight > 0.02 && dir.y > 0.03) {
+        // Starlight field during Starfall night OR faint cyber twilight stars
+        float starPresence = max(uNight, uCityMode * 0.52);
+        if (starPresence > 0.02 && dir.y > 0.05) {
           vec2 starUv = floor((dir.xz / (dir.y + 0.35)) * 115.0);
           float starSeed = hash(starUv);
           float twinkle = 0.55 + 0.45 * sin(uTime * 2.8 + starSeed * 62.0);
-          float star = smoothstep(0.986, 0.999, starSeed) * twinkle * smoothstep(0.03, 0.26, dir.y);
-          vec3 starTint = mix(vec3(0.55, 0.82, 1.0), vec3(1.0, 0.82, 0.48), fract(starSeed * 19.7));
-          col += starTint * star * uNight * 0.85;
+          float star = smoothstep(0.986, 0.999, starSeed) * twinkle * smoothstep(0.05, 0.28, dir.y);
+          vec3 starTint = mix(vec3(0.55, 0.86, 1.0), vec3(1.0, 0.58, 0.88), fract(starSeed * 19.7));
+          col += starTint * star * starPresence * 0.88;
         }
 
         if (dir.y > 0.02) {
           float cloudSpeed = 1.0 + uOvercast * 1.8;
           vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.008 * cloudSpeed, uTime * 0.003 * cloudSpeed);
           float c = fbm(cloudUv);
-          float lowThresh = mix(0.45, 0.24, uOvercast);
-          float highThresh = mix(0.78, 0.62, uOvercast);
+          float lowThresh = mix(0.44, 0.24, uOvercast);
+          float highThresh = mix(0.76, 0.62, uOvercast);
           float cloudMask = smoothstep(lowThresh, highThresh, c) * smoothstep(0.02, 0.22, dir.y);
-          vec3 cloudSunTint = mix(vec3(0.24, 0.28, 0.42), vec3(0.62, 0.36, 0.20), pow(sunDot, 3.0) * sunVisibility);
-          vec3 cloudStormTint = vec3(0.07, 0.09, 0.13);
-          vec3 cloudNightTint = vec3(0.03, 0.06, 0.13);
-          vec3 cloudCol = mix(cloudSunTint, cloudStormTint, uOvercast);
+          vec3 cloudSunTint = mix(vec3(0.32, 0.38, 0.56), vec3(0.76, 0.44, 0.24), pow(sunDot, 3.0) * sunVisibility);
+          vec3 cloudCyberTint = mix(vec3(0.08, 0.06, 0.18), vec3(0.42, 0.10, 0.34), smoothstep(0.28, 0.0, dir.y));
+          vec3 cloudStormTint = vec3(0.08, 0.10, 0.15);
+          vec3 cloudNightTint = vec3(0.035, 0.068, 0.15);
+          vec3 cloudCol = mix(cloudSunTint, cloudCyberTint, uCityMode);
+          cloudCol = mix(cloudCol, cloudStormTint, uOvercast);
           cloudCol = mix(cloudCol, cloudNightTint, uNight * 0.85);
-          float cloudOpacity = mix(0.48, 0.82, uOvercast) * (1.0 - uNight * 0.35);
+          float cloudOpacity = mix(0.52, 0.84, uOvercast) * (1.0 - uNight * 0.32);
           col = mix(col, cloudCol, cloudMask * cloudOpacity);
         }
 
@@ -931,6 +1364,7 @@ export function createIslandTerrainMaterial(
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
+    shader.uniforms.uCityMode = { value: 0 };
     material.userData.shader = shader;
 
     shader.vertexShader = shader.vertexShader
@@ -952,6 +1386,7 @@ export function createIslandTerrainMaterial(
         '#include <common>',
         `#include <common>
         uniform float uTime;
+        uniform float uCityMode;
         varying vec3 vTerrainWorldPos;
         varying vec3 vTerrainNormal;`
       )
@@ -969,40 +1404,72 @@ export function createIslandTerrainMaterial(
         vec3 macroSample = texture2D(map, macroUv).rgb;
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (macroSample * 1.45 + 0.42), 0.35);
 
-        // Organic meadow, clover & forest floor color variation
+        // Organic meadow, clover & dense rainforest floor variation
         float patchWave = sin(vTerrainWorldPos.x * 0.016) * cos(vTerrainWorldPos.z * 0.018)
                         + sin((vTerrainWorldPos.x + vTerrainWorldPos.z) * 0.042) * 0.45;
-        vec3 lushMoss = vec3(0.08, 0.21, 0.07);
-        vec3 sunlitMeadow = vec3(0.18, 0.34, 0.11);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(lushMoss, sunlitMeadow, smoothstep(-0.7, 0.8, patchWave)), 0.38);
+        vec3 lushMoss = mix(vec3(0.08, 0.24, 0.075), vec3(0.04, 0.15, 0.065), uCityMode);
+        vec3 sunlitMeadow = mix(vec3(0.20, 0.40, 0.12), vec3(0.11, 0.28, 0.10), uCityMode);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(lushMoss, sunlitMeadow, smoothstep(-0.7, 0.8, patchWave)), 0.42);
 
-        // Stratified basalt cliff rock & warm coastal beach sand
+        // Stratified basalt cliff rock / weathered dark cyber-concrete cliff & coastal sand / canal silt
         float strata = sin(vTerrainWorldPos.y * 2.4 + vTerrainWorldPos.x * 0.12) * 0.03;
-        vec3 rockColor = vec3(0.12 + strata, 0.135 + strata, 0.175 + strata);
-        vec3 sandColor = vec3(0.45, 0.38, 0.25);
+        vec3 rockColor = mix(
+          vec3(0.12 + strata, 0.135 + strata, 0.18 + strata),
+          vec3(0.10 + strata, 0.11 + strata, 0.145 + strata),
+          uCityMode
+        );
+        vec3 sandColor = mix(vec3(0.48, 0.40, 0.26), vec3(0.18, 0.19, 0.20), uCityMode);
         float sandMask = 1.0 - smoothstep(0.4, 3.2, vTerrainWorldPos.y);
 
-        // Paved stone trails connecting inner hub & outer 5x island regions
+        // Paved trails (Kronos) OR Cracked Rain-Slick Cyberpunk Asphalt Boulevards (Ares Ruined City)
         float pathCentral = 1.0 - smoothstep(3.4, 7.2, abs(vTerrainWorldPos.x - sin(vTerrainWorldPos.z * 0.022) * 8.0));
         pathCentral *= step(-700.0, vTerrainWorldPos.z) * step(vTerrainWorldPos.z, 620.0);
         float pathEast = (1.0 - smoothstep(2.8, 6.2, abs(vTerrainWorldPos.z - 18.0 - sin(vTerrainWorldPos.x * 0.025) * 7.0)))
           * step(0.0, vTerrainWorldPos.x) * step(vTerrainWorldPos.x, 640.0);
         float pathWest = (1.0 - smoothstep(2.8, 6.2, abs(vTerrainWorldPos.z - 18.0 - sin(vTerrainWorldPos.x * 0.025) * 7.0)))
           * step(-640.0, vTerrainWorldPos.x) * step(vTerrainWorldPos.x, 0.0);
-        float roadMask = clamp(max(pathCentral, max(pathEast, pathWest)), 0.0, 1.0) * (1.0 - cliffMask) * smoothstep(2.2, 4.2, vTerrainWorldPos.y);
-        vec3 paverColor = vec3(0.22, 0.24, 0.29);
+        float kronosRoadMask = clamp(max(pathCentral, max(pathEast, pathWest)), 0.0, 1.0) * (1.0 - cliffMask) * smoothstep(2.2, 4.2, vTerrainWorldPos.y);
+
+        // City Grid Avenue Network in Ares Ruined City
+        float avenueN = 1.0 - smoothstep(8.5, 14.5, abs(vTerrainWorldPos.x));
+        float avenueE = 1.0 - smoothstep(8.5, 14.5, abs(vTerrainWorldPos.z - 18.0));
+        float ringAvenue = 1.0 - smoothstep(7.0, 13.0, abs(length(vTerrainWorldPos.xz - vec2(0.0, 18.0)) - 138.0));
+        float outerRingAvenue = 1.0 - smoothstep(7.0, 13.5, abs(length(vTerrainWorldPos.xz - vec2(0.0, 18.0)) - 310.0));
+        float cityRoadRaw = clamp(max(max(avenueN, avenueE), max(ringAvenue, outerRingAvenue)), 0.0, 1.0);
+        // Break up asphalt with creeping moss overgrowth patches
+        float mossOvergrowth = smoothstep(0.15, 0.72, sin(vTerrainWorldPos.x * 0.095) * cos(vTerrainWorldPos.z * 0.095) + sin((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.21) * 0.45);
+        float cityRoadMask = cityRoadRaw * (1.0 - mossOvergrowth * 0.56) * (1.0 - cliffMask) * smoothstep(1.2, 3.4, vTerrainWorldPos.y);
+
+        float roadMask = mix(kronosRoadMask, cityRoadMask, uCityMode);
+        vec3 paverColor = mix(vec3(0.22, 0.24, 0.30), vec3(0.048, 0.054, 0.072), uCityMode);
+
+        // Faded amber dashed center stripe + glowing neon cyan avenue curb accents
+        float centerStripeX = 1.0 - smoothstep(0.15, 0.38, abs(vTerrainWorldPos.x));
+        float centerStripeZ = 1.0 - smoothstep(0.15, 0.38, abs(vTerrainWorldPos.z - 18.0));
+        float dashZ = step(0.45, fract(vTerrainWorldPos.z * 0.11));
+        float dashX = step(0.45, fract(vTerrainWorldPos.x * 0.11));
+        float laneStripe = max(centerStripeX * dashZ, centerStripeZ * dashX) * cityRoadMask * uCityMode;
+
+        float curbX = 1.0 - smoothstep(0.12, 0.32, abs(abs(vTerrainWorldPos.x) - 8.2));
+        float curbZ = 1.0 - smoothstep(0.12, 0.32, abs(abs(vTerrainWorldPos.z - 18.0) - 8.2));
+        float neonCurb = max(curbX, curbZ) * cityRoadMask * uCityMode;
 
         diffuseColor.rgb = mix(diffuseColor.rgb, sandColor, sandMask * (1.0 - cliffMask));
-        diffuseColor.rgb = mix(diffuseColor.rgb, paverColor, roadMask * 0.74);
+        diffuseColor.rgb = mix(diffuseColor.rgb, paverColor, roadMask * mix(0.74, 0.90, uCityMode));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.42, 0.10), laneStripe * 0.72);
+        diffuseColor.rgb += vec3(0.0, 0.48, 0.72) * neonCurb * 0.55;
         diffuseColor.rgb = mix(diffuseColor.rgb, rockColor, cliffMask);
 
-        // Ancient Starfall cyan circuit pulse on stone & Citadel
+        // Ancient Starfall cyan circuit pulse (Kronos) vs neon cyan-magenta cyber circuit grid (Ares)
         float gridX = abs(fract(vTerrainWorldPos.x * 0.09) - 0.5);
         float gridZ = abs(fract(vTerrainWorldPos.z * 0.09) - 0.5);
         float lineMask = 1.0 - smoothstep(0.012, 0.026, min(gridX, gridZ));
         float pulse = 0.5 + 0.5 * sin(uTime * 1.4 - length(vTerrainWorldPos.xz) * 0.045);
         float plateauAura = smoothstep(14.0, 22.0, vTerrainWorldPos.y);
-        diffuseColor.rgb += vec3(0.0, 0.38, 0.58) * lineMask * (0.02 + 0.07 * plateauAura * pulse + roadMask * 0.025);`
+        float cyberWave = 0.5 + 0.5 * sin(vTerrainWorldPos.x * 0.04 + vTerrainWorldPos.z * 0.04 - uTime * 1.2);
+        vec3 cyberCol = mix(vec3(0.0, 0.62, 0.85), vec3(0.85, 0.08, 0.52), cyberWave);
+        vec3 runeColor = mix(vec3(0.0, 0.44, 0.68), cyberCol, uCityMode);
+        diffuseColor.rgb += runeColor * lineMask * (0.025 + 0.085 * plateauAura * pulse + roadMask * 0.065) * mix(1.0, 0.78, uCityMode);`
       );
   };
 

@@ -24,7 +24,14 @@ import {
   createSkyDomeMaterial,
   ProceduralTextures,
 } from './shaders';
-import { createHeroModel, HeroRig } from './characters';
+import {
+  createHeroModel,
+  createSageModel,
+  createTornadoPlaneModel,
+  createWyvernModel,
+  HeroRig,
+  TornadoPlaneRig,
+} from './characters';
 import {
   buildKronosWorld,
   buildAresRuinedCityWorld,
@@ -204,6 +211,15 @@ const _camTarget = new THREE.Vector3();
 const _camDesired = new THREE.Vector3();
 const _vfxDummy = new THREE.Object3D();
 const _vfxCol = new THREE.Color();
+const _tornadoPos = new THREE.Vector3();
+const _tornadoPrevPos = new THREE.Vector3();
+const _wyvernCutPos = new THREE.Vector3();
+const _worldSparkPos = new THREE.Vector3();
+const _wingLPos = new THREE.Vector3();
+const _wingRPos = new THREE.Vector3();
+const _exhLPos = new THREE.Vector3();
+const _exhRPos = new THREE.Vector3();
+const _cutForward = new THREE.Vector3();
 
 export class StarfallGameEngine {
   private container: HTMLElement;
@@ -214,6 +230,13 @@ export class StarfallGameEngine {
   private bloomPass: UnrealBloomPass | null = null;
   private outputPass: OutputPass | null = null;
   private isSoftwareGl = false;
+  private isMobile =
+    typeof navigator !== 'undefined' &&
+    (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches));
+  private get compactMode(): boolean {
+    return this.isMobile || this.quality === 'performance';
+  }
 
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
@@ -256,7 +279,8 @@ export class StarfallGameEngine {
   // Visual trails, shockwaves & Zero-GC Instanced VFX Pool
   private cyloopLine!: THREE.Line;
   private boostTrailLine!: THREE.Line;
-  private boostTrailPoints: THREE.Vector3[] = [];
+  private boostTrailBuffer = new Float32Array(22 * 3);
+  private boostTrailLen = 0;
   private shockwaves: ShockwaveRing[] = [];
   private vfxPool: VfxParticle[] = [];
   private vfxMesh!: THREE.InstancedMesh;
@@ -330,9 +354,30 @@ export class StarfallGameEngine {
   private quality: GraphicsQuality = 'ultra4k';
   private paused = true;
   private isTitleMusic = true;
+  private boostIntensity = 0;
+  private sageComm: HudSnapshot['sageComm'] = null;
+  private sageCommTimer = 0;
+  private triggeredComms = new Set<string>();
+  private sageRelocated = false;
   private cutsceneActive = false;
   private cutsceneElapsed = 0;
   private lastCutsceneEmit = -1;
+  private cutsceneActorsGroup: THREE.Group | null = null;
+  private tornadoRig: TornadoPlaneRig | null = null;
+  private cutsceneWyvern: THREE.Group | null = null;
+  private cutsceneSage: THREE.Group | null = null;
+  private introSageMesh: THREE.Group | null = null;
+  private cutsceneLaserTriggered = false;
+  private cutsceneVfxAccum = 0;
+  private cutsceneStreamAccum = 0;
+  private cutsceneExplodeStage = 0;
+  private cutsceneToAresCity = false;
+  private cutsceneCitySwapped = false;
+  private cutsceneBurstLight: THREE.PointLight | null = null;
+  private cutsceneChargeOrb: THREE.Mesh | null = null;
+  private cutsceneHeroAura: THREE.Mesh | null = null;
+  private cutsceneMissiles: THREE.Mesh[] = [];
+  private cutsceneSpeedLines: THREE.Mesh[] = [];
   private disposed = false;
 
   // Callbacks to React
@@ -353,6 +398,9 @@ export class StarfallGameEngine {
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
+  private adaptiveScale = 1.0;
+  private cachedTitanWorldRef: WorldData | null = null;
+  private cachedTitanEnemy: EnemyEntity | null = null;
 
   constructor(
     container: HTMLElement,
@@ -400,18 +448,20 @@ export class StarfallGameEngine {
     const h = this.container.clientHeight || window.innerHeight;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: this.quality !== 'performance',
+      antialias: !this.compactMode,
       powerPreference: 'high-performance',
     });
     this.isSoftwareGl = this.checkSoftwareRenderer(this.renderer.getContext());
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl || this.quality === 'performance' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+      this.isSoftwareGl || this.quality === 'performance'
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.quality !== 'performance';
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.compactMode;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.renderer.domElement.style.display = 'block';
@@ -420,28 +470,30 @@ export class StarfallGameEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00048);
+    this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00028);
 
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.25, 4800);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.25, 6400);
 
-    // Mandatory Studio PMREM Environment for crisp PBR metallic reflections
+    // Mandatory Studio PMREM Environment for crisp PBR metallic reflections without ambient washout
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.65;
     pmrem.dispose();
 
-    if (!this.isSoftwareGl && this.quality !== 'performance') {
+    if (!this.isSoftwareGl && !this.compactMode) {
       this.ensureComposer(w, h);
     }
 
-    // 3-Point Golden-Hour Twilight Lighting Rig
+    // 3-Point Balanced Daylight-Sunset Lighting Rig
     const sunDir = new THREE.Vector3(0.58, 0.36, -0.72).normalize();
-    this.hemiLight = new THREE.HemisphereLight(0x7ca7d9, 0x263535, 0.62);
+    this.hemiLight = new THREE.HemisphereLight(0x8bc4ff, 0x264038, 0.48);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffbe80, 1.32);
+    this.sunLight = new THREE.DirectionalLight(0xffcb94, 1.28);
     this.sunLight.position.copy(sunDir).multiplyScalar(140);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
+    const shadowSize = this.isMobile ? 512 : 1024;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 280;
     const d = 68;
@@ -454,29 +506,30 @@ export class StarfallGameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Cool twilight indigo rim light
-    this.rimLight = new THREE.DirectionalLight(0x528bff, 0.45);
+    // Cool sapphire/twilight rim light
+    this.rimLight = new THREE.DirectionalLight(0x529bff, 0.42);
     this.rimLight.position.set(-70, 45, 80);
     this.scene.add(this.rimLight);
 
-    // Sky Dome (expanded for 5x larger 3000m island)
+    // Sky Dome (expanded for wide across-the-sea horizon & 3000m worlds)
     this.skyMat = createSkyDomeMaterial(sunDir);
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(3200, 32, 20), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(4800, 32, 20), this.skyMat);
     this.scene.add(skyDome);
 
-    // RTX Reflective Ocean (expanded horizon & subdued glare)
+    // RTX Reflective Ocean (expanded horizon & subdued glare; lighter mesh grid on mobile)
+    const oceanSegs = this.isMobile ? 48 : 96;
     this.oceanMat = createRtxOceanMaterial(sunDir);
-    this.oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(6800, 6800, 96, 96), this.oceanMat);
+    this.oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(9600, 9600, oceanSegs, oceanSegs), this.oceanMat);
     this.oceanMesh.rotation.x = -Math.PI / 2;
     this.oceanMesh.position.y = -0.35;
     this.scene.add(this.oceanMesh);
 
-    // Procedural Textures & Island World (4K Ultra-HD capable)
+    // Procedural Textures & Island World (4K Ultra-HD capable, compact VRAM on mobile)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const maxTexSize = Math.min(4096, this.renderer.capabilities.maxTextureSize || 2048);
-    this.textures = createProceduralTextures(maxAniso, maxTexSize, this.isSoftwareGl);
+    this.textures = createProceduralTextures(maxAniso, maxTexSize, this.isSoftwareGl, this.compactMode);
     this.terrainMat = createIslandTerrainMaterial(this.textures.grassAlbedo, this.textures.grassNormal);
-    this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat);
+    this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
     this.physics.resetPosition(0, 48, Math.PI);
     this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
 
@@ -485,8 +538,8 @@ export class StarfallGameEngine {
     this.hero.root.position.copy(this.physics.position);
     this.scene.add(this.hero.root);
 
-    // Floating Golden Pollen / Starlight Atmospheric Particles across 5x island
-    const particleCount = 2200;
+    // Floating Golden Pollen / Starlight Atmospheric Particles across island
+    const particleCount = this.isMobile ? 650 : 2200;
     const pPositions = new Float32Array(particleCount * 3);
     for (let i = 0; i < particleCount; i++) {
       const a = i * 2.39996;
@@ -553,7 +606,7 @@ export class StarfallGameEngine {
   }
 
   private initRainEmitters(): void {
-    const dropCount = 720;
+    const dropCount = this.isMobile ? 280 : 720;
     this.rainPositions = new Float32Array(dropCount * 6);
     for (let i = 0; i < dropCount; i++) {
       const rx = (Math.random() - 0.5) * 85;
@@ -656,21 +709,26 @@ export class StarfallGameEngine {
 
     const ov = this.weatherBlend.overcast;
     const nt = this.weatherBlend.night;
+    const isCyberCity = this.currentWorldZone === 'ares_city' ? 1.0 : 0.0;
 
     // Sky & Ocean shader atmosphere
     this.skyMat.uniforms.uOvercast.value = ov;
     this.skyMat.uniforms.uNight.value = nt;
     this.skyMat.uniforms.uLightning.value = this.lightningFlash;
+    this.skyMat.uniforms.uCityMode.value = isCyberCity;
 
     this.oceanMat.uniforms.uOvercast.value = ov;
-    this.oceanMat.uniforms.uNight.value = nt;
+    this.oceanMat.uniforms.uNight.value = Math.max(nt, isCyberCity * 0.55);
     this.oceanMat.uniforms.uStormChop.value = this.weatherBlend.rain;
 
     // Fog color & density calibrated in Linear space to blend naturally with ACES OutputPass
-    const fogR = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.14, 0.055, ov), 0.014, nt);
-    const fogG = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.16, 0.075, ov), 0.032, nt);
-    const fogB = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.24, 0.115, ov), 0.082, nt);
-    const fogDensity = 0.00048 + ov * 0.0008 + nt * 0.00022;
+    const fogKronosR = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.15, 0.06, ov), 0.014, nt);
+    const fogKronosG = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.19, 0.08, ov), 0.032, nt);
+    const fogKronosB = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.28, 0.125, ov), 0.082, nt);
+    const fogR = THREE.MathUtils.lerp(fogKronosR, 0.075, isCyberCity * (1.0 - nt * 0.5));
+    const fogG = THREE.MathUtils.lerp(fogKronosG, 0.034, isCyberCity * (1.0 - nt * 0.5));
+    const fogB = THREE.MathUtils.lerp(fogKronosB, 0.125, isCyberCity * (1.0 - nt * 0.5));
+    const fogDensity = (isCyberCity > 0.5 ? 0.00042 : 0.00028) + ov * 0.00075 + nt * 0.0002;
     if (!(this.scene.fog instanceof THREE.FogExp2)) {
       this.scene.fog = new THREE.FogExp2(0x3b485c, fogDensity);
     }
@@ -682,30 +740,48 @@ export class StarfallGameEngine {
     this.scene.fog.density = fogDensity;
     this.oceanMat.uniforms.uFogColor.value.copy(this.scene.fog.color);
 
-    // Directional Sun / Moon & Hemisphere Lights
+    // Directional Sun / Cyber-Twilight & Hemisphere Lights
+    const sunKronosR = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.56, ov), 0.42, nt);
+    const sunKronosG = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.80, 0.65, ov), 0.64, nt);
+    const sunKronosB = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.58, 0.78, ov), 1.0, nt);
     this.sunLight.color.setRGB(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.56, ov), 0.42, nt),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.75, 0.65, ov), 0.64, nt),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.50, 0.78, ov), 1.0, nt)
+      THREE.MathUtils.lerp(sunKronosR, 0.58, isCyberCity),
+      THREE.MathUtils.lerp(sunKronosG, 0.76, isCyberCity),
+      THREE.MathUtils.lerp(sunKronosB, 1.0, isCyberCity)
     );
+    const kronosIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.28, 0.52, ov), 0.62, nt);
     this.sunLight.intensity =
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.32, 0.52, ov), 0.68, nt) + this.lightningFlash * 1.6;
-    this.hemiLight.color.setRGB(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.49, 0.34, ov), 0.22, nt),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.65, 0.43, ov), 0.38, nt),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.85, 0.56, ov), 0.72, nt)
-    );
-    this.hemiLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.62, 0.46, ov), 0.44, nt) + this.lightningFlash * 0.45;
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.45, 0.85, nt);
+      THREE.MathUtils.lerp(kronosIntensity, 0.82, isCyberCity) + this.lightningFlash * 1.4;
 
-    // Atmospheric particles (Golden pollen -> Starfall glow)
+    this.hemiLight.color.setRGB(
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.55, 0.36, ov), 0.22, nt), 0.30, isCyberCity),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.76, 0.46, ov), 0.38, nt), 0.24, isCyberCity),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.60, ov), 0.72, nt), 0.66, isCyberCity)
+    );
+    this.hemiLight.groundColor.setRGB(
+      THREE.MathUtils.lerp(0.15, 0.08, isCyberCity),
+      THREE.MathUtils.lerp(0.25, 0.14, isCyberCity),
+      THREE.MathUtils.lerp(0.22, 0.24, isCyberCity)
+    );
+    this.hemiLight.intensity =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.48, 0.38, ov), 0.34, nt), 0.40, isCyberCity) +
+      this.lightningFlash * 0.4;
+
+    this.rimLight.color.setRGB(
+      THREE.MathUtils.lerp(0.32, 1.0, isCyberCity),
+      THREE.MathUtils.lerp(0.60, 0.16, isCyberCity),
+      THREE.MathUtils.lerp(1.0, 0.62, isCyberCity)
+    );
+    this.rimLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.42, 0.72, nt), 0.88, isCyberCity);
+
+    // Atmospheric particles (Golden pollen -> Starfall glow -> Cyberpunk neon embers)
     const pMat = this.ambientParticles.material as THREE.PointsMaterial;
     pMat.color.setRGB(
-      THREE.MathUtils.lerp(0.99, 0.38, nt),
-      THREE.MathUtils.lerp(0.90, 0.92, nt),
-      THREE.MathUtils.lerp(0.54, 1.0, nt)
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.99, 0.38, nt), 0.15, isCyberCity),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.90, 0.92, nt), 0.94, isCyberCity),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.54, 1.0, nt), 1.0, isCyberCity)
     );
-    pMat.opacity = Math.max(0.06, (0.48 - this.weatherBlend.rain * 0.42) + nt * 0.38);
+    pMat.opacity = Math.max(0.08, (0.50 - this.weatherBlend.rain * 0.42) + Math.max(nt, isCyberCity * 0.65) * 0.36);
 
     // Rain streak updates around camera/player
     if (this.weatherBlend.rain > 0.04) {
@@ -924,6 +1000,8 @@ export class StarfallGameEngine {
     if (paused) {
       this.isDraggingCam = false;
       this.keys.clear();
+      this.boostIntensity = 0;
+      soundEngine.setHypersonicState(0);
       if (document.pointerLockElement === this.renderer.domElement) {
         this.lastPointerLockExitAt = performance.now();
         document.exitPointerLock?.();
@@ -931,11 +1009,30 @@ export class StarfallGameEngine {
     }
   }
 
+  private getQualityScale(): number {
+    if (this.isSoftwareGl) return 0.55;
+    let base = 1.0;
+    if (this.quality === 'performance') base = this.isMobile ? 0.45 : 0.62;
+    else if (this.quality === 'high') base = this.isMobile ? 0.66 : 0.85;
+    else base = this.isMobile ? 0.8 : 1.0;
+    return Math.max(0.38, base * this.adaptiveScale);
+  }
+
+  private getTitanEnemy(): EnemyEntity | null {
+    if (this.cachedTitanWorldRef !== this.world) {
+      this.cachedTitanWorldRef = this.world;
+      this.cachedTitanEnemy = this.world.enemies.find((e) => e.kind === 'titan') ?? null;
+    }
+    return this.cachedTitanEnemy;
+  }
+
   private ensureComposer(w: number, h: number): void {
     if (this.composer || this.isSoftwareGl) return;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.42, 1.25);
+    const bw = this.isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
+    const bh = this.isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.18, 0.42, 1.05);
     this.composer.addPass(this.bloomPass);
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
@@ -943,6 +1040,7 @@ export class StarfallGameEngine {
 
   public applyQuality(q: GraphicsQuality): void {
     this.quality = q;
+    this.adaptiveScale = 1.0;
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
@@ -953,21 +1051,21 @@ export class StarfallGameEngine {
     const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
     if (q === 'ultra4k') {
       this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(maxDpr, 1.65));
-      this.renderer.shadowMap.enabled = true;
+      this.renderer.setPixelRatio(Math.min(maxDpr, this.isMobile ? 1.15 : 1.65));
+      this.renderer.shadowMap.enabled = !this.isMobile;
       if (this.bloomPass) this.bloomPass.enabled = true;
-      this.oceanMat.uniforms.uRtxQuality.value = 1.0;
+      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.52 : 1.0;
     } else if (q === 'high') {
       this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(maxDpr, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      if (this.bloomPass) this.bloomPass.enabled = true;
-      this.oceanMat.uniforms.uRtxQuality.value = 0.65;
+      this.renderer.setPixelRatio(Math.min(maxDpr, this.isMobile ? 1.0 : 1.25));
+      this.renderer.shadowMap.enabled = !this.isMobile;
+      if (this.bloomPass) this.bloomPass.enabled = !this.isMobile;
+      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.36 : 0.65;
     } else {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
       if (this.bloomPass) this.bloomPass.enabled = false;
-      this.oceanMat.uniforms.uRtxQuality.value = 0.25;
+      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.22 : 0.25;
     }
     this.onResize();
   }
@@ -978,6 +1076,14 @@ export class StarfallGameEngine {
     this.hero.setSuperMode(this.physics.isSuperForm);
     this.spawnShockwave(this.physics.position, 0xffd700, 14);
     soundEngine.playEmerald();
+    if (this.physics.isSuperForm) {
+      this.triggerSageComm(
+        'super_awakened',
+        'Показатели кинетической энергии зашкаливают! Ты пробудил Супер-Форму — теперь барьер Титана уязвим!',
+        'alert',
+        5.8
+      );
+    }
     this.onToast(this.physics.isSuperForm ? 'ТЕСТОВЫЙ РЕЖИМ: СУПЕР-ФОРМА АКТИВИРОВАНА!' : 'Супер-форма выключена');
   }
 
@@ -1011,13 +1117,33 @@ export class StarfallGameEngine {
     if (this.activeCyberStage) {
       this.exitCyberStage(false);
     }
+    this.cleanupCityCutsceneActors();
+
+    if (fullCampaign && this.currentWorldZone === 'ares_city') {
+      this.currentWorldZone = 'kronos';
+      this.scene.remove(this.world.kronosGroup);
+      this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
+      this.physics.setTerrainSamplers(
+        false,
+        (x, z) => renderedGroundHeightAt(x, z),
+        (x, z, t) => renderedGroundNormalAt(x, z, t)
+      );
+      if (this.terrainMat.userData.shader) {
+        this.terrainMat.userData.shader.uniforms.uCityMode.value = 0.0;
+      }
+    }
+
     this.physics.resetPosition();
-    this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
+    this.physics.position.y =
+      (this.currentWorldZone === 'ares_city' ? aresGroundHeightAt(0, 48) : renderedGroundHeightAt(0, 48)) + 0.52;
     this.rings = 15;
     this.hp = 100;
     this.comboCount = 0;
+    this.boostIntensity = 0;
+    soundEngine.setHypersonicState(0);
     this.physics.isSuperForm = false;
     this.hero.setSuperMode(false);
+    this.hero.root.visible = true;
     this.cameraYaw = 0;
     this.cameraPitch = 0.24;
 
@@ -1038,6 +1164,10 @@ export class StarfallGameEngine {
       this.rescuedKocos = 0;
       this.activatedObelisks = 0;
       this.defeatedPatrolSet.clear();
+      this.triggeredComms.clear();
+      this.sageComm = null;
+      this.sageCommTimer = 0;
+      this.sageRelocated = false;
 
       for (const item of this.world.collectibles) {
         item.collected = false;
@@ -1102,15 +1232,98 @@ export class StarfallGameEngine {
     return this.cutsceneActive;
   }
 
+  private triggerSageComm(
+    id: string,
+    text: string,
+    tone: 'warn' | 'info' | 'alert' = 'info',
+    duration = 5.4,
+    speaker: 'Сейдж' | 'Тейлз' | 'Соник' = 'Сейдж',
+    portrait: 'sage' | 'tails' | 'hero' = 'sage'
+  ): void {
+    if (this.triggeredComms.has(id)) return;
+    this.triggeredComms.add(id);
+    this.sageComm = { speaker, portrait, text, tone };
+    this.sageCommTimer = duration;
+  }
+
+  private relocateSageAndUpdateDialogue(zone: 'kronos' | 'ares_city', emeralds: number): void {
+    const sageNpc = this.world.npcs.find((n) => n.id === 'npc_sage');
+    if (!sageNpc) return;
+    if (emeralds >= 4 && !this.sageRelocated) {
+      this.sageRelocated = true;
+      const nx = zone === 'ares_city' ? 12 : 8;
+      const nz = zone === 'ares_city' ? -122 : -112;
+      const ny = zone === 'ares_city' ? aresGroundHeightAt(nx, nz) : groundHeightAt(nx, nz);
+      sageNpc.position.set(nx, ny, nz);
+      sageNpc.mesh.position.set(nx, ny, nz);
+      sageNpc.mesh.rotation.y = 0.28;
+      const colId = zone === 'ares_city' ? 'ares_npc_sage_col' : 'npc_sage_col';
+      const col = this.world.solidColliders.find((c) => c.id === colId);
+      if (col && col.kind === 'cylinder') {
+        col.x = nx;
+        col.z = nz;
+        col.minY = ny - 0.5;
+        col.maxY = ny + 2.2;
+      }
+      sageNpc.dialogue = zone === 'ares_city'
+        ? [
+            {
+              speaker: 'Сейдж',
+              portrait: 'sage',
+              text: `Соник, ты собрал уже ${emeralds} из 7 Изумрудов Хаоса в секторе Арес. Мои прогнозы твоей выживаемости растут.`,
+            },
+            {
+              speaker: 'Сейдж',
+              portrait: 'sage',
+              text: 'Виверн реагирует на резонанс Изумрудов. Как только соберёшь все семь и примешь Супер-Форму [T] — бей в голову и пробивай щит.',
+            },
+            {
+              speaker: 'Соник',
+              portrait: 'hero',
+              text: 'Ты уже звучишь почти как союзник, Сейдж. Скоро увидимся на финальной дуэли!',
+            },
+          ]
+        : [
+            {
+              speaker: 'Сейдж',
+              portrait: 'sage',
+              text: `Невероятно... ${emeralds} из 7 Изумрудов Хаоса уже у тебя. Я перенаправила защитные протоколы Цитадели, чтобы ты мог пройти.`,
+            },
+            {
+              speaker: 'Сейдж',
+              portrait: 'sage',
+              text: 'Доктор Эггман не хотел бы разрушения этих островов. Собери оставшиеся Изумруды и останови Гиганто!',
+            },
+            {
+              speaker: 'Соник',
+              portrait: 'hero',
+              text: 'Понял тебя, Сейдж. Осталось совсем немного — я освобожу этот остров!',
+            },
+          ];
+    }
+  }
+
   public startIntroCutscene(): void {
     if (this.activeCyberStage) {
       this.exitCyberStage(false);
     }
+    this.cleanupCityCutsceneActors();
+    this.cutsceneToAresCity = false;
+    this.cutsceneCitySwapped = false;
     this.cutsceneActive = true;
     this.cutsceneElapsed = 0;
     this.lastCutsceneEmit = -1;
     this.paused = true;
     this.isTitleMusic = false;
+    this.boostIntensity = 0;
+    soundEngine.setHypersonicState(0);
+
+    // Spawn holographic 3D Sage for Act II citadel warning in the intro cutscene
+    const sageHolo = createSageModel(true);
+    sageHolo.visible = false;
+    this.scene.add(sageHolo);
+    this.introSageMesh = sageHolo;
+
     this.camera.fov = 52;
     this.camera.updateProjectionMatrix();
     this.physics.resetPosition(0, 48, Math.PI);
@@ -1118,8 +1331,53 @@ export class StarfallGameEngine {
     this.updateIntroCutscene(0);
   }
 
+  private cleanupCityCutsceneActors(): void {
+    if (this.introSageMesh) {
+      this.scene.remove(this.introSageMesh);
+      this.introSageMesh.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material?.dispose();
+        }
+      });
+      this.introSageMesh = null;
+    }
+    if (this.cutsceneActorsGroup) {
+      this.scene.remove(this.cutsceneActorsGroup);
+      this.cutsceneActorsGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material?.dispose();
+        }
+      });
+      this.cutsceneActorsGroup = null;
+    }
+    this.tornadoRig = null;
+    this.cutsceneWyvern = null;
+    this.cutsceneSage = null;
+    this.cutsceneBurstLight = null;
+    this.cutsceneChargeOrb = null;
+    this.cutsceneHeroAura = null;
+    this.cutsceneMissiles.length = 0;
+    this.cutsceneSpeedLines.length = 0;
+    this.cutsceneExplodeStage = 0;
+    this.cutsceneStreamAccum = 0;
+    this.cutsceneToAresCity = false;
+    this.cutsceneCitySwapped = false;
+    this.hero.root.visible = true;
+  }
+
   public skipIntroCutscene(): void {
     if (!this.cutsceneActive) return;
+    const wasCityTransition = this.cutsceneToAresCity;
+    if (wasCityTransition && !this.cutsceneCitySwapped) {
+      this.loadAresCityWorldAndState();
+    }
+    this.cleanupCityCutsceneActors();
     this.cutsceneActive = false;
     this.paused = false;
     this.isTitleMusic = false;
@@ -1135,9 +1393,28 @@ export class StarfallGameEngine {
     this.camera.updateProjectionMatrix();
     this.cameraYaw = 0;
     this.cameraPitch = 0.24;
-    const gy = renderedGroundHeightAt(0, 48) + 0.52;
+    const gy =
+      (this.currentWorldZone === 'ares_city' ? aresGroundHeightAt(0, 48) : renderedGroundHeightAt(0, 48)) + 0.52;
+    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.position.y = gy;
+    this.hero.root.position.copy(this.physics.position);
     this.camera.position.set(0, gy + 4.2, 48 + 9.2);
     this.camera.lookAt(0, gy + 1.65, 48);
+    if (wasCityTransition || this.currentWorldZone === 'ares_city') {
+      this.triggerSageComm(
+        'ares_arrive',
+        'Сектор Арес. Мои сенсоры фиксируют 7 Изумрудов Хаоса среди руин и джунглей. Будь осторожен — Виверн наблюдает с неба.',
+        'warn',
+        6.0
+      );
+    } else {
+      this.triggerSageComm(
+        'kronos_start',
+        'Я наблюдаю за тобой, Соник. Впереди Первый Монолит — но путь к Цитадели откроют только 7 Изумрудов Хаоса.',
+        'info',
+        5.5
+      );
+    }
     this.onCutsceneUpdate?.({
       active: false,
       sceneTitle: '',
@@ -1149,138 +1426,802 @@ export class StarfallGameEngine {
     this.onCutsceneFinish?.();
   }
 
-  public startCityTransitionCutscene(): void {
-    if (this.currentWorldZone !== 'kronos') return;
+  public jumpToAresCityCutscene(): void {
+    if (this.activeCyberStage) {
+      this.exitCyberStage(false);
+    }
+    this.startCityTransitionCutscene(true);
+  }
+
+  private loadAresCityWorldAndState(): void {
+    if (this.cutsceneCitySwapped) return;
+    this.cutsceneCitySwapped = true;
     this.currentWorldZone = 'ares_city';
-    this.cutsceneActive = true;
-    this.cutsceneElapsed = 0;
-    this.lastCutsceneEmit = -1;
-    this.paused = true;
-    this.isTitleMusic = false;
-    this.camera.fov = 52;
-    this.camera.updateProjectionMatrix();
+    if (this.terrainMat.userData.shader) {
+      this.terrainMat.userData.shader.uniforms.uCityMode.value = 1.0;
+    }
+    this.skyMat.uniforms.uCityMode.value = 1.0;
 
     this.scene.remove(this.world.kronosGroup);
-    this.world = buildAresRuinedCityWorld(this.scene, this.textures, this.terrainMat);
+    this.world = buildAresRuinedCityWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
     this.physics.setTerrainSamplers(
       false,
       (x, z) => aresGroundHeightAt(x, z),
       (x, z, t) => aresGroundNormalAt(x, z, t)
     );
+    this.physics.isSuperForm = false;
+    this.hero.setSuperMode(false);
     this.physics.resetPosition(0, 48, Math.PI);
     this.physics.position.y = aresGroundHeightAt(0, 48) + 0.52;
+    this.titanPhase2Announced = false;
+    this.raceActive = false;
+    this.raceGateIdx = 0;
+    this.raceTimeLeft = 0;
+    this.raceCompleted = false;
+    this.rescuedKocos = 0;
+    this.activatedObelisks = 0;
+    this.defeatedPatrolSet.clear();
+    this.sageComm = null;
+    this.sageCommTimer = 0;
+    this.sageRelocated = false;
+    this.boostTrailLen = 0;
+
     this.emeralds = 0;
     this.emeraldMissions = [
       {
         id: 'ares_em_1',
         index: 0,
-        name: 'Центральная Плаза',
+        name: 'Изумруд Центральной Плазы',
         emeraldColor: '#10ff68',
         emeraldHex: 0x10ff68,
-        emeraldName: 'Изумруд Ареса I',
-        objective: 'Собери Изумруд в центре разрушенного города',
-        hint: 'Центральный перекрёсток (X: 0, Z: 24)',
+        emeraldName: 'Зелёный Изумруд Ареса',
+        objective: 'Собери Изумруд в центре разрушенной плазы',
+        hint: 'Центральный перекрёсток (X: 0, Z: 22)',
         completed: false,
-        position: { x: 0, y: aresGroundHeightAt(0, 24) + 2.0, z: 24 },
+        position: { x: 0, y: aresGroundHeightAt(0, 22) + 2.2, z: 22 },
       },
       {
         id: 'ares_em_2',
         index: 1,
-        name: 'Автострада Руин',
+        name: 'Изумруд Восточной Эстакады',
         emeraldColor: '#00e5ff',
         emeraldHex: 0x00e5ff,
-        emeraldName: 'Изумруд Ареса II',
-        objective: 'На вершине разрушенного автодорожного моста',
-        hint: 'Автострада (X: 75, Z: 45)',
+        emeraldName: 'Голубой Изумруд Ареса',
+        objective: 'Запрыгни или прокатись по рельсу на восточную эстакаду',
+        hint: 'Восточная эстакада (X: 86, Z: 12)',
         completed: false,
-        position: { x: 75, y: aresGroundHeightAt(75, 45) + 18.0, z: 45 },
+        position: { x: 86, y: aresGroundHeightAt(86, 12) + 16.5, z: 12 },
       },
       {
         id: 'ares_em_3',
         index: 2,
-        name: 'Западный Небоскрёб',
+        name: 'Изумруд Крыши Небоскрёба',
         emeraldColor: '#ffd700',
         emeraldHex: 0xffd700,
-        emeraldName: 'Изумруд Ареса III',
-        objective: 'На крыше заросшего плющом здания',
-        hint: 'Западная башня (X: -85, Z: 55)',
+        emeraldName: 'Золотой Изумруд Ареса',
+        objective: 'Взбеги с [Shift] по фасаду Западного Небоскрёба',
+        hint: 'Крыша Западной башни (X: -100, Z: 65)',
         completed: false,
-        position: { x: -85, y: aresGroundHeightAt(-85, 55) + 22.0, z: 55 },
+        position: { x: -100, y: aresGroundHeightAt(-100, 65) + 58.0, z: 65 },
       },
       {
         id: 'ares_em_4',
         index: 3,
-        name: 'Цитадель Виверна',
+        name: 'Изумруд Цитадели Виверна',
         emeraldColor: '#ff4500',
         emeraldHex: 0xff4500,
-        emeraldName: 'Изумруд Ареса IV',
-        objective: 'У логова босса Колосса Виверн',
-        hint: 'Логово босса (X: 0, Z: -140)',
+        emeraldName: 'Алый Изумруд Ареса',
+        objective: 'Спустись в северную цитадель босса Виверна',
+        hint: 'Логово Виверна (X: 0, Z: -138)',
         completed: false,
-        position: { x: 0, y: aresGroundHeightAt(0, -140) + 32.0, z: -140 },
+        position: { x: 0, y: aresGroundHeightAt(0, -138) + 2.5, z: -138 },
       },
       {
         id: 'ares_em_5',
         index: 4,
-        name: 'Восточный Парк',
+        name: 'Изумруд Финансовой Башни',
         emeraldColor: '#9370db',
         emeraldHex: 0x9370db,
-        emeraldName: 'Изумруд Ареса V',
-        objective: 'Среди гигантских деревьев в разрушенном парке',
-        hint: 'Восточный парк (X: 120, Z: -40)',
+        emeraldName: 'Фиолетовый Изумруд Ареса',
+        objective: 'Покори 66-метровый небоскрёб Финансового Сектора',
+        hint: 'Восточная башня (X: 140, Z: -60)',
         completed: false,
-        position: { x: 120, y: aresGroundHeightAt(120, -40) + 15.0, z: -40 },
+        position: { x: 140, y: aresGroundHeightAt(140, -60) + 68.0, z: -60 },
       },
       {
         id: 'ares_em_6',
         index: 5,
-        name: 'Западные Руины',
+        name: 'Изумруд Западного Моста',
         emeraldColor: '#ff69b4',
         emeraldHex: 0xff69b4,
-        emeraldName: 'Изумруд Ареса VI',
-        objective: 'На обломках эстакады',
-        hint: 'Эстакада (X: -120, Z: -50)',
+        emeraldName: 'Розовый Изумруд Ареса',
+        objective: 'Доберись по западной разрушенной автостраде',
+        hint: 'Западная эстакада (X: -88, Z: 18)',
         completed: false,
-        position: { x: -120, y: aresGroundHeightAt(-120, -50) + 16.0, z: -50 },
+        position: { x: -88, y: aresGroundHeightAt(-88, 18) + 15.5, z: 18 },
       },
       {
         id: 'ares_em_7',
         index: 6,
-        name: 'Северные Ворота',
+        name: 'Изумруд Южного Перехода',
         emeraldColor: '#00ffff',
         emeraldHex: 0x00ffff,
-        emeraldName: 'Изумруд Ареса VII',
-        objective: 'В конце главной городской аллеи',
-        hint: 'Северные ворота (X: 0, Z: 110)',
+        emeraldName: 'Бирюзовый Изумруд Ареса',
+        objective: 'На разрушенном южном мосту над каналом',
+        hint: 'Южный переход (X: 0, Z: 132)',
         completed: false,
-        position: { x: 0, y: aresGroundHeightAt(0, 110) + 4.0, z: 110 },
+        position: { x: 0, y: aresGroundHeightAt(0, 132) + 12.5, z: 132 },
       },
     ];
     this.advanceChapter(4, 'Глава V: Заросший Город Арес — Собери 7 Изумрудов!');
-    this.onToast('Тейлз: «Мы летим на «Торнадо» над городом Арес! Осторожно, нас атакует босс Виверн!»');
+  }
+
+  public startCityTransitionCutscene(forceRestart = false): void {
+    if (!forceRestart && this.currentWorldZone !== 'kronos') return;
+    this.cleanupCityCutsceneActors();
+
+    // Ensure we start Act II transition from Kronos Island so Tornado launches off Kronos and crosses the sea!
+    if (this.currentWorldZone !== 'kronos') {
+      this.currentWorldZone = 'kronos';
+      if (this.terrainMat.userData.shader) {
+        this.terrainMat.userData.shader.uniforms.uCityMode.value = 0.0;
+      }
+      this.scene.remove(this.world.kronosGroup);
+      this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
+      this.physics.setTerrainSamplers(
+        true,
+        (x, z) => renderedGroundHeightAt(x, z),
+        (x, z, t) => renderedGroundNormalAt(x, z, t)
+      );
+    }
+
+    this.cutsceneToAresCity = true;
+    this.cutsceneCitySwapped = false;
+    this.cutsceneActive = true;
+    this.cutsceneElapsed = 0;
+    this.lastCutsceneEmit = -1;
+    this.cutsceneLaserTriggered = false;
+    this.cutsceneVfxAccum = 0;
+    this.cutsceneStreamAccum = 0;
+    this.cutsceneExplodeStage = 0;
+    this.paused = true;
+    this.isTitleMusic = false;
+    this.camera.fov = 58;
+    this.currentFov = 58;
+    this.camera.updateProjectionMatrix();
+
+    // Build 3D Flight Cutscene Actors (Tornado Biplane + Sonic on Wing + Tails Pilot + Wyvern Ambush + Rich VFX)
+    const actors = new THREE.Group();
+    const tornado = createTornadoPlaneModel(this.textures);
+    tornado.group.up.set(0, 1, 0);
+    tornado.group.scale.setScalar(1.38);
+    actors.add(tornado.group);
+
+    // Speed-streak wind lines mounted relative to Tornado's flight envelope
+    const speedLineGeo = new THREE.BoxGeometry(0.06, 0.06, 5.2);
+    const speedLineMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 14; i++) {
+      const streak = new THREE.Mesh(speedLineGeo, speedLineMat);
+      const ang = (i / 14) * Math.PI * 2;
+      const rad = 4.6 + (i % 3) * 2.1;
+      streak.position.set(Math.cos(ang) * rad, Math.sin(ang) * (rad * 0.65) + 0.5, ((i * 3.7) % 14) - 7);
+      tornado.group.add(streak);
+      this.cutsceneSpeedLines.push(streak);
+    }
+
+    const wyvern = createWyvernModel();
+    wyvern.up.set(0, 1, 0);
+    wyvern.visible = false;
+    const shield = wyvern.getObjectByName('titanShieldMesh');
+    if (shield) shield.visible = false;
+    wyvern.position.set(16, 62, -24);
+    actors.add(wyvern);
+
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.9,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.62,
+    });
+    const cloudGeo = new THREE.DodecahedronGeometry(11.0, 1);
+    // Cloud bank #1: Coastal Sea-Mist Wall right at the sea-to-city border (z = -1700..-1920)
+    for (let i = 0; i < 18; i++) {
+      const puff = new THREE.Mesh(cloudGeo, cloudMat);
+      puff.position.set(Math.sin(i * 1.7) * 95, 22 + (i % 4) * 9, -1720 - i * 14);
+      puff.scale.set(2.5, 0.85, 2.0);
+      actors.add(puff);
+    }
+    // Cloud bank #2: Upper Sky Clouds above Ares City (z = 140..300)
+    for (let i = 0; i < 18; i++) {
+      const puff = new THREE.Mesh(cloudGeo, cloudMat);
+      puff.position.set(Math.sin(i * 2.1) * 85, 68 + (i % 4) * 8, 290 - i * 10);
+      puff.scale.set(2.2, 0.78, 1.8);
+      actors.add(puff);
+    }
+
+    // Dynamic Cutscene Burst PointLight (illuminates Tornado, Sonic & nearby towers during laser/explosions)
+    const burstLight = new THREE.PointLight(0xff4422, 0, 180, 1.4);
+    actors.add(burstLight);
+    this.cutsceneBurstLight = burstLight;
+
+    // Wyvern Plasma Charge Orb
+    const chargeOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 18, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2244,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    chargeOrb.visible = false;
+    actors.add(chargeOrb);
+    this.cutsceneChargeOrb = chargeOrb;
+
+    // 4 Crimson Plasma Missiles streaking past Tornado in Act 3
+    const missileGeo = new THREE.ConeGeometry(0.42, 3.2, 10);
+    missileGeo.rotateX(Math.PI / 2);
+    const missileMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let m = 0; m < 4; m++) {
+      const missile = new THREE.Mesh(missileGeo, missileMat);
+      missile.visible = false;
+      actors.add(missile);
+      this.cutsceneMissiles.push(missile);
+    }
+
+    // Sonic Blazing Spin-Dash Aura Sphere during Act 4 Wing Leap
+    const heroAura = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 20, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    heroAura.visible = false;
+    actors.add(heroAura);
+    this.cutsceneHeroAura = heroAura;
+
+    this.scene.add(actors);
+    this.cutsceneActorsGroup = actors;
+    this.tornadoRig = tornado;
+    this.cutsceneWyvern = wyvern;
+
+    // Holographic Sage intercepts Tornado mid-flight in Act II
+    const csSage = createSageModel(true);
+    csSage.visible = false;
+    actors.add(csSage);
+    this.cutsceneSage = csSage;
+
+    this.hero.root.visible = false;
+    this.updateIntroCutscene(0);
   }
 
   private updateIntroCutscene(dt: number): void {
     this.cutsceneElapsed += dt;
     const t = this.cutsceneElapsed;
-    if (this.currentWorldZone === 'ares_city') {
-      if (t >= 10.0) {
+
+    if (this.cutsceneToAresCity) {
+      const TOTAL_CITY_CUTSCENE = 21.5;
+      if (t >= TOTAL_CITY_CUTSCENE) {
         this.skipIntroCutscene();
         return;
       }
-      const k = THREE.MathUtils.smoothstep(t / 10.0, 0, 1);
-      const sceneTitle = 'АКТ IV · РУИНЫ ГОРОДА АРЕС';
-      const locationLabel = 'Полёт на «Торнадо» над заросшим мегаполисом';
-      const speaker = t < 5.0 ? 'Тейлз' : 'Колосс Виверн';
-      const subtitle = t < 5.0
-        ? 'Соник, мы пролетаем над древними руинами мегаполиса Арес! Здесь полно энергии и потерянных Изумрудов...'
-        : 'ВНИМАНИЕ! Обнаружен воздушный противник! Колосс Виверн атакует энергетическим лучом... Мы падаем!';
-      
-      const camX = THREE.MathUtils.lerp(-120, 0, k);
-      const camY = THREE.MathUtils.lerp(60, aresGroundHeightAt(0, 48) + 4.2, k);
-      const camZ = THREE.MathUtils.lerp(180, 48 + 9.2, k);
-      this.camera.position.set(camX, camY, camZ);
-      this.camera.lookAt(0, aresGroundHeightAt(0, 48) + 1.65, 48);
+
+      const tornado = this.tornadoRig;
+      const wyvern = this.cutsceneWyvern;
+      const plazaY = aresGroundHeightAt(0, 48) + 0.52;
+
+      // Animate Tornado propeller, dual afterburners, speed streaks & Sonic's windblown quills
+      if (tornado) {
+        tornado.propeller.rotation.z += dt * 48;
+        const pulse = 0.88 + Math.sin(t * 32) * 0.28;
+        tornado.leftFlame.scale.set(1.05, pulse, 1.05);
+        tornado.rightFlame.scale.set(1.05, pulse, 1.05);
+        for (let qi = 0; qi < tornado.sonicRig.quills.length; qi++) {
+          const q = tornado.sonicRig.quills[qi];
+          q.mesh.rotation.x = q.baseRotX - 0.34 + Math.sin(t * 24 + qi) * 0.08;
+        }
+        for (let si = 0; si < this.cutsceneSpeedLines.length; si++) {
+          const streak = this.cutsceneSpeedLines[si];
+          streak.visible = t < 17.6;
+          streak.position.z -= dt * 42;
+          if (streak.position.z < -9) streak.position.z += 18;
+        }
+      }
+      if (wyvern) {
+        const lw = wyvern.getObjectByName('leftWyvernWing');
+        const rw = wyvern.getObjectByName('rightWyvernWing');
+        const tail = wyvern.getObjectByName('wyvernTail');
+        const flap = Math.sin(t * 4.8) * 0.4;
+        if (lw) lw.rotation.z = flap;
+        if (rw) rw.rotation.z = -flap;
+        if (tail) tail.rotation.y = Math.sin(t * 3.4) * 0.24;
+      }
+
+      let sceneTitle = 'ПОЛЁТ К ГОРОДУ АРЕС';
+      let locationLabel = 'Северное побережье Острова Кронос';
+      let speaker = 'Тейлз';
+      let subtitle = '';
+      let targetFov = 58;
+
+      if (t < 3.4) {
+        // BEAT 1: Departure off Kronos Island's northern hills looking out over the sea toward the distant Ruined City!
+        const k = THREE.MathUtils.smoothstep(t / 3.4, 0, 1);
+        sceneTitle = 'ОТЛЁТ С ОСТРОВА КРОНОС';
+        locationLabel = 'Северное побережье Кроноса · Пролив впереди';
+        speaker = 'Тейлз';
+        subtitle = 'Гиганто повержен, но радар засёк 7 Изумрудов Хаоса там, за северным морем!';
+
+        _tornadoPos.set(
+          THREE.MathUtils.lerp(-18, 8, k),
+          THREE.MathUtils.lerp(66, 36, k) + Math.sin(t * 2.1) * 0.9,
+          THREE.MathUtils.lerp(-220, -980, k)
+        );
+        if (tornado) {
+          _tornadoPrevPos.copy(tornado.group.position);
+          tornado.group.position.copy(_tornadoPos);
+          tornado.group.lookAt(_tornadoPos.x + 4, _tornadoPos.y - 5, _tornadoPos.z - 60);
+          tornado.group.rotateZ(Math.sin(t * 1.5) * 0.12);
+        }
+        if (wyvern) wyvern.visible = false;
+        if (this.cutsceneBurstLight) this.cutsceneBurstLight.intensity = 0;
+
+        _cutCamPos.set(
+          _tornadoPos.x + THREE.MathUtils.lerp(13, -10, k),
+          _tornadoPos.y + THREE.MathUtils.lerp(4.2, 5.2, k),
+          _tornadoPos.z + THREE.MathUtils.lerp(16, 17, k)
+        );
+        _cutCamLook.set(_tornadoPos.x * 0.5, _tornadoPos.y - 2.0, -2100);
+        targetFov = 58;
+      } else if (t < 7.4) {
+        // BEAT 2: Supersonic Low-Altitude Ocean Crossing straight toward the ruined sea-bridge & skyscrapers across the sea!
+        const k = THREE.MathUtils.smoothstep((t - 3.4) / 4.0, 0, 1);
+        sceneTitle = 'ПЕРЕЛЁТ ЧЕРЕЗ МОРЕ';
+        locationLabel = 'Северный пролив · Приближение к руинам';
+        speaker = 'Соник';
+        subtitle = 'Полный форсаж над волнами! Смотри, Тейлз — огромный разрушенный мегаполис за проливом!';
+
+        _tornadoPos.set(
+          THREE.MathUtils.lerp(8, 0, k) + Math.sin(k * Math.PI * 2) * 14,
+          THREE.MathUtils.lerp(24, 14, Math.sin(k * Math.PI * 0.7)) + THREE.MathUtils.lerp(0, 18, Math.pow(k, 2.2)),
+          THREE.MathUtils.lerp(-980, -1860, k)
+        );
+        if (tornado) {
+          tornado.group.position.copy(_tornadoPos);
+          tornado.group.lookAt(0, _tornadoPos.y + (k > 0.7 ? 12 : -1), _tornadoPos.z - 75);
+          tornado.group.rotateZ(-Math.cos(k * Math.PI * 2) * 0.22);
+        }
+        if (wyvern) wyvern.visible = false;
+
+        // Roaring ocean wake water-spray roostertails kicked up off the waves behind Tornado!
+        if (_tornadoPos.z < -1200 && _tornadoPos.y < 32 && Math.random() < 0.85) {
+          this.spawnVfx(
+            _tornadoPos.x - 3.2,
+            0.35,
+            _tornadoPos.z + 6,
+            -8 - Math.random() * 5,
+            5 + Math.random() * 6,
+            12,
+            Math.random() < 0.65 ? 0xe0f2fe : 0x38bdf8,
+            1.7,
+            0.62
+          );
+          this.spawnVfx(
+            _tornadoPos.x + 3.2,
+            0.35,
+            _tornadoPos.z + 6,
+            8 + Math.random() * 5,
+            5 + Math.random() * 6,
+            12,
+            Math.random() < 0.65 ? 0xe0f2fe : 0x38bdf8,
+            1.7,
+            0.62
+          );
+        }
+
+        _cutCamPos.set(
+          _tornadoPos.x - 9.5,
+          Math.max(4.5, _tornadoPos.y + 3.2),
+          _tornadoPos.z + 15.5
+        );
+        _cutCamLook.set(_tornadoPos.x * 0.4, _tornadoPos.y + 4, -2280);
+        targetFov = 68;
+      } else if (t < 12.6) {
+        // Seamless world swap into Act II: Overgrown City Ares right as Tornado punches through the coastal mist wall!
+        if (!this.cutsceneCitySwapped) {
+          this.loadAresCityWorldAndState();
+          this.spawnShockwave(new THREE.Vector3(0, 76, 280), 0xe0f2fe, 22);
+          this.spawnVfxBurst(0, 76, 280, 32, 0xf1f5f9, 18, 1.9);
+          soundEngine.playBoost(true);
+        }
+
+        // BEAT 3 (ACT II BEGINS): Swooping Canyon Dive right between the 4K mossy skyscrapers & jungle canopy!
+        const k = THREE.MathUtils.smoothstep((t - 7.4) / 5.2, 0, 1);
+        sceneTitle = 'АКТ II · ЗАРОСШИЙ ГОРОД АРЕС';
+        locationLabel = 'Пролёт между 4K-небоскрёбами и джунглями';
+        speaker = k > 0.52 ? 'Сейдж' : 'Тейлз';
+        subtitle =
+          k > 0.52
+            ? 'Предупреждение. Вы вошли в сектор Арес. Пробуждён воздушный Колосс «Виверн» — немедленно уходите вниз!'
+            : 'Мы перелетели море! Невероятно — гигантские небоскрёбы веками зарастали тропическими джунглями!';
+
+        const tx = Math.sin(k * Math.PI * 1.4) * 34;
+        const ty = THREE.MathUtils.lerp(82, 44, k) + Math.sin(t * 3.0) * 0.8;
+        const tz = THREE.MathUtils.lerp(275, 74, k);
+        _tornadoPos.set(tx, ty, tz);
+
+        if (tornado) {
+          tornado.group.position.copy(_tornadoPos);
+          const nextX = Math.sin((k + 0.05) * Math.PI * 1.4) * 34;
+          tornado.group.lookAt(nextX, ty - 2.2, tz - 28);
+          tornado.group.rotateZ(-Math.cos(k * Math.PI * 1.4) * 0.42);
+        }
+        if (this.cutsceneSage) {
+          this.cutsceneSage.visible = k > 0.48;
+          this.cutsceneSage.position.set(tx - 4.4, ty + 1.5 + Math.sin(t * 4) * 0.3, tz + 3.2);
+          this.cutsceneSage.lookAt(tx - 11.5, ty + 4.8, tz + 15.5);
+          const sr1 = this.cutsceneSage.getObjectByName('sageRing1');
+          const sr2 = this.cutsceneSage.getObjectByName('sageRing2');
+          if (sr1) sr1.rotation.z += dt * 3.2;
+          if (sr2) sr2.rotation.y -= dt * 2.5;
+        }
+        if (wyvern) {
+          wyvern.visible = k > 0.65;
+          wyvern.position.set(14, 58, -16);
+          wyvern.lookAt(_tornadoPos);
+        }
+        if (this.cutsceneBurstLight) this.cutsceneBurstLight.intensity = 0;
+
+        _cutCamPos.set(tx - 11.5, ty + 4.8, tz + 15.5);
+        _cutCamLook.set(tx * 0.6, ty - 3.5, tz - 36);
+        targetFov = 70;
+      } else if (t < 17.5) {
+        // BEAT 4: Wyvern Ambush! Plasma Charge + Missile Barrage + Laser Strike + Multi-Stage Wing Explosions!
+        if (!this.cutsceneCitySwapped) {
+          this.loadAresCityWorldAndState();
+        }
+        const k = THREE.MathUtils.smoothstep((t - 12.6) / 4.9, 0, 1);
+        sceneTitle = 'АКТ II · ЗАСАДА КОЛОССА ВИВЕРНА';
+        locationLabel = 'Небо над Центральной Плазой Ареса';
+        speaker = k < 0.25 ? 'Сейдж' : k < 0.45 ? 'Тейлз' : 'Соник';
+        subtitle =
+          k < 0.25
+            ? 'Зафиксирован критический тепловой выброс! Виверн нацелил плазменный луч прямо на ваш биплан!'
+            : k < 0.45
+            ? 'ТРЕВОГА! Уклониться не выйдет — держись, Соник!'
+            : 'Правое крыло подбито! Уводи «Торнадо», Тейлз — я прыгаю прямо на площадь!';
+
+        const tx = THREE.MathUtils.lerp(18, -14, k);
+        const ty = THREE.MathUtils.lerp(44, 29, k) - Math.sin(k * Math.PI) * 3.5;
+        const tz = THREE.MathUtils.lerp(74, 44, k);
+        _tornadoPos.set(tx, ty, tz);
+        if (this.cutsceneSage) {
+          this.cutsceneSage.visible = k < 0.52;
+          this.cutsceneSage.position.set(tx - 4.2, ty + 2.0 + Math.sin(t * 4.5) * 0.28, tz + 3.0);
+          this.cutsceneSage.lookAt(tx - 16, ty + 7.5, tz + 18);
+          const sr1 = this.cutsceneSage.getObjectByName('sageRing1');
+          const sr2 = this.cutsceneSage.getObjectByName('sageRing2');
+          if (sr1) sr1.rotation.z += dt * 3.8;
+          if (sr2) sr2.rotation.y -= dt * 3.0;
+        }
+
+        if (tornado) {
+          tornado.group.position.copy(_tornadoPos);
+          tornado.group.lookAt(tx - 14, ty - 4.5, tz - 16);
+          const dmgBank = k > 0.3 ? 0.52 + Math.sin(t * 15) * 0.14 : 0.14;
+          tornado.group.rotateZ(dmgBank);
+        }
+
+        if (wyvern) {
+          wyvern.visible = true;
+          _wyvernCutPos.set(
+            THREE.MathUtils.lerp(14, 18, k),
+            THREE.MathUtils.lerp(58, 52, k) + Math.sin(t * 2.5) * 1.4,
+            THREE.MathUtils.lerp(-16, 4, k)
+          );
+          wyvern.position.copy(_wyvernCutPos);
+          wyvern.lookAt(_tornadoPos);
+
+          // Charge-up plasma orb before laser fires (k = 0.04..0.30)
+          if (this.cutsceneChargeOrb) {
+            const charging = k >= 0.04 && k < 0.31;
+            this.cutsceneChargeOrb.visible = charging;
+            if (charging) {
+              const ck = (k - 0.04) / 0.27;
+              this.cutsceneChargeOrb.position.set(_wyvernCutPos.x - 1.5, _wyvernCutPos.y + 4.5, _wyvernCutPos.z + 3.5);
+              this.cutsceneChargeOrb.scale.setScalar(0.4 + ck * 1.4 + Math.sin(t * 36) * 0.18);
+              if (this.cutsceneBurstLight) {
+                this.cutsceneBurstLight.color.setHex(0xff2244);
+                this.cutsceneBurstLight.position.copy(this.cutsceneChargeOrb.position);
+                this.cutsceneBurstLight.intensity = 18 + ck * 28;
+              }
+            }
+          }
+
+          // 4 Crimson Missiles streaking past Tornado
+          for (let m = 0; m < this.cutsceneMissiles.length; m++) {
+            const missile = this.cutsceneMissiles[m];
+            const startK = 0.16 + m * 0.14;
+            const localK = (k - startK) / 0.28;
+            if (localK >= 0 && localK <= 1) {
+              missile.visible = true;
+              const offX = (m % 2 === 0 ? -1 : 1) * (4.5 + m * 1.6);
+              const offY = m < 2 ? 2.2 : -2.5;
+              missile.position.set(
+                THREE.MathUtils.lerp(_wyvernCutPos.x, _tornadoPos.x + offX, localK),
+                THREE.MathUtils.lerp(_wyvernCutPos.y + 4, _tornadoPos.y + offY, localK),
+                THREE.MathUtils.lerp(_wyvernCutPos.z, _tornadoPos.z + 10, localK)
+              );
+              missile.lookAt(_tornadoPos.x + offX, _tornadoPos.y + offY, _tornadoPos.z + 14);
+              this.spawnVfx(
+                missile.position.x,
+                missile.position.y,
+                missile.position.z,
+                (Math.random() - 0.5) * 3,
+                (Math.random() - 0.5) * 3,
+                (Math.random() - 0.5) * 3,
+                0xff3355,
+                1.3,
+                0.35
+              );
+            } else {
+              missile.visible = false;
+            }
+          }
+
+          const laser = wyvern.getObjectByName('titanLaserBeam');
+          const laserOn = k >= 0.3 && k <= 0.74;
+          if (laser) laser.visible = laserOn;
+
+          // Multi-stage shockwave explosions & flash lights!
+          if (k >= 0.30 && this.cutsceneExplodeStage < 1) {
+            this.cutsceneExplodeStage = 1;
+            this.cutsceneLaserTriggered = true;
+            this.cameraShake = 1.05;
+            this.lightningFlash = 0.95;
+            soundEngine.playThunder();
+            soundEngine.playDamage();
+            this.spawnShockwave(_tornadoPos, 0xff2244, 15);
+            this.spawnShockwave(_tornadoPos, 0xfacc15, 9);
+            this.spawnVfxBurst(_tornadoPos.x, _tornadoPos.y + 1, _tornadoPos.z, 34, 0xff5500, 16, 1.8);
+          } else if (k >= 0.46 && this.cutsceneExplodeStage < 2) {
+            this.cutsceneExplodeStage = 2;
+            this.cameraShake = 0.85;
+            this.lightningFlash = 0.65;
+            soundEngine.playHomingHit();
+            this.spawnShockwave(_tornadoPos, 0xff7700, 13);
+            this.spawnVfxBurst(_tornadoPos.x + 2, _tornadoPos.y + 1, _tornadoPos.z, 26, 0xfacc15, 14, 1.5);
+          } else if (k >= 0.62 && this.cutsceneExplodeStage < 3) {
+            this.cutsceneExplodeStage = 3;
+            this.cameraShake = 0.7;
+            soundEngine.playThunder();
+            this.spawnShockwave(_tornadoPos, 0xff2244, 11);
+            this.spawnVfxBurst(_tornadoPos.x - 1, _tornadoPos.y, _tornadoPos.z, 22, 0xff3300, 12, 1.4);
+          }
+
+          if (laserOn && this.cutsceneBurstLight) {
+            this.cutsceneBurstLight.color.setHex(0xff5522);
+            this.cutsceneBurstLight.position.copy(_tornadoPos);
+            this.cutsceneBurstLight.intensity = 34 + Math.sin(t * 48) * 12;
+          }
+        }
+
+        // Continuous wing fire/embers/smoke VFX after laser strike
+        if (k >= 0.30 && tornado) {
+          this.cutsceneVfxAccum += dt;
+          if (this.cutsceneVfxAccum >= 0.02) {
+            this.cutsceneVfxAccum = 0;
+            tornado.wingSparkAnchor.getWorldPosition(_worldSparkPos);
+            this.spawnVfx(
+              _worldSparkPos.x,
+              _worldSparkPos.y,
+              _worldSparkPos.z,
+              (Math.random() - 0.5) * 9,
+              2.5 + Math.random() * 5.5,
+              (Math.random() - 0.5) * 9,
+              Math.random() < 0.5 ? 0xff4500 : 0xfacc15,
+              1.45,
+              0.6
+            );
+            this.spawnVfx(
+              _worldSparkPos.x,
+              _worldSparkPos.y,
+              _worldSparkPos.z,
+              (Math.random() - 0.5) * 3.5,
+              4.0 + Math.random() * 3.5,
+              (Math.random() - 0.5) * 3.5,
+              0x1e293b,
+              1.9,
+              1.1
+            );
+          }
+        }
+
+        const shakeX = k >= 0.3 && k <= 0.78 ? (Math.random() - 0.5) * 0.95 : 0;
+        const shakeY = k >= 0.3 && k <= 0.78 ? (Math.random() - 0.5) * 0.95 : 0;
+        _cutCamPos.set(tx - 16 + shakeX, ty + 7.5 + shakeY, tz + 18);
+        _cutCamLook.set(tx * 0.5 + 4, ty + 5, tz - 18);
+        targetFov = 66;
+      } else {
+        // BEAT 5: Sonic leaps off Tornado in a supersonic Spin-Dash aura and lands on Central Plaza -> Act II Gameplay!
+        if (!this.cutsceneCitySwapped) {
+          this.loadAresCityWorldAndState();
+        }
+        const k = THREE.MathUtils.smoothstep((t - 17.5) / 4.0, 0, 1);
+        sceneTitle = 'АКТ II · ГОРОД АРЕС';
+        locationLabel = 'Центральная Плаза Пробуждения';
+        speaker = 'Соник';
+        subtitle = 'Порядок, Тейлз! Найду все 7 Изумрудов Хаоса в этих руинах и доберусь до Виверна!';
+
+        if (this.cutsceneSage) this.cutsceneSage.visible = false;
+        if (this.cutsceneChargeOrb) this.cutsceneChargeOrb.visible = false;
+        if (this.cutsceneBurstLight) this.cutsceneBurstLight.intensity = 0;
+        for (let m = 0; m < this.cutsceneMissiles.length; m++) this.cutsceneMissiles[m].visible = false;
+
+        if (wyvern) {
+          const laser = wyvern.getObjectByName('titanLaserBeam');
+          if (laser) laser.visible = false;
+          wyvern.position.set(
+            THREE.MathUtils.lerp(18, 0, k),
+            THREE.MathUtils.lerp(52, 68, k),
+            THREE.MathUtils.lerp(4, -145, k)
+          );
+          wyvern.lookAt(0, plazaY + 4, 48);
+        }
+
+        if (tornado) {
+          tornado.sonicRig.root.visible = false;
+          tornado.group.position.set(
+            THREE.MathUtils.lerp(-14, -85, k),
+            THREE.MathUtils.lerp(29, 24, k),
+            THREE.MathUtils.lerp(44, -22, k)
+          );
+          tornado.group.lookAt(-120, 20, -60);
+          tornado.group.rotateZ(0.35);
+          if (k < 0.75) {
+            tornado.wingSparkAnchor.getWorldPosition(_worldSparkPos);
+            this.spawnVfx(_worldSparkPos.x, _worldSparkPos.y, _worldSparkPos.z, 0, 3, 0, 0x334155, 1.6, 0.85);
+          }
+        }
+
+        // Hero Sonic drops from wing -> lands onto plaza (0, plazaY, 48)
+        this.hero.root.visible = true;
+        const jumpK = Math.min(1, k / 0.55);
+        const heroX = THREE.MathUtils.lerp(-14, 0, jumpK);
+        const heroZ = THREE.MathUtils.lerp(44, 48, jumpK);
+        const arcY =
+          jumpK < 1
+            ? THREE.MathUtils.lerp(31, plazaY, jumpK * jumpK) + Math.sin(jumpK * Math.PI) * 6.5
+            : plazaY;
+        this.physics.position.set(heroX, arcY, heroZ);
+        this.physics.grounded = jumpK >= 1;
+        this.physics.movementState = jumpK < 1 ? 'air' : 'idle';
+        this.physics.velocity.set(0, jumpK < 1 ? 8 : 0, 0);
+        this.physics.facingYaw = Math.PI;
+        this.physics.orientation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+
+        if (this.cutsceneHeroAura) {
+          this.cutsceneHeroAura.visible = jumpK < 1;
+          this.cutsceneHeroAura.position.set(heroX, arcY + 1.0, heroZ);
+          this.cutsceneHeroAura.scale.setScalar(0.95 + Math.sin(t * 36) * 0.16);
+        }
+        if (jumpK < 1) {
+          this.spawnVfx(
+            heroX + (Math.random() - 0.5) * 0.8,
+            arcY + 0.9,
+            heroZ + (Math.random() - 0.5) * 0.8,
+            (Math.random() - 0.5) * 4,
+            1.5,
+            (Math.random() - 0.5) * 4,
+            Math.random() < 0.7 ? 0x38bdf8 : 0xfacc15,
+            1.25,
+            0.42
+          );
+        }
+
+        if (jumpK >= 1 && k - dt / 4.0 < 0.55) {
+          this.spawnShockwave(this.physics.position, 0x22e8ff, 7.5);
+          this.spawnShockwave(this.physics.position, 0x10ff68, 13.5);
+          this.spawnVfxBurst(0, plazaY + 0.25, 48, 28, 0x86efac, 12, 1.4);
+          this.spawnVfxBurst(0, plazaY + 0.35, 48, 18, 0x38bdf8, 10, 1.3);
+          this.cameraShake = 0.45;
+          soundEngine.playHomingHit();
+        }
+
+        const settleK = THREE.MathUtils.smoothstep((k - 0.45) / 0.55, 0, 1);
+        _cutCamPos.set(
+          THREE.MathUtils.lerp(-18, 0, settleK),
+          THREE.MathUtils.lerp(plazaY + 12, plazaY + 4.2, settleK),
+          THREE.MathUtils.lerp(66, 48 + 9.2, settleK)
+        );
+        _cutCamLook.set(heroX, arcY + 1.65, heroZ);
+        targetFov = THREE.MathUtils.lerp(60, 64, settleK);
+      }
+
+      // Continuous supersonic exhaust + wingtip contrail particles throughout flight!
+      if (tornado && t < 20.5) {
+        this.cutsceneStreamAccum += dt;
+        if (this.cutsceneStreamAccum >= 0.024) {
+          this.cutsceneStreamAccum = 0;
+          tornado.group.getWorldDirection(_cutForward);
+          tornado.exhaustAnchorL.getWorldPosition(_exhLPos);
+          tornado.exhaustAnchorR.getWorldPosition(_exhRPos);
+          tornado.leftWingTipAnchor.getWorldPosition(_wingLPos);
+          tornado.rightWingTipAnchor.getWorldPosition(_wingRPos);
+
+          // Twin cyan-white jet exhaust sparks
+          this.spawnVfx(
+            _exhLPos.x,
+            _exhLPos.y,
+            _exhLPos.z,
+            -_cutForward.x * 16 + (Math.random() - 0.5) * 2,
+            -_cutForward.y * 16 + (Math.random() - 0.5) * 2,
+            -_cutForward.z * 16 + (Math.random() - 0.5) * 2,
+            Math.random() < 0.6 ? 0x38bdf8 : 0xe0f2fe,
+            1.15,
+            0.34
+          );
+          this.spawnVfx(
+            _exhRPos.x,
+            _exhRPos.y,
+            _exhRPos.z,
+            -_cutForward.x * 16 + (Math.random() - 0.5) * 2,
+            -_cutForward.y * 16 + (Math.random() - 0.5) * 2,
+            -_cutForward.z * 16 + (Math.random() - 0.5) * 2,
+            Math.random() < 0.6 ? 0x38bdf8 : 0xe0f2fe,
+            1.15,
+            0.34
+          );
+
+          // Twin aerodynamic wingtip contrail ribbons
+          this.spawnVfx(
+            _wingLPos.x,
+            _wingLPos.y,
+            _wingLPos.z,
+            -_cutForward.x * 5,
+            -_cutForward.y * 5 + 0.4,
+            -_cutForward.z * 5,
+            0xf1f5f9,
+            0.85,
+            0.55
+          );
+          this.spawnVfx(
+            _wingRPos.x,
+            _wingRPos.y,
+            _wingRPos.z,
+            -_cutForward.x * 5,
+            -_cutForward.y * 5 + 0.4,
+            -_cutForward.z * 5,
+            0xf1f5f9,
+            0.85,
+            0.55
+          );
+        }
+      }
+
+      this.camera.position.copy(_cutCamPos);
+      this.camera.lookAt(_cutCamLook);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
 
       if (t - this.lastCutsceneEmit >= 0.06) {
         this.lastCutsceneEmit = t;
@@ -1290,7 +2231,7 @@ export class StarfallGameEngine {
           locationLabel,
           speaker,
           subtitle,
-          progress: t / 10.0,
+          progress: t / TOTAL_CITY_CUTSCENE,
         });
       }
       return;
@@ -1348,6 +2289,20 @@ export class StarfallGameEngine {
       _cutCamLook.set(0, cY + THREE.MathUtils.lerp(18, 28, k), -158);
       targetFov = THREE.MathUtils.lerp(56, 46, k);
 
+      if (this.introSageMesh) {
+        this.introSageMesh.visible = true;
+        this.introSageMesh.position.set(
+          _cutCamPos.x * 0.72 + THREE.MathUtils.lerp(-4, 3, k),
+          cY + THREE.MathUtils.lerp(11, 27, k) + Math.sin(t * 3.2) * 0.35,
+          _cutCamPos.z - 6.5
+        );
+        this.introSageMesh.lookAt(_cutCamPos);
+        const sr1 = this.introSageMesh.getObjectByName('sageRing1');
+        const sr2 = this.introSageMesh.getObjectByName('sageRing2');
+        if (sr1) sr1.rotation.z += dt * 2.8;
+        if (sr2) sr2.rotation.y -= dt * 2.2;
+      }
+
       const titan = this.world.enemies.find((e) => e.kind === 'titan');
       if (titan) {
         const lArm = titan.mesh.getObjectByName('leftTitanArm');
@@ -1356,6 +2311,7 @@ export class StarfallGameEngine {
         if (rArm) rArm.rotation.x = -0.35 - Math.sin(t * 2.2) * 0.28;
       }
     } else if (t < 21.8) {
+      if (this.introSageMesh) this.introSageMesh.visible = false;
       const k = THREE.MathUtils.smoothstep((t - 17.2) / 4.6, 0, 1);
       sceneTitle = 'АКТ III · ПРОБУЖДЕНИЕ ГЕРОЯ';
       locationLabel = 'Алтарь Сверхзвука';
@@ -1371,6 +2327,7 @@ export class StarfallGameEngine {
       _cutCamLook.set(sPos.x, sPos.y + 1.32, sPos.z);
       targetFov = 42;
     } else {
+      if (this.introSageMesh) this.introSageMesh.visible = false;
       const k = THREE.MathUtils.smoothstep((t - 21.8) / (CUTSCENE_TOTAL_DURATION - 21.8), 0, 1);
       sceneTitle = 'НАЧАЛО ПУТЕШЕСТВИЯ';
       locationLabel = 'Первый Монолит впереди';
@@ -1420,7 +2377,7 @@ export class StarfallGameEngine {
       this.activeCyberStage = null;
     }
 
-    const stage = buildCyberStage(this.scene, stageId, this.textures);
+    const stage = buildCyberStage(this.scene, stageId, this.textures, this.compactMode);
     this.activeCyberStage = stage;
     this.cyberTimer = 0;
     this.cyberCheckpointIdx = 0;
@@ -1439,7 +2396,7 @@ export class StarfallGameEngine {
     this.physics.set2DMode(z2d.active, z2d.laneX);
     this.physics.resetPosition(stage.startPos.x, stage.startPos.z, stage.startYaw);
     this.physics.boostEnergy = 100;
-    this.boostTrailPoints.length = 0;
+    this.boostTrailLen = 0;
     this.cameraYaw = 0;
     this.cameraPitch = 0.22;
 
@@ -1450,6 +2407,12 @@ export class StarfallGameEngine {
 
     soundEngine.playPortalEnter();
     this.spawnShockwave(this.physics.position, stage.meta.accentHex, 10);
+    this.triggerSageComm(
+      `cyber_enter_${stage.meta.code}`,
+      `Синхронизация Кибер-Пространства ${stage.meta.code}: беги вперёд на полной скорости и собери Красные Звёздные Кольца!`,
+      'info',
+      4.8
+    );
     this.onToast(`Кибер-Пространство ${stage.meta.code}: ${stage.meta.title}`);
   }
 
@@ -1475,12 +2438,13 @@ export class StarfallGameEngine {
     this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00048 + this.weatherBlend.overcast * 0.0008);
     this.updateWeatherSystem(0.016);
 
+    const isAres = this.currentWorldZone === 'ares_city';
     this.physics.setTerrainSamplers(
       false,
-      (x, z) => renderedGroundHeightAt(x, z),
-      (x, z, t) => renderedGroundNormalAt(x, z, t)
+      (x, z) => (isAres ? aresGroundHeightAt(x, z) : renderedGroundHeightAt(x, z)),
+      (x, z, t) => (isAres ? aresGroundNormalAt(x, z, t) : renderedGroundNormalAt(x, z, t))
     );
-    this.boostTrailPoints.length = 0;
+    this.boostTrailLen = 0;
 
     if (restorePos) {
       this.physics.resetPosition(this.returnKronosPos.x, this.returnKronosPos.z, this.returnKronosYaw);
@@ -1489,7 +2453,9 @@ export class StarfallGameEngine {
   }
 
   private worldNormalFallback(x: number, z: number, target = new THREE.Vector3()): THREE.Vector3 {
-    return renderedGroundNormalAt(x, z, target);
+    return this.currentWorldZone === 'ares_city'
+      ? aresGroundNormalAt(x, z, target)
+      : renderedGroundNormalAt(x, z, target);
   }
 
   private spawnShockwave(pos: THREE.Vector3, colorHex: number, maxScale = 7): void {
@@ -1620,8 +2586,9 @@ export class StarfallGameEngine {
     this.spawnVfxBurst(enemy.position.x, enemy.position.y + 1.0, enemy.position.z, 18, 0xff6b2b, 12, 1.35);
 
     if (enemy.kind === 'titan') {
+      const bossLabel = this.currentWorldZone === 'ares_city' ? '«Виверна»' : '«Гиганто»';
       if (!this.physics.isSuperForm) {
-        this.onToast('Щит Колосса «Гиганто» непробиваем! Собери 7 Изумрудов или нажми [T] для Супер-Формы!');
+        this.onToast(`Щит Колосса ${bossLabel} непробиваем! Собери 7 Изумрудов или нажми [T] для Супер-Формы!`);
         const away = this.physics.position.clone().sub(enemy.position).setY(0).normalize();
         this.physics.velocity.set(away.x * 22, 16, away.z * 22);
         return;
@@ -1638,7 +2605,7 @@ export class StarfallGameEngine {
         this.spawnShockwave(enemy.position, 0xffd700, 18);
         this.spawnVfxBurst(enemy.position.x, enemy.position.y + 14, enemy.position.z, 36, 0xffd700, 20, 1.8);
         this.score += 1000;
-        this.onToast('СУПЕР-УДАР! Рунический щит Колосса «Гиганто» РАЗБИТ!');
+        this.onToast(`СУПЕР-УДАР! Рунический щит Колосса ${bossLabel} РАЗБИТ!`);
         if (enemy.hp <= 0) this.defeatEnemy(enemy);
         return;
       }
@@ -1654,7 +2621,15 @@ export class StarfallGameEngine {
       if (enemy.hp < 250 && !this.titanPhase2Announced && enemy.hp > 0) {
         this.titanPhase2Announced = true;
         enemy.phase = 2;
-        this.onToast('ФАЗА II: КОЛОСС «ГИГАНТО» В ЯРОСТИ! Берегись лазерной развёртки!');
+        this.triggerSageComm(
+          `${this.currentWorldZone}_titan_p2`,
+          this.currentWorldZone === 'ares_city'
+            ? 'Виверн перешёл во вторую фазу! Его плазменная развёртка смертельна — уходи в воздух и добивай!'
+            : 'Осторожно, Соник! Гиганто снял ограничители ядра — уклоняйся от лазерного луча!',
+          'alert',
+          5.8
+        );
+        this.onToast(`ФАЗА II: КОЛОСС ${bossLabel.toUpperCase()} В ЯРОСТИ! Берегись лазерной развёртки!`);
       }
       if (enemy.hp <= 0) {
         this.defeatEnemy(enemy);
@@ -1712,10 +2687,15 @@ export class StarfallGameEngine {
     if (enemy.kind === 'shield_guardian' && this.chapterIndex === 1) {
       this.advanceChapter(2, 'Бронированный Страж повержен! Собери оставшиеся Изумруды Хаоса.');
     } else if (enemy.kind === 'titan') {
-      for (const ch of this.chapters) ch.completed = true;
-      this.chapterIndex = this.chapters.length - 1;
-      this.onToast('КОЛОСС «ГИГАНТО» ПОВЕРЖЕН! Остров Кронос спасён!');
-      this.onVictory();
+      if (this.currentWorldZone === 'kronos') {
+        this.onToast('КОЛОСС «ГИГАНТО» ПОВЕРЖЕН! Перелёт на «Торнадо» в Заросший Город Арес!');
+        this.startCityTransitionCutscene();
+      } else {
+        for (const ch of this.chapters) ch.completed = true;
+        this.chapterIndex = this.chapters.length - 1;
+        this.onToast('КОЛОСС «ВИВЕРН» ПОВЕРЖЕН! Остров Кронос и Город Арес спасены!');
+        this.onVictory();
+      }
     }
   }
 
@@ -1832,6 +2812,12 @@ export class StarfallGameEngine {
 
         soundEngine.playStageClear();
         this.spawnShockwave(cyber.goalPos, 0xffd700, 14);
+        this.triggerSageComm(
+          'cyber_clear',
+          `Данные уровня ${cyber.meta.code} извлечены. Возвращаю тебя в открытый мир — барьер между мирами ослаб.`,
+          'info',
+          5.2
+        );
         this.setPaused(true, false);
         this.onCyberStageClear?.({
           stageId: cyber.meta.id,
@@ -1852,12 +2838,15 @@ export class StarfallGameEngine {
         return { interactPrompt: null };
       }
     } else {
-      // 1c. Water Hydroplaning (high speed), Drowning (slow walk/stop) & Dry Shoreline Tracking (Kronos Island)
+      // 1c. Water Hydroplaning (high speed), Drowning (slow walk/stop) & Dry Shoreline Tracking
+      const sampleGroundY = this.currentWorldZone === 'ares_city'
+        ? aresGroundHeightAt(pPos.x, pPos.z)
+        : renderedGroundHeightAt(pPos.x, pPos.z);
       if (
         this.physics.grounded &&
         !this.physics.inWater &&
         !this.physics.waterSkimming &&
-        renderedGroundHeightAt(pPos.x, pPos.z) >= 0.35
+        sampleGroundY >= 0.35
       ) {
         this.lastDryPos.copy(pPos);
       }
@@ -1923,7 +2912,7 @@ export class StarfallGameEngine {
         this.waterBreath = Math.min(this.maxWaterBreath, this.waterBreath + dt * 4.5);
       }
 
-      // 2. Collect Chaos Emeralds & Memory Tokens (Kronos Island)
+      // 2. Collect Chaos Emeralds & Memory Tokens (Kronos Island / Ares City)
       for (const item of this.world.collectibles) {
         if (item.collected) continue;
         if (item.position.distanceTo(pPos) < 2.95) {
@@ -1937,22 +2926,78 @@ export class StarfallGameEngine {
             const mission = this.emeraldMissions.find((m) => m.id === item.id);
             if (mission) mission.completed = true;
 
+            this.relocateSageAndUpdateDialogue(this.currentWorldZone, this.emeralds);
+
             if (this.currentWorldZone === 'ares_city') {
-              if (this.emeralds >= 7) {
+              if (this.emeralds === 1) {
+                this.triggerSageComm(
+                  'ares_em_1',
+                  'Первый Изумруд Ареса стабилизирован. Обыскивай разрушенные небоскрёбы и эстакады — остальные 6 там.',
+                  'info',
+                  5.2
+                );
+                this.onToast(`Получен ${item.label}! (1/7 Изумрудов Ареса)`);
+              } else if (this.emeralds === 3) {
+                this.triggerSageComm(
+                  'ares_em_3',
+                  'Три Изумруда собраны. Почему ты не бросаешь друзей даже среди этих руин?.. Продолжай двигаться на север.',
+                  'info',
+                  5.5
+                );
+                this.onToast(`Собрано 3/7 Изумрудов Ареса! Сейдж пересчитывает прогнозы...`);
+              } else if (this.emeralds === 5) {
+                this.triggerSageComm(
+                  'ares_em_5',
+                  'Пять Изумрудов у тебя! Я открыла доступ к Цитадели Виверна — осталось всего два.',
+                  'warn',
+                  5.5
+                );
+                this.onToast(`Собрано 5/7 Изумрудов Ареса! Поговори с Сейдж у северного прохода.`);
+              } else if (this.emeralds >= 7) {
                 this.advanceChapter(5, 'Глава VI: Битва с Колоссом Виверн! Нажми [T] для Супер-Формы!');
+                this.triggerSageComm(
+                  'ares_em_7',
+                  'Все 7 Изумрудов Хаоса синхронизированы! Активируй Супер-Форму [T] и останови Виверна!',
+                  'alert',
+                  6.2
+                );
                 this.onToast('ВСЕ 7 ИЗУМРУДОВ АРЕСА СОБРАНЫ! Нажми [T] для Супер-Формы и победи Виверна!');
               } else {
                 this.onToast(`Получен ${item.label}! (${this.emeralds}/7 Изумрудов Ареса)`);
               }
             } else {
               if (this.emeralds === 1) {
+                this.triggerSageComm(
+                  'kronos_em_1',
+                  'Первый Изумруд Хаоса резонирует с твоей скоростью. На острове Кронос спрятано ещё шесть.',
+                  'info',
+                  5.0
+                );
                 this.onToast(`Получен ${item.label} (1/7)! Осталось ещё 6 на острове Кронос.`);
               } else if (this.emeralds === 3) {
+                this.triggerSageComm(
+                  'kronos_em_3',
+                  'Три Изумруда собраны. Сигналы Кибер-Пространства усиливаются, но вероятность твоей победы над Титаном растёт.',
+                  'info',
+                  5.6
+                );
                 this.onToast(`Собрано 3/7 Изумрудов! Сейдж наблюдает за ростом твоей энергии...`);
               } else if (this.emeralds === 5) {
+                this.triggerSageComm(
+                  'kronos_em_5',
+                  'Пять Изумрудов! Я переместилась к вратам Северной Цитадели — осталось найти последние два.',
+                  'warn',
+                  5.6
+                );
                 this.onToast(`Собрано 5/7 Изумрудов! Тейлз: «Почти у цели, ищи последние два!»`);
               } else if (this.emeralds >= 7) {
                 this.advanceChapter(2, 'ВСЕ 7 ИЗУМРУДОВ ХАОСА СОБРАНЫ! Нажми [T], чтобы стать Супер Соником!');
+                this.triggerSageComm(
+                  'kronos_em_7',
+                  'Невероятно... Семь Изумрудов Хаоса объединились! Нажми [T] для Супер-Формы и лети к Гиганто!',
+                  'alert',
+                  6.2
+                );
                 this.onToast('ВСЕ 7 ИЗУМРУДОВ СОБРАНЫ! Нажми [T] для Супер-Формы и лети к Гиганто!');
                 const titan = this.world.enemies.find((e) => e.kind === 'titan');
                 if (titan && !titan.alive) {
@@ -1971,15 +3016,32 @@ export class StarfallGameEngine {
         }
       }
 
-      // 3. Chapter progress checks
+      // 3. Chapter progress checks & Titan proximity Sage comms
       if (this.chapterIndex === 0) {
         const mPos = new THREE.Vector3(24, groundHeightAt(24, -22) + 15.5, -22);
         if (pPos.distanceTo(mPos) < 9.5) {
           this.advanceChapter(1, 'Глава II: Собери все 7 Изумрудов Хаоса по острову Кронос!');
+          this.triggerSageComm(
+            'kronos_monolith',
+            'Первый Монолит покорён! Теперь исследуй башни, водопады и порталы острова, чтобы собрать 7 Изумрудов Хаоса.',
+            'info',
+            5.6
+          );
         }
       }
       if (this.chapterIndex === 2 && this.physics.isSuperForm) {
         this.advanceChapter(3, 'Глава IV: Лети к Северной Цитадели и сокруши Колосса «Гиганто»!');
+      }
+      const nearTitanCheck = this.world.enemies.find((e) => e.kind === 'titan' && e.alive);
+      if (nearTitanCheck && nearTitanCheck.position.distanceTo(pPos) < 92) {
+        this.triggerSageComm(
+          `${this.currentWorldZone}_titan_near`,
+          this.currentWorldZone === 'ares_city'
+            ? 'Предупреждение: Колосс «Виверн» впереди! Без Супер-Формы [T] его щит отбросит тебя назад.'
+            : 'Остановись, Соник! Гиганто охраняет Северную Цитадель — атакуй только в Супер-Форме [T]!',
+          'warn',
+          5.6
+        );
       }
 
       // 3a. Lost Koco Rescue Quest (0/6)
@@ -2236,12 +3298,24 @@ export class StarfallGameEngine {
         const rArm = e.mesh.getObjectByName('rightTitanArm');
         const lLeg = e.mesh.getObjectByName('leftTitanLeg');
         const rLeg = e.mesh.getObjectByName('rightTitanLeg');
+        const lWing = e.mesh.getObjectByName('leftWyvernWing');
+        const rWing = e.mesh.getObjectByName('rightWyvernWing');
+        const wTail = e.mesh.getObjectByName('wyvernTail');
         const head = e.mesh.getObjectByName('titanHead');
         const laser = e.mesh.getObjectByName('titanLaserBeam');
         const shieldMesh = e.mesh.getObjectByName('titanShieldMesh');
         if (shieldMesh) {
           shieldMesh.visible = e.shielded;
           shieldMesh.rotation.y += dt * 0.45;
+        }
+        if (lWing && rWing) {
+          const flap = Math.sin(this.elapsed * (isPhase2 ? 5.2 : 3.2)) * 0.34;
+          lWing.rotation.z = flap;
+          rWing.rotation.z = -flap;
+          e.mesh.position.y = e.position.y + Math.sin(this.elapsed * 2.2) * 1.4;
+        }
+        if (wTail) {
+          wTail.rotation.y = Math.sin(this.elapsed * 2.8) * 0.24;
         }
         for (let pi = 0; pi < 4; pi++) {
           const pylon = e.mesh.getObjectByName(`backPylon${pi}`);
@@ -2388,8 +3462,15 @@ export class StarfallGameEngine {
               this.restartCyberStage();
             } else {
               this.physics.resetPosition();
-              this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
-              this.onToast('Возрождение в лагере Кроноса');
+              this.physics.position.y =
+                (this.currentWorldZone === 'ares_city'
+                  ? aresGroundHeightAt(0, 48)
+                  : renderedGroundHeightAt(0, 48)) + 0.52;
+              this.onToast(
+                this.currentWorldZone === 'ares_city'
+                  ? 'Возрождение на Центральной Плазе Ареса'
+                  : 'Возрождение в лагере Кроноса'
+              );
             }
           }
         }
@@ -2758,15 +3839,39 @@ export class StarfallGameEngine {
     this.hero.leftIris.rotation.x = this.eyeLookY;
     this.hero.rightIris.rotation.x = this.eyeLookY;
 
-    // Boost cone, aura light & cyan/gold energy motes
+    // Boost cone, hypersonic Mach shockwave rings, aura light & energy motes
     const boostVisual = p.isBoosting || p.airBoostTimer > 0 || p.isSuperForm;
     this.hero.boostCone.visible = p.isBoosting || p.airBoostTimer > 0;
     if (this.hero.boostCone.visible) {
-      this.hero.boostCone.scale.setScalar(0.92 + Math.sin(this.elapsed * 40) * 0.06);
+      this.hero.boostCone.scale.set(
+        0.92 + Math.sin(this.elapsed * 42) * 0.06,
+        0.95 + this.boostIntensity * 0.25,
+        0.92 + Math.cos(this.elapsed * 42) * 0.06
+      );
+      (this.hero.boostCone.material as THREE.MeshBasicMaterial).opacity = 0.26 + this.boostIntensity * 0.34;
     }
-    this.hero.auraLight.intensity = boostVisual ? (p.isSuperForm ? 2.1 : 1.35) : 0;
+    this.hero.boostConeOuter.visible = this.boostIntensity > 0.24;
+    if (this.hero.boostConeOuter.visible) {
+      const outerPulse = 0.9 + Math.sin(this.elapsed * 34) * 0.1;
+      this.hero.boostConeOuter.scale.set(
+        outerPulse,
+        0.85 + this.boostIntensity * 0.55,
+        outerPulse
+      );
+      (this.hero.boostConeOuter.material as THREE.MeshBasicMaterial).opacity =
+        THREE.MathUtils.clamp((this.boostIntensity - 0.2) * 0.42, 0, 0.35);
+    }
+    this.hero.machRing.visible = this.boostIntensity > 0.36;
+    if (this.hero.machRing.visible) {
+      const mScale = 0.85 + this.boostIntensity * 0.45 + Math.sin(this.elapsed * 30) * 0.08;
+      this.hero.machRing.scale.set(mScale, mScale, 1 + this.boostIntensity * 0.6);
+      this.hero.machRing.rotation.z += dt * 16;
+      (this.hero.machRing.material as THREE.MeshBasicMaterial).opacity =
+        THREE.MathUtils.clamp((this.boostIntensity - 0.32) * 0.95, 0, 0.72);
+    }
+    this.hero.auraLight.intensity = boostVisual ? (p.isSuperForm ? 2.1 : 1.35 + this.boostIntensity * 0.65) : 0;
 
-    if ((boostVisual || p.movementState === 'wall_run') && Math.random() < 0.72) {
+    if ((boostVisual || p.movementState === 'wall_run') && Math.random() < (this.isMobile ? 0.48 : 0.78)) {
       this.spawnVfx(
         p.position.x + (Math.random() - 0.5) * 0.85,
         p.position.y + 0.35 + Math.random() * 1.1,
@@ -2775,7 +3880,7 @@ export class StarfallGameEngine {
         1.2 + Math.random() * 2.5,
         -p.velocity.z * 0.12 + (Math.random() - 0.5) * 2.5,
         p.isSuperForm ? 0xffd700 : 0x22e8ff,
-        0.75 + Math.random() * 0.45,
+        0.75 + Math.random() * 0.45 + this.boostIntensity * 0.25,
         0.34
       );
     }
@@ -2783,6 +3888,8 @@ export class StarfallGameEngine {
     // Contact shadow grounded right below player on terrain / cyber platform
     const gy = this.activeCyberStage
       ? this.activeCyberStage.floorHeightAt(p.position.x, p.position.z, p.position.y)
+      : this.currentWorldZone === 'ares_city'
+      ? aresGroundHeightAt(p.position.x, p.position.z)
       : renderedGroundHeightAt(p.position.x, p.position.z);
     const hasFloor = gy > -35;
     const heightAboveGround = hasFloor ? Math.max(0, p.position.y - gy) : 20;
@@ -2806,23 +3913,36 @@ export class StarfallGameEngine {
       this.cyloopLine.visible = false;
     }
 
-    // Update Boost Ribbon Trail (Zero-GC buffer reuse)
+    // Update Boost Ribbon Trail (Zero-GC fixed Float32 ring buffer)
     if (p.isBoosting || p.airBoostTimer > 0 || p.movementState === 'wall_run' || p.movementState === 'rail_grind') {
-      this.boostTrailPoints.push(new THREE.Vector3(p.position.x, p.position.y + 0.85, p.position.z));
-      if (this.boostTrailPoints.length > 22) this.boostTrailPoints.shift();
-    } else if (this.boostTrailPoints.length > 0) {
-      this.boostTrailPoints.shift();
+      if (this.boostTrailLen >= 22) {
+        this.boostTrailBuffer.copyWithin(0, 3, 22 * 3);
+        const base = 21 * 3;
+        this.boostTrailBuffer[base] = p.position.x;
+        this.boostTrailBuffer[base + 1] = p.position.y + 0.85;
+        this.boostTrailBuffer[base + 2] = p.position.z;
+      } else {
+        const base = this.boostTrailLen * 3;
+        this.boostTrailBuffer[base] = p.position.x;
+        this.boostTrailBuffer[base + 1] = p.position.y + 0.85;
+        this.boostTrailBuffer[base + 2] = p.position.z;
+        this.boostTrailLen++;
+      }
+    } else if (this.boostTrailLen > 0) {
+      this.boostTrailBuffer.copyWithin(0, 3, this.boostTrailLen * 3);
+      this.boostTrailLen--;
     }
-    if (this.boostTrailPoints.length >= 2) {
+    if (this.boostTrailLen >= 2) {
       this.boostTrailLine.visible = true;
       (this.boostTrailLine.material as THREE.LineBasicMaterial).color.setHex(
         p.isSuperForm ? 0xffd700 : 0x22e8ff
       );
       const posAttr = this.boostTrailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const count = Math.min(this.boostTrailPoints.length, posAttr.count);
+      const count = Math.min(this.boostTrailLen, posAttr.count);
+      const buf = this.boostTrailBuffer;
       for (let i = 0; i < count; i++) {
-        const pt = this.boostTrailPoints[i];
-        posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+        const base = i * 3;
+        posAttr.setXYZ(i, buf[base], buf[base + 1], buf[base + 2]);
       }
       posAttr.needsUpdate = true;
       this.boostTrailLine.geometry.setDrawRange(0, count);
@@ -2852,11 +3972,11 @@ export class StarfallGameEngine {
 
   private updateCamera(dt: number): void {
     const p = this.physics;
-    // Dynamic FOV widening with speed & Boost!
+    // Dynamic FOV widening with speed & Hypersonic Boost!
     const targetFov =
       p.airBoostTimer > 0 || p.isBoosting
-        ? 80
-        : 64 + THREE.MathUtils.clamp(p.speed / 32, 0, 1) * 10;
+        ? 81 + this.boostIntensity * 5
+        : 64 + THREE.MathUtils.clamp(p.speed / 32, 0, 1) * 10 + this.boostIntensity * 4;
     this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 7, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
       this.camera.fov = this.currentFov;
@@ -2889,7 +4009,10 @@ export class StarfallGameEngine {
 
       // Prevent camera from dipping below terrain
       if (!this.activeCyberStage) {
-        const camGround = renderedGroundHeightAt(_camDesired.x, _camDesired.z) + 1.2;
+        const camGround =
+          (this.currentWorldZone === 'ares_city'
+            ? aresGroundHeightAt(_camDesired.x, _camDesired.z)
+            : renderedGroundHeightAt(_camDesired.x, _camDesired.z)) + 1.2;
         if (_camDesired.y < camGround) _camDesired.y = camGround;
       }
     }
@@ -2898,6 +4021,10 @@ export class StarfallGameEngine {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
       _camDesired.x += (Math.random() - 0.5) * this.cameraShake;
       _camDesired.y += (Math.random() - 0.5) * this.cameraShake;
+    } else if (this.boostIntensity > 0.65 && !this.paused) {
+      const vib = (this.boostIntensity - 0.65) * 0.12;
+      _camDesired.x += (Math.random() - 0.5) * vib;
+      _camDesired.y += (Math.random() - 0.5) * vib;
     }
 
     this.camera.position.lerp(_camDesired, 1 - Math.exp(-12 * dt));
@@ -2916,20 +4043,29 @@ export class StarfallGameEngine {
     this.lastTime = now;
     this.elapsed += dt;
 
-    // FPS measurement
+    // FPS measurement & smooth adaptive LOD scaling (never causes texture/buffer hitches)
     this.fpsAccum += dt;
     this.fpsFrames++;
     if (this.fpsAccum >= 0.5) {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsAccum = 0;
       this.fpsFrames = 0;
+      if (!this.paused && !this.isSoftwareGl) {
+        if (this.currentFps < 44) {
+          this.adaptiveScale = Math.max(0.58, this.adaptiveScale - 0.08);
+        } else if (this.currentFps >= 55 && this.adaptiveScale < 1.0) {
+          this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
+        }
+      }
     }
 
     // Update shader uniforms & atmospheric weather
     this.oceanMat.uniforms.uTime.value = this.elapsed;
     this.skyMat.uniforms.uTime.value = this.elapsed;
+    this.skyMat.uniforms.uCityMode.value = this.currentWorldZone === 'ares_city' && !this.activeCyberStage ? 1.0 : 0.0;
     if (this.terrainMat.userData.shader) {
       this.terrainMat.userData.shader.uniforms.uTime.value = this.elapsed;
+      this.terrainMat.userData.shader.uniforms.uCityMode.value = this.currentWorldZone === 'ares_city' ? 1.0 : 0.0;
     }
     if (this.ambientParticles) {
       this.ambientParticles.rotation.y = this.elapsed * 0.012;
@@ -2938,9 +4074,18 @@ export class StarfallGameEngine {
 
     let interactPrompt: string | null = null;
     if (this.cutsceneActive) {
+      this.boostIntensity = 0;
+      soundEngine.setHypersonicState(0);
       this.updateIntroCutscene(dt);
       this.updateHeroVisualsAndTrails(dt);
     } else if (!this.paused) {
+      if (this.sageCommTimer > 0) {
+        this.sageCommTimer -= dt;
+        if (this.sageCommTimer <= 0) {
+          this.sageComm = null;
+        }
+      }
+
       // Arrow keys orbit camera in 3D, or drive left/right in 2D Cyber stages
       if (!this.currentIn2D) {
         if (this.keys.has('ArrowLeft')) this.cameraYaw += 2.2 * dt;
@@ -2997,11 +4142,21 @@ export class StarfallGameEngine {
         if (this.comboTimer <= 0) this.comboCount = 0;
       }
 
+      const p = this.physics;
+      const boostingNow = p.isBoosting || p.airBoostTimer > 0 || p.speed > 34;
+      const targetBoost = boostingNow
+        ? THREE.MathUtils.clamp((p.speed - 24) / 26 + (p.isBoosting || p.airBoostTimer > 0 ? 0.45 : 0), 0.32, 1)
+        : 0;
+      this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, targetBoost, Math.min(1, dt * 11));
+      soundEngine.setHypersonicState(this.boostIntensity);
+
       const inter = this.updateInteractionsAndWorld(dt);
       interactPrompt = inter.interactPrompt;
       this.updateHeroVisualsAndTrails(dt);
       this.updateCamera(dt);
     } else {
+      this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, 0, Math.min(1, dt * 10));
+      soundEngine.setHypersonicState(0);
       // Gentle scenic orbit on Title / Pause screens
       const angle = this.elapsed * 0.14;
       this.camera.position.set(
@@ -3013,7 +4168,7 @@ export class StarfallGameEngine {
     }
 
     // Adaptive HD Web Audio Soundtrack Selection
-    const titan = this.world.enemies.find((e) => e.kind === 'titan');
+    const titan = this.getTitanEnemy();
     const nearTitan = Boolean(
       !this.activeCyberStage && titan && titan.alive && titan.position.distanceTo(this.physics.position) < 68
     );
@@ -3021,7 +4176,11 @@ export class StarfallGameEngine {
     if (this.isTitleMusic) {
       soundEngine.setMusicMode('title', 0.3);
     } else if (this.cutsceneActive) {
-      soundEngine.setMusicMode('kronos', 0.45);
+      if (this.cutsceneToAresCity && this.cutsceneElapsed >= 12.4) {
+        soundEngine.setMusicMode('titan', 0.92);
+      } else {
+        soundEngine.setMusicMode('kronos', this.cutsceneToAresCity ? 0.78 : 0.48);
+      }
     } else if (this.activeCyberStage) {
       soundEngine.setMusicMode(
         'cyberspace',
@@ -3033,24 +4192,33 @@ export class StarfallGameEngine {
     } else if (nearTitan) {
       soundEngine.setMusicMode('titan', this.paused ? 0.45 : 0.92);
     } else {
-      soundEngine.setMusicMode('kronos', this.paused ? 0.18 : speedIntensity);
+      soundEngine.setMusicMode(
+        this.currentWorldZone === 'ares_city' ? 'ares' : 'kronos',
+        this.paused ? 0.18 : speedIntensity
+      );
     }
 
     if (this.activeCyberStage) {
       this.activeCyberStage.updateVisuals(this.elapsed, dt);
     } else {
+      const focusPos =
+        this.cutsceneActive && this.cutsceneToAresCity && this.cutsceneElapsed < 17.5
+          ? _tornadoPos
+          : this.physics.position;
       this.world.updateWorldVisuals(
         this.elapsed,
         dt,
-        this.physics.position,
+        focusPos,
         this.weatherBlend.wind,
-        this.camera.position
+        this.camera.position,
+        this.getQualityScale()
       );
     }
 
-    // Emit HUD snapshot at ~30Hz to avoid excessive React re-renders
+    // Emit HUD snapshot dynamically (15Hz on mobile, 28Hz on desktop, ~4.5Hz while paused)
+    const hudInterval = this.paused ? 0.22 : this.isMobile ? 0.066 : 0.035;
     this.hudTimer += dt;
-    if (this.hudTimer >= 0.033) {
+    if (this.hudTimer >= hudInterval) {
       this.hudTimer = 0;
       this.emitHud(interactPrompt);
     }
@@ -3149,7 +4317,7 @@ export class StarfallGameEngine {
       }
     }
 
-    const titan = this.world.enemies.find((e) => e.kind === 'titan');
+    const titan = this.getTitanEnemy();
     const bossActive = Boolean(!this.activeCyberStage && titan && titan.alive && titan.position.distanceTo(p.position) < 65);
     const ch = this.chapters[this.chapterIndex] || this.chapters[0];
     const cyber = this.activeCyberStage;
@@ -3190,7 +4358,11 @@ export class StarfallGameEngine {
       chapterObjective: ch.objective,
       bossActive,
       bossName:
-        titan && titan.hp < 250
+        this.currentWorldZone === 'ares_city'
+          ? titan && titan.hp < 250
+            ? 'КОЛОСС «ВИВЕРН» · ФАЗА II (ЯРОСТЬ)'
+            : 'КОЛОСС «ВИВЕРН» — КРЫЛАТЫЙ ТИТАН АРЕСА'
+          : titan && titan.hp < 250
           ? 'КОЛОСС «ГИГАНТО» · ФАЗА II (ЯРОСТЬ)'
           : 'КОЛОСС «ГИГАНТО» — ТИТАН РУБЕЖА',
       bossHp: titan ? Math.max(0, titan.hp) : 0,
@@ -3203,13 +4375,17 @@ export class StarfallGameEngine {
       cyloopReady: p.grounded,
       playerPos: { x: p.position.x, y: p.position.y, z: p.position.z },
       playerYaw: p.facingYaw,
-      biomeName: cyber ? `Кибер ${cyber.meta.code}` : getBiomeName(p.position.x, p.position.z),
+      biomeName: cyber
+        ? `Кибер ${cyber.meta.code}`
+        : getBiomeName(p.position.x, p.position.z, this.currentWorldZone),
       weather: this.weather,
       fps: this.currentFps,
       score: this.score,
       isInWater: p.inWater,
       waterBreath: this.waterBreath,
       maxWaterBreath: this.maxWaterBreath,
+      boostIntensity: this.boostIntensity,
+      sageComm: this.sageComm,
       cyberStage: cyber
         ? {
             id: cyber.meta.id,
@@ -3361,7 +4537,9 @@ export class StarfallGameEngine {
       this.composer.setSize(w, h);
     }
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(w, h);
+      const bw = this.isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
+      const bh = this.isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
+      this.bloomPass.resolution.set(bw, bh);
     }
   };
 

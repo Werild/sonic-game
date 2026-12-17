@@ -115,9 +115,49 @@ export function GameHud({
 
   const speedPct = Math.min(100, Math.round((hud.speedKmh / hud.maxSpeedKmh) * 100));
   const emeraldColors = ['#10ff68', '#00e5ff', '#ffd700', '#c04dff', '#2955ff', '#f0f4ff', '#ff2a4a'];
+  const boostLevel = Math.max(0, Math.min(1, hud.boostIntensity));
+  const boostTint = hud.isSuperForm ? 'rgba(251, 191, 36, 0.34)' : 'rgba(34, 211, 238, 0.32)';
+  const boostEdge = hud.isSuperForm ? 'rgba(245, 158, 11, 0.24)' : 'rgba(14, 165, 233, 0.22)';
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none">
+      {/* Hypersonic Speed-Lines & Mach Distortion Vignette */}
+      {boostLevel > 0.08 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden transition-opacity duration-100"
+          style={{ opacity: Math.min(1, (boostLevel - 0.08) * 1.15) }}
+        >
+          <div
+            className="absolute inset-[-12%] animate-[spin_2.2s_linear_infinite]"
+            style={{
+              backgroundImage: `repeating-conic-gradient(from 0deg at 50% 50%, ${boostTint} 0deg 1.1deg, transparent 1.1deg 5.2deg)`,
+              WebkitMaskImage:
+                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 40%, rgba(0,0,0,0.45) 66%, rgba(0,0,0,1) 92%)',
+              maskImage:
+                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 40%, rgba(0,0,0,0.45) 66%, rgba(0,0,0,1) 92%)',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: `radial-gradient(circle at 50% 50%, transparent 48%, ${boostEdge} 86%, rgba(4, 10, 24, 0.42) 100%)`,
+            }}
+          />
+          <div
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform duration-75"
+            style={{
+              width: `${56 + boostLevel * 22}vmin`,
+              height: `${56 + boostLevel * 22}vmin`,
+              borderColor: hud.isSuperForm ? 'rgba(253, 224, 71, 0.28)' : 'rgba(103, 232, 249, 0.26)',
+              boxShadow: hud.isSuperForm
+                ? '0 0 36px rgba(251, 191, 36, 0.16), inset 0 0 28px rgba(251, 191, 36, 0.12)'
+                : '0 0 36px rgba(34, 211, 238, 0.16), inset 0 0 28px rgba(34, 211, 238, 0.12)',
+            }}
+          />
+        </div>
+      )}
+
       {/* Multi-Touch Virtual Joystick & Action Buttons when Touch Mode is active */}
       {touchMode && !dialogue && (
         <MobileControls
@@ -489,6 +529,66 @@ export function GameHud({
       {toast && (
         <div className="fixed top-28 sm:top-24 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-4 py-2 rounded-lg bg-[#080d1a]/95 border border-cyan-400/50 text-xs sm:text-sm font-semibold text-cyan-200 shadow-lg text-center">
           {toast}
+        </div>
+      )}
+
+      {/* Live Holographic Sage Story Comm */}
+      {hud.sageComm && !dialogue && (
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 sm:translate-x-0 sm:left-6 z-30 pointer-events-none w-[min(360px,90vw)] rounded-xl p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 backdrop-blur-md shadow-2xl border ${
+            toast ? 'top-40 sm:top-auto sm:bottom-28' : 'top-24 sm:top-auto sm:bottom-28'
+          } ${
+            hud.sageComm.tone === 'alert'
+              ? 'bg-[#170914]/90 border-rose-400/60 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+              : hud.sageComm.tone === 'warn'
+              ? 'bg-[#140d1a]/90 border-amber-400/55 shadow-[0_0_24px_rgba(245,158,11,0.22)]'
+              : 'bg-[#071122]/90 border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.24)]'
+          }`}
+        >
+          <div className="relative shrink-0">
+            <img
+              src={PORTRAIT_MAP[hud.sageComm.portrait] ?? PORTRAIT_MAP.sage}
+              alt={hud.sageComm.speaker}
+              referrerPolicy="no-referrer"
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-lg object-cover border ${
+                hud.sageComm.tone === 'alert'
+                  ? 'border-rose-400/70'
+                  : hud.sageComm.tone === 'warn'
+                  ? 'border-amber-400/70'
+                  : 'border-cyan-400/70'
+              }`}
+            />
+            <span
+              className={`absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full border border-slate-950 ${
+                hud.sageComm.tone === 'alert'
+                  ? 'bg-rose-400'
+                  : hud.sageComm.tone === 'warn'
+                  ? 'bg-amber-400'
+                  : 'bg-cyan-400'
+              }`}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`font-display text-xs sm:text-sm font-bold tracking-wide ${
+                  hud.sageComm.tone === 'alert'
+                    ? 'text-rose-300'
+                    : hud.sageComm.tone === 'warn'
+                    ? 'text-amber-300'
+                    : 'text-cyan-300'
+                }`}
+              >
+                {hud.sageComm.speaker}
+              </span>
+              <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Голограмма · Связь
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-100 leading-snug">
+              {hud.sageComm.text}
+            </p>
+          </div>
         </div>
       )}
 

@@ -33,6 +33,8 @@ export interface HeroRig {
   rightShoe: THREE.Group;
   spinBall: THREE.Group;
   boostCone: THREE.Mesh;
+  boostConeOuter: THREE.Mesh;
+  machRing: THREE.Mesh;
   furMat: THREE.MeshPhysicalMaterial;
   eyeMat: THREE.MeshPhysicalMaterial;
   auraLight: THREE.PointLight;
@@ -482,16 +484,16 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
   spinBall.visible = false;
   bodyGroup.add(spinBall);
 
-  // Supersonic Cyan Boost Shock Cone (subtle, soft additive)
-  const boostConeGeom = new THREE.ConeGeometry(0.82, 2.2, 24, 1, true);
+  // Supersonic Cyan Boost Shock Cone + Outer Mach Vapor Cone + Mach Shockwave Ring
+  const boostConeGeom = new THREE.ConeGeometry(0.95, 2.6, 24, 1, true);
   boostConeGeom.rotateX(Math.PI / 2);
-  boostConeGeom.translate(0, 0, -0.4);
+  boostConeGeom.translate(0, 0, -0.32);
   const boostCone = new THREE.Mesh(
     boostConeGeom,
     new THREE.MeshBasicMaterial({
-      color: 0x22e8ff,
+      color: 0x38f2ff,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.36,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -499,6 +501,37 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
   );
   boostCone.visible = false;
   bodyGroup.add(boostCone);
+
+  const boostOuterGeom = new THREE.ConeGeometry(1.48, 3.6, 24, 1, true);
+  boostOuterGeom.rotateX(Math.PI / 2);
+  boostOuterGeom.translate(0, 0, -0.65);
+  const boostConeOuter = new THREE.Mesh(
+    boostOuterGeom,
+    new THREE.MeshBasicMaterial({
+      color: 0x00b4ff,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  boostConeOuter.visible = false;
+  bodyGroup.add(boostConeOuter);
+
+  const machRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.96, 0.06, 10, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xb8fbff,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  machRing.position.set(0, 0.05, 0.35);
+  machRing.visible = false;
+  bodyGroup.add(machRing);
 
   const auraLight = new THREE.PointLight(0x00c8ff, 0, 10);
   auraLight.position.set(0, 0.3, 0);
@@ -516,6 +549,8 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
       eyelidMat.emissive.setHex(0x995500);
       eyelidMat.emissiveIntensity = 0.35;
       (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0xffdf6b);
+      (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(0xffa800);
+      (machRing.material as THREE.MeshBasicMaterial).color.setHex(0xfff5b8);
       spinOuterMat.color.setHex(0xffdf6b);
       spinOuterMat.emissive.setHex(0xff9900);
       spinRingMat.color.setHex(0xfef08a);
@@ -529,7 +564,9 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
       eyelidMat.color.setHex(0xffffff);
       eyelidMat.emissive.setHex(0x000000);
       eyelidMat.emissiveIntensity = 0;
-      (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0x22e8ff);
+      (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0x38f2ff);
+      (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(0x00b4ff);
+      (machRing.material as THREE.MeshBasicMaterial).color.setHex(0xb8fbff);
       spinOuterMat.color.setHex(0x00d9ff);
       spinOuterMat.emissive.setHex(0x0077ff);
       spinRingMat.color.setHex(0x38bdf8);
@@ -561,6 +598,8 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     rightShoe: rightLegParts.shoeGroup,
     spinBall,
     boostCone,
+    boostConeOuter,
+    machRing,
     furMat,
     eyeMat,
     auraLight,
@@ -814,31 +853,65 @@ export function createTailsModel(textures: ProceduralTextures): THREE.Group {
   return group;
 }
 
-export function createSageModel(): THREE.Group {
+export function createSageModel(isHologram = false): THREE.Group {
   const group = new THREE.Group();
+  const holoOpacity = isHologram ? 0.82 : 1.0;
   const dressMat = new THREE.MeshStandardMaterial({
     color: 0x10131e,
+    emissive: isHologram ? 0x3a0614 : 0x090d1a,
+    emissiveIntensity: isHologram ? 0.9 : 0.2,
     roughness: 0.35,
     metalness: 0.55,
+    transparent: isHologram,
+    opacity: holoOpacity,
   });
   const runeMat = new THREE.MeshStandardMaterial({
     color: 0xff2244,
     emissive: 0xff1133,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: isHologram ? 2.4 : 1.6,
     roughness: 0.2,
+    transparent: isHologram,
+    opacity: isHologram ? 0.95 : 1.0,
   });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0xe6ecf5, roughness: 0.3 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4e4dc, roughness: 0.55 });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: 0xe6ecf5,
+    emissive: isHologram ? 0x60a5fa : 0x000000,
+    emissiveIntensity: isHologram ? 0.25 : 0,
+    roughness: 0.3,
+    transparent: isHologram,
+    opacity: holoOpacity,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0xf4e4dc,
+    emissive: isHologram ? 0x38bdf8 : 0x000000,
+    emissiveIntensity: isHologram ? 0.16 : 0,
+    roughness: 0.55,
+    transparent: isHologram,
+    opacity: holoOpacity,
+  });
 
-  // Levitating hologram gown
+  // Levitating hologram gown + cyber hem band
   const dress = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.15, 16), dressMat);
   dress.position.y = 0.95;
-  dress.castShadow = true;
+  dress.castShadow = !isHologram;
   group.add(dress);
+
+  const hemGlow = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.018, 6, 24), runeMat);
+  hemGlow.rotation.x = Math.PI / 2;
+  hemGlow.position.y = 0.42;
+  group.add(hemGlow);
 
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), skinMat);
   head.position.y = 1.72;
   group.add(head);
+
+  // Expressive crimson cyber eyes
+  [-0.085, 0.085].forEach((ex) => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), runeMat);
+    eye.scale.set(0.85, 1.15, 0.6);
+    eye.position.set(ex, 1.73, 0.22);
+    group.add(eye);
+  });
 
   const hair = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16, 0, Math.PI * 2, 0, Math.PI * 0.68), hairMat);
   hair.position.set(0, 1.76, -0.03);
@@ -1185,4 +1258,462 @@ export function createEnemyModel(kind: 'soldier' | 'shield_guardian' | 'titan'):
   group.add(shield);
 
   return group;
+}
+
+export function createWyvernModel(): THREE.Group {
+  const group = new THREE.Group();
+
+  const carapaceMat = new THREE.MeshStandardMaterial({
+    color: 0x151822,
+    roughness: 0.32,
+    metalness: 0.86,
+  });
+  const gunmetalMat = new THREE.MeshStandardMaterial({
+    color: 0x262d3d,
+    roughness: 0.45,
+    metalness: 0.75,
+  });
+  const crimsonMat = new THREE.MeshStandardMaterial({
+    color: 0xff2244,
+    emissive: 0xff1133,
+    emissiveIntensity: 2.3,
+    roughness: 0.18,
+  });
+  const amberTrim = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.8,
+    roughness: 0.25,
+    metalness: 0.88,
+  });
+
+  // 1. Serpentine Armored Thorax & Spine Core
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(9.6, 8.2, 13.5), carapaceMat);
+  chest.position.set(0, 21.0, 0);
+  chest.castShadow = true;
+  group.add(chest);
+
+  const keel = new THREE.Mesh(new THREE.ConeGeometry(4.2, 12.0, 6), gunmetalMat);
+  keel.rotation.x = Math.PI * 0.55;
+  keel.position.set(0, 17.0, 2.5);
+  group.add(keel);
+
+  // Dorsal Glowing Energy Fins along spine
+  for (let i = 0; i < 5; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.6 - i * 0.35, 2.2), crimsonMat);
+    fin.position.set(0, 25.8 - i * 0.4, 4.5 - i * 2.8);
+    fin.rotation.x = -0.35;
+    group.add(fin);
+  }
+
+  // Weak Core Reactor on Chest
+  const weakCore = new THREE.Mesh(new THREE.SphereGeometry(2.1, 22, 22), crimsonMat);
+  weakCore.name = 'weakCore';
+  weakCore.position.set(0, 20.6, 7.1);
+  group.add(weakCore);
+
+  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(2.9, 0.26, 8, 32), amberTrim);
+  coreRing.name = 'coreRing';
+  coreRing.position.set(0, 20.6, 7.1);
+  group.add(coreRing);
+
+  // 2. Horned Cyber-Dragon Head & Jaws (named titanHead so laser/targeting hooks cleanly)
+  const headGroup = new THREE.Group();
+  headGroup.name = 'titanHead';
+  headGroup.position.set(0, 25.2, 8.2);
+
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 6.8), carapaceMat);
+  skull.castShadow = true;
+  headGroup.add(skull);
+
+  const upperSnout = new THREE.Mesh(new THREE.ConeGeometry(2.2, 6.2, 4), carapaceMat);
+  upperSnout.rotation.x = Math.PI * 0.5;
+  upperSnout.rotation.y = Math.PI * 0.25;
+  upperSnout.position.set(0, 0.35, 5.4);
+  headGroup.add(upperSnout);
+
+  const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 5.4), gunmetalMat);
+  lowerJaw.position.set(0, -1.6, 3.2);
+  lowerJaw.rotation.x = 0.22;
+  headGroup.add(lowerJaw);
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.65, 2.2), crimsonMat);
+  visor.position.set(0, 0.55, 3.4);
+  headGroup.add(visor);
+
+  [-2.0, 2.0].forEach((hx, idx) => {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.75, 7.4, 6), carapaceMat);
+    horn.position.set(hx, 3.2, -2.5);
+    horn.rotation.x = -0.85;
+    horn.rotation.z = (idx === 0 ? 1 : -1) * 0.35;
+    headGroup.add(horn);
+
+    const hornEdge = new THREE.Mesh(new THREE.ConeGeometry(0.28, 7.6, 6), crimsonMat);
+    hornEdge.position.set(hx, 3.2, -2.5);
+    hornEdge.rotation.x = -0.85;
+    hornEdge.rotation.z = (idx === 0 ? 1 : -1) * 0.35;
+    headGroup.add(hornEdge);
+  });
+
+  const laserBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.75, 1.55, 110, 16),
+    new THREE.MeshBasicMaterial({
+      color: 0xff1144,
+      transparent: true,
+      opacity: 0.92,
+    })
+  );
+  laserBeam.name = 'titanLaserBeam';
+  laserBeam.position.set(0, -0.1, 58);
+  laserBeam.rotation.x = Math.PI / 2;
+  laserBeam.visible = false;
+  headGroup.add(laserBeam);
+
+  group.add(headGroup);
+
+  // 3. Twin Massive Articulated Cyber-Dragon Wings
+  [-1, 1].forEach((side) => {
+    const wing = new THREE.Group();
+    wing.name = side < 0 ? 'leftWyvernWing' : 'rightWyvernWing';
+    wing.position.set(side * 4.8, 24.0, -0.5);
+
+    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(2.1, 14, 14), gunmetalMat);
+    wing.add(shoulderJoint);
+
+    const mainSpar = new THREE.Mesh(new THREE.BoxGeometry(19.5, 1.4, 1.8), carapaceMat);
+    mainSpar.position.set(side * 9.8, 2.8, -1.2);
+    mainSpar.rotation.z = side * 0.24;
+    mainSpar.rotation.y = -side * 0.18;
+    mainSpar.castShadow = true;
+    wing.add(mainSpar);
+
+    const tipClaw = new THREE.Mesh(new THREE.ConeGeometry(1.1, 6.2, 6), amberTrim);
+    tipClaw.position.set(side * 19.6, 5.2, -3.2);
+    tipClaw.rotation.z = -side * 1.15;
+    wing.add(tipClaw);
+
+    // 4 Swept Energy Wing Blades per wing
+    for (let b = 0; b < 4; b++) {
+      const featherLen = 13.5 - b * 2.1;
+      const bladeFrame = new THREE.Mesh(new THREE.BoxGeometry(1.8, featherLen, 0.55), carapaceMat);
+      bladeFrame.position.set(side * (6.2 + b * 3.8), -3.2 + b * 1.0, -2.5 - b * 0.6);
+      bladeFrame.rotation.z = side * (0.48 + b * 0.14);
+      bladeFrame.rotation.x = 0.24;
+      wing.add(bladeFrame);
+
+      const energyVane = new THREE.Mesh(new THREE.BoxGeometry(0.95, featherLen * 0.92, 0.25), crimsonMat);
+      energyVane.position.set(side * (6.2 + b * 3.8), -3.2 + b * 1.0, -2.85 - b * 0.6);
+      energyVane.rotation.z = side * (0.48 + b * 0.14);
+      energyVane.rotation.x = 0.24;
+      wing.add(energyVane);
+    }
+
+    group.add(wing);
+  });
+
+  // 4. Segmented Mechanical Dragon Tail + Winged Thruster Tip
+  const tailGroup = new THREE.Group();
+  tailGroup.name = 'wyvernTail';
+  tailGroup.position.set(0, 19.5, -7.2);
+  for (let s = 0; s < 6; s++) {
+    const radius = 2.6 - s * 0.34;
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.85, radius, 4.4, 8), carapaceMat);
+    seg.rotation.x = Math.PI / 2;
+    seg.position.set(0, -s * 0.85, -2.2 - s * 4.0);
+    seg.castShadow = true;
+    tailGroup.add(seg);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.95, 0.2, 6, 16), crimsonMat);
+    ring.position.set(0, -s * 0.85, -4.0 - s * 4.0);
+    tailGroup.add(ring);
+  }
+  const tailStinger = new THREE.Mesh(new THREE.ConeGeometry(1.5, 6.2, 4), crimsonMat);
+  tailStinger.rotation.x = -Math.PI / 2;
+  tailStinger.position.set(0, -5.2, -26.5);
+  tailGroup.add(tailStinger);
+  group.add(tailGroup);
+
+  // 5. Armored Raptor Hind Legs (for grounded/hover silhouette)
+  [-4.2, 4.2].forEach((lx) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(2.4, 11.5, 2.8), gunmetalMat);
+    leg.position.set(lx, 11.5, -1.5);
+    leg.rotation.x = 0.25;
+    group.add(leg);
+
+    const talon = new THREE.Mesh(new THREE.ConeGeometry(1.4, 3.8, 5), carapaceMat);
+    talon.position.set(lx, 4.8, 0.6);
+    talon.rotation.x = 0.65;
+    group.add(talon);
+  });
+
+  // 6. Ancient Translucent Runic Forcefield Dome
+  const shield = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(23.5, 2),
+    new THREE.MeshBasicMaterial({
+      color: 0xff2255,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    })
+  );
+  shield.name = 'titanShieldMesh';
+  shield.position.set(0, 20.0, 0);
+  group.add(shield);
+
+  return group;
+}
+
+export interface TornadoPlaneRig {
+  group: THREE.Group;
+  propeller: THREE.Group;
+  sonicRig: HeroRig;
+  leftFlame: THREE.Mesh;
+  rightFlame: THREE.Mesh;
+  wingSparkAnchor: THREE.Group;
+  leftWingTipAnchor: THREE.Group;
+  rightWingTipAnchor: THREE.Group;
+  exhaustAnchorL: THREE.Group;
+  exhaustAnchorR: THREE.Group;
+}
+
+export function createTornadoPlaneModel(textures: ProceduralTextures): TornadoPlaneRig {
+  const group = new THREE.Group();
+
+  const redPaint = new THREE.MeshStandardMaterial({
+    color: 0xd61f2c,
+    roughness: 0.26,
+    metalness: 0.38,
+  });
+  const creamStripe = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.35,
+    metalness: 0.15,
+  });
+  const darkMetal = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.32,
+    metalness: 0.85,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe4ee,
+    roughness: 0.14,
+    metalness: 0.94,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.28,
+    metalness: 0.82,
+  });
+  const canopyGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x88d4ff,
+    roughness: 0.08,
+    metalness: 0.1,
+    transmission: 0.45,
+    transparent: true,
+    opacity: 0.62,
+  });
+
+  // 1. Streamlined Fuselage Body + White Racing Trim
+  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 3.6, 12, 20), redPaint);
+  fuselage.rotation.x = Math.PI / 2;
+  fuselage.scale.set(0.95, 1.0, 0.88);
+  fuselage.castShadow = true;
+  group.add(fuselage);
+
+  [-0.66, 0.66].forEach((sx) => {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 3.3), creamStripe);
+    stripe.position.set(sx, 0.08, -0.1);
+    group.add(stripe);
+  });
+
+  // Radial Engine Nose Cowl
+  const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.7, 0.85, 18), chromeMat);
+  cowl.rotation.x = Math.PI / 2;
+  cowl.position.set(0, 0, 2.2);
+  cowl.castShadow = true;
+  group.add(cowl);
+
+  const spinnerCone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.52, 16), goldMat);
+  spinnerCone.rotation.x = Math.PI / 2;
+  spinnerCone.position.set(0, 0, 2.82);
+  group.add(spinnerCone);
+
+  // Spinning 2-Blade Propeller + Translucent Prop Disc
+  const propeller = new THREE.Group();
+  propeller.position.set(0, 0, 2.66);
+  const blade1 = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.18, 0.05), darkMetal);
+  const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.55, 0.05), darkMetal);
+  const propBlur = new THREE.Mesh(
+    new THREE.CircleGeometry(1.28, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  propeller.add(blade1, blade2, propBlur);
+  group.add(propeller);
+
+  // Cockpit Rim + Angled Windshield
+  const cockpitTrim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.07, 10, 22), darkMetal);
+  cockpitTrim.rotation.x = Math.PI / 2;
+  cockpitTrim.position.set(0, 0.56, -0.2);
+  group.add(cockpitTrim);
+
+  const windshield = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.55, 14, 1, true, -Math.PI * 0.45, Math.PI * 0.9), canopyGlass);
+  windshield.position.set(0, 0.68, 0.22);
+  windshield.rotation.x = -0.35;
+  group.add(windshield);
+
+  // 2. Biplane Upper & Lower Wings + N-Struts
+  const lowerWing = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.16, 1.35), redPaint);
+  lowerWing.position.set(0, -0.38, 0.55);
+  lowerWing.castShadow = true;
+  group.add(lowerWing);
+
+  const upperWing = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.18, 1.5), redPaint);
+  upperWing.position.set(0, 1.18, 0.72);
+  upperWing.castShadow = true;
+  group.add(upperWing);
+
+  // Crisp White Wing Stripes & Roundels
+  [-2.65, 2.65].forEach((wx) => {
+    const roundelOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.03, 18), creamStripe);
+    roundelOuter.position.set(wx, 1.28, 0.72);
+    group.add(roundelOuter);
+
+    const roundelInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.04, 18),
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.35 })
+    );
+    roundelInner.position.set(wx, 1.285, 0.72);
+    group.add(roundelInner);
+  });
+
+  // Twin N-Struts + Wing-Mounted Turbo Booster Pods
+  [-2.05, 2.05].forEach((sx) => {
+    const frontStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.58, 8), chromeMat);
+    frontStrut.position.set(sx, 0.4, 1.0);
+    frontStrut.rotation.x = 0.1;
+    const rearStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.58, 8), chromeMat);
+    rearStrut.position.set(sx, 0.4, 0.25);
+    const diagStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.72, 8), chromeMat);
+    diagStrut.position.set(sx, 0.4, 0.62);
+    diagStrut.rotation.x = 0.45;
+    group.add(frontStrut, rearStrut, diagStrut);
+  });
+
+  // 3. Tail Fin & Horizontal Stabilizers
+  const hStab = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.12, 0.78), redPaint);
+  hStab.position.set(0, 0.22, -2.0);
+  group.add(hStab);
+
+  const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 0.92), redPaint);
+  vFin.position.set(0, 0.78, -2.02);
+  group.add(vFin);
+
+  const tailBadge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 0.94), creamStripe);
+  tailBadge.position.set(0, 0.9, -2.02);
+  group.add(tailBadge);
+
+  // 4. Landing Gear Struts & Wheels
+  [-0.72, 0.72].forEach((lx) => {
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.92, 8), darkMetal);
+    strut.position.set(lx, -0.78, 0.95);
+    strut.rotation.z = lx > 0 ? -0.22 : 0.22;
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.1, 10, 18), darkMetal);
+    tire.rotation.y = Math.PI / 2;
+    tire.position.set(lx * 1.15, -1.16, 0.95);
+    group.add(strut, tire);
+  });
+
+  // 5. Dual Turbo Thruster Pods + Afterburner Boost Flumes
+  [-0.86, 0.86].forEach((px) => {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.45, 12), darkMetal);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(px, -0.22, -0.65);
+    const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.045, 8, 16), chromeMat);
+    nozzleRing.position.set(px, -0.22, -1.36);
+    group.add(pod, nozzleRing);
+  });
+
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const coreFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const leftFlame = new THREE.Mesh(new THREE.ConeGeometry(0.25, 1.85, 12), flameMat);
+  leftFlame.rotation.x = -Math.PI / 2;
+  leftFlame.position.set(-0.86, -0.22, -2.25);
+  const leftFlameCore = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.1, 10), coreFlameMat);
+  leftFlameCore.position.set(0, -0.35, 0);
+  leftFlame.add(leftFlameCore);
+
+  const rightFlame = new THREE.Mesh(new THREE.ConeGeometry(0.25, 1.85, 12), flameMat);
+  rightFlame.rotation.x = -Math.PI / 2;
+  rightFlame.position.set(0.86, -0.22, -2.25);
+  const rightFlameCore = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.1, 10), coreFlameMat);
+  rightFlameCore.position.set(0, -0.35, 0);
+  rightFlame.add(rightFlameCore);
+  group.add(leftFlame, rightFlame);
+
+  const exhaustAnchorL = new THREE.Group();
+  exhaustAnchorL.position.set(-0.86, -0.22, -2.6);
+  const exhaustAnchorR = new THREE.Group();
+  exhaustAnchorR.position.set(0.86, -0.22, -2.6);
+  group.add(exhaustAnchorL, exhaustAnchorR);
+
+  // 6. Tails Piloting in Open Cockpit (legs seated cleanly inside fuselage)
+  const tailsPilot = createTailsModel(textures);
+  tailsPilot.scale.setScalar(0.74);
+  tailsPilot.position.set(0, -0.14, -0.22);
+  group.add(tailsPilot);
+
+  // 7. Sonic Standing Heroically on Upper Wing!
+  const sonicRig = createHeroModel(textures);
+  sonicRig.root.scale.setScalar(0.86);
+  sonicRig.root.position.set(0, 1.27, 0.65);
+  sonicRig.bodyGroup.rotation.x = 0.22;
+  sonicRig.leftArm.rotation.x = -0.95;
+  sonicRig.leftArm.rotation.z = 0.45;
+  sonicRig.rightArm.rotation.x = -0.95;
+  sonicRig.rightArm.rotation.z = -0.45;
+  sonicRig.leftLeg.rotation.x = -0.24;
+  sonicRig.rightLeg.rotation.x = 0.34;
+  group.add(sonicRig.root);
+
+  // 8. Wing Damage Spark Anchor + Twin Wingtip Contrail Anchors
+  const wingSparkAnchor = new THREE.Group();
+  wingSparkAnchor.position.set(2.35, 1.18, 0.6);
+  const leftWingTipAnchor = new THREE.Group();
+  leftWingTipAnchor.position.set(-3.68, 1.18, 0.35);
+  const rightWingTipAnchor = new THREE.Group();
+  rightWingTipAnchor.position.set(3.68, 1.18, 0.35);
+  group.add(wingSparkAnchor, leftWingTipAnchor, rightWingTipAnchor);
+
+  return {
+    group,
+    propeller,
+    sonicRig,
+    leftFlame,
+    rightFlame,
+    wingSparkAnchor,
+    leftWingTipAnchor,
+    rightWingTipAnchor,
+    exhaustAnchorL,
+    exhaustAnchorR,
+  };
 }

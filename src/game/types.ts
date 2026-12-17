@@ -86,6 +86,7 @@ export interface HudSnapshot {
   totalTokens: number;
   movementState: MovementState;
   isBoosting: boolean;
+  boostIntensity: number; // 0..1 hypersonic visual & audio intensity
   isWallRunning: boolean;
   isGrinding: boolean;
   isSuperForm: boolean;
@@ -96,6 +97,12 @@ export interface HudSnapshot {
   hasHomingTarget: boolean;
   homingScreenPos: { x: number; y: number; visible: boolean; label: string };
   interactPrompt: string | null;
+  sageComm: {
+    speaker: 'Сейдж' | 'Тейлз' | 'Соник';
+    portrait: 'sage' | 'tails' | 'hero';
+    text: string;
+    tone?: 'warn' | 'info' | 'alert';
+  } | null;
   chapterIndex: number;
   chapterTitle: string;
   chapterObjective: string;

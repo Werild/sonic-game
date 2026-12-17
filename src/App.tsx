@@ -15,7 +15,7 @@ import { soundEngine } from './game/audio';
 import { TitleOverlay } from './components/TitleOverlay';
 import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
-import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight } from 'lucide-react';
+import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane } from 'lucide-react';
 
 const SAVE_KEY = 'starfall_frontiers_save_v1';
 
@@ -65,6 +65,8 @@ const INITIAL_HUD: HudSnapshot = {
   waterBreath: 10,
   maxWaterBreath: 10,
   cyberStage: null,
+  boostIntensity: 0,
+  sageComm: null,
 };
 
 const INITIAL_CUTSCENE: CutsceneSnapshot = {
@@ -146,11 +148,18 @@ export default function App() {
       },
       onCutsceneUpdate: (snap) => {
         setCutscene(snap);
+        if (snap.active) {
+          setScreen((prev) => (prev === 'cutscene' ? prev : 'cutscene'));
+        }
       },
       onCutsceneFinish: () => {
         setScreen('playing');
         engine.setPaused(false, false);
-        showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
+        if (engine.currentWorldZone === 'ares_city') {
+          showToast('Город Арес (4K): Собери 7 Изумрудов Хаоса среди руин и джунглей!');
+        } else {
+          showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
+        }
       },
     });
     engineRef.current = engine;
@@ -402,10 +411,14 @@ export default function App() {
               </button>
             </div>
 
-            {/* Weather Selector on Kronos Island */}
+            {/* Weather Selector on Current Island / City */}
             {!hud.cyberStage && (
               <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-400">Погода на острове Кронос</div>
+                <div className="text-xs font-medium text-slate-400">
+                  {engineRef.current?.currentWorldZone === 'ares_city'
+                    ? 'Погода в Городе Арес'
+                    : 'Погода на острове Кронос'}
+                </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {(
                     [
@@ -480,6 +493,21 @@ export default function App() {
                 <span>Продолжить игру</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.init();
+                  setCyberClearResult(null);
+                  setDialogue(null);
+                  setScreen('cutscene');
+                  engineRef.current?.jumpToAresCityCutscene();
+                }}
+                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Plane className="w-4 h-4" />
+                <span>Акт II: Полёт в Город Арес (4K + Кат-сцена)</span>
+              </button>
+
               {hud.cyberStage ? (
                 <button
                   type="button"
@@ -491,7 +519,11 @@ export default function App() {
                   className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>Вернуться на остров Кронос</span>
+                  <span>
+                    {engineRef.current?.currentWorldZone === 'ares_city'
+                      ? 'Вернуться в Город Арес'
+                      : 'Вернуться на остров Кронос'}
+                  </span>
                 </button>
               ) : (
                 <button
@@ -624,7 +656,11 @@ export default function App() {
                 className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Home className="w-4 h-4" />
-                <span>На остров Кронос</span>
+                <span>
+                  {engineRef.current?.currentWorldZone === 'ares_city'
+                    ? 'В Город Арес'
+                    : 'На остров Кронос'}
+                </span>
               </button>
             </div>
           </div>
@@ -638,11 +674,14 @@ export default function App() {
               <Trophy className="w-7 h-7 text-amber-300" />
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-              Остров Кронос спасён!
+              {engineRef.current?.currentWorldZone === 'ares_city'
+                ? 'Город Арес освобождён!'
+                : 'Остров Кронос спасён!'}
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Ты сокрушил Колосса «Гиганто», раскрыл тайны Древних и обуздал силу всех 7 Изумрудов Хаоса!
-              Свободный полёт в Супер-Форме по всему острову Кронос открыт.
+              {engineRef.current?.currentWorldZone === 'ares_city'
+                ? 'Ты сокрушил крылатого Титана «Виверн», исследовал 4K-небоскрёбы и густые джунгли и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме над мегаполисом открыт.'
+                : 'Ты сокрушил Колосса «Гиганто», раскрыл тайны Древних и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме по всему острову Кронос открыт.'}
             </p>
             <div className="flex justify-center gap-6 py-3 border-y border-white/10 text-sm">
               <div>
