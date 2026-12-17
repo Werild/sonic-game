@@ -486,6 +486,29 @@ export function MultiplayerLobbyOverlay({
                 </div>
               </div>
 
+              {/* Radmin VPN Host IP Input */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300" htmlFor="radmin-ip-input">
+                  IP-адрес друга по Radmin VPN (оставьте пустым, если хост вы)
+                </label>
+                <input
+                  id="radmin-ip-input"
+                  type="text"
+                  maxLength={40}
+                  defaultValue={typeof window !== 'undefined' ? localStorage.getItem('starfall_radmin_ip') || '' : ''}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (val) {
+                      localStorage.setItem('starfall_radmin_ip', val);
+                    } else {
+                      localStorage.removeItem('starfall_radmin_ip');
+                    }
+                  }}
+                  placeholder="Например: 26.54.12.88"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm font-mono text-white"
+                />
+              </div>
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-300">Активные комнаты онлайн</span>

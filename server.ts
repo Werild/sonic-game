@@ -331,7 +331,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, watch: null },
+      server: { middlewareMode: true, hmr: false, watch: null, allowedHosts: true, cors: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

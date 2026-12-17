@@ -115,7 +115,9 @@ export class MultiplayerClient {
   private openSocket(): void {
     if (!this.active || typeof window === 'undefined') return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    const customHost = localStorage.getItem('starfall_radmin_ip');
+    const host = customHost ? `${customHost}:3000` : window.location.host;
+    const url = `${proto}//${host}/ws`;
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);

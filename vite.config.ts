@@ -37,6 +37,8 @@ export default defineConfig(() => {
       // HMR is disabled in AI Studio to prevent WebSocket disconnect reload loops in the preview iframe.
       hmr: false,
       watch: null,
+      allowedHosts: true as const,
+      cors: true,
     },
   };
 });
