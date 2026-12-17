@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Play, RotateCcw, Users, Sliders, Volume2, VolumeX, X } from 'lucide-react';
+import { Globe, Play, RotateCcw, Users, Sliders, Volume2, VolumeX, X } from 'lucide-react';
 import { GraphicsQuality } from '../game/types';
 
 interface TitleOverlayProps {
@@ -9,6 +9,7 @@ interface TitleOverlayProps {
   touchMode: boolean;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenMultiplayer: () => void;
   onChangeQuality: (q: GraphicsQuality) => void;
   onToggleMute: () => void;
 }
@@ -41,6 +42,7 @@ export function TitleOverlay({
   touchMode,
   onStartNew,
   onContinue,
+  onOpenMultiplayer,
   onChangeQuality,
   onToggleMute,
 }: TitleOverlayProps) {
@@ -144,6 +146,15 @@ export function TitleOverlay({
             >
               {hasSave ? <RotateCcw className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
               <span>{hasSave ? 'Новая игра' : 'Начать игру'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenMultiplayer}
+              className="min-h-[48px] flex-1 sm:flex-none flex items-center justify-center gap-2.5 px-6 py-3 text-sm font-bold text-emerald-100 bg-gradient-to-b from-emerald-500/35 to-teal-700/45 hover:from-emerald-400/45 hover:to-teal-600/55 border border-emerald-400/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_8px_24px_rgba(16,185,129,0.25)] rounded-xl active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Globe className="w-4 h-4 text-emerald-300" />
+              <span>Мультиплеер · Кронос + Арес</span>
             </button>
 
             <button

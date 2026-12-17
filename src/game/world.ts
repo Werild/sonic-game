@@ -132,19 +132,28 @@ export function groundNormalAt(x: number, z: number, target = new THREE.Vector3(
 
 const TERRAIN_MESH_SIZE = 3000;
 const TERRAIN_MESH_SEGS = 420;
+export const ARES_COMBINED_OFFSET_Z = -2750;
 let renderedHeightGrid: Float32Array | null = null;
 let renderedHeightSegs = TERRAIN_MESH_SEGS;
+let kronosCachedGrid: Float32Array | null = null;
+let kronosCachedSegs = TERRAIN_MESH_SEGS;
+let aresCachedGrid: Float32Array | null = null;
+let aresCachedSegs = TERRAIN_MESH_SEGS;
 
-// Exact barycentric height on the rendered terrain triangles so Sonic never clips beneath concave bends
-export function renderedGroundHeightAt(x: number, z: number): number {
-  if (!renderedHeightGrid) return groundHeightAt(x, z);
-  const segs = renderedHeightSegs;
+function sampleHeightGrid(
+  grid: Float32Array | null,
+  segs: number,
+  x: number,
+  z: number,
+  fallbackFn: (px: number, pz: number) => number
+): number {
+  if (!grid) return fallbackFn(x, z);
   const half = TERRAIN_MESH_SIZE * 0.5;
   const cell = TERRAIN_MESH_SIZE / segs;
   const gx = (x + half) / cell;
   const gz = (z + half) / cell;
   if (gx < 0 || gz < 0 || gx >= segs || gz >= segs) {
-    return groundHeightAt(x, z);
+    return fallbackFn(x, z);
   }
   const ix = Math.min(segs - 1, Math.max(0, Math.floor(gx)));
   const iz = Math.min(segs - 1, Math.max(0, Math.floor(gz)));
@@ -152,16 +161,21 @@ export function renderedGroundHeightAt(x: number, z: number): number {
   const v = gz - iz;
   const stride = segs + 1;
   const i00 = iz * stride + ix;
-  const h00 = renderedHeightGrid[i00];
-  const h10 = renderedHeightGrid[i00 + 1];
-  const h01 = renderedHeightGrid[i00 + stride];
-  const h11 = renderedHeightGrid[i00 + stride + 1];
+  const h00 = grid[i00];
+  const h10 = grid[i00 + 1];
+  const h01 = grid[i00 + stride];
+  const h11 = grid[i00 + stride + 1];
 
   // Matches Three.js PlaneGeometry quad diagonal (1,0)-(0,1)
   if (u + v <= 1.0) {
     return h00 + u * (h10 - h00) + v * (h01 - h00);
   }
   return h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11);
+}
+
+// Exact barycentric height on the rendered terrain triangles so Sonic never clips beneath concave bends
+export function renderedGroundHeightAt(x: number, z: number): number {
+  return sampleHeightGrid(renderedHeightGrid, renderedHeightSegs, x, z, groundHeightAt);
 }
 
 export function renderedGroundNormalAt(x: number, z: number, target = new THREE.Vector3()): THREE.Vector3 {
@@ -173,11 +187,123 @@ export function renderedGroundNormalAt(x: number, z: number, target = new THREE.
   return target.set(hL - hR, 2 * eps, hD - hU).normalize();
 }
 
+export const HYPER_BRIDGE_START_Z = -856;
+export const HYPER_BRIDGE_END_Z = -1934;
+export const HYPER_BRIDGE_HALF_WIDTH = 11.4;
+
+export function hyperBridgeCurveY(z: number): number {
+  const span = HYPER_BRIDGE_START_Z - HYPER_BRIDGE_END_Z;
+  const t = THREE.MathUtils.clamp((HYPER_BRIDGE_START_Z - z) / span, 0, 1);
+  const startY = groundHeightAt(0, HYPER_BRIDGE_START_Z) + 0.12;
+  const endY = aresGroundHeightAt(0, HYPER_BRIDGE_END_Z - ARES_COMBINED_OFFSET_Z) + 0.12;
+  const edgeSmooth = Math.sin(Math.min(t, 1 - t) * Math.PI * 0.5);
+  const arch = Math.sin(t * Math.PI) * 18.0 + edgeSmooth * 1.35;
+  return THREE.MathUtils.lerp(startY, endY, t) + arch;
+}
+
+export function hyperBridgeSurfaceHeightAt(
+  x: number,
+  z: number,
+  curY?: number,
+  prevY?: number
+): number | null {
+  if (
+    Math.abs(x) > HYPER_BRIDGE_HALF_WIDTH ||
+    z > HYPER_BRIDGE_START_Z + 1.0 ||
+    z < HYPER_BRIDGE_END_Z - 1.0
+  ) {
+    return null;
+  }
+  const bridgeY = hyperBridgeCurveY(z);
+  if (curY !== undefined) {
+    const refY = prevY !== undefined ? Math.max(curY, prevY) : curY;
+    if (refY < bridgeY - 3.2) {
+      return null;
+    }
+  }
+  return bridgeY;
+}
+
+export const SKY_ARENA_Y = 148;
+export const SKY_ARENA_RADIUS = 36;
+export const SKY_ARENA_COMBINED_Z = -1395;
+export const SKY_ARENA_KRONOS_Z = -60;
+
+export function skyArenaSurfaceHeightAt(
+  x: number,
+  z: number,
+  arenaZ: number,
+  curY?: number,
+  prevY?: number
+): number | null {
+  if (Math.hypot(x, z - arenaZ) > SKY_ARENA_RADIUS) {
+    return null;
+  }
+  if (curY !== undefined) {
+    const refY = prevY !== undefined ? Math.max(curY, prevY) : curY;
+    if (refY < SKY_ARENA_Y - 5.5) {
+      return null;
+    }
+  }
+  return SKY_ARENA_Y;
+}
+
+export function combinedGroundHeightAt(
+  x: number,
+  z: number,
+  curY?: number,
+  prevY?: number
+): number {
+  const terrainY =
+    z >= ARES_COMBINED_OFFSET_Z * 0.5
+      ? sampleHeightGrid(kronosCachedGrid, kronosCachedSegs, x, z, groundHeightAt)
+      : sampleHeightGrid(
+          aresCachedGrid,
+          aresCachedSegs,
+          x,
+          z - ARES_COMBINED_OFFSET_Z,
+          aresGroundHeightAt
+        );
+  let best = terrainY;
+  const bridgeY = hyperBridgeSurfaceHeightAt(x, z, curY, prevY);
+  if (bridgeY !== null) {
+    best = Math.max(best, bridgeY);
+  }
+  const arenaY = skyArenaSurfaceHeightAt(x, z, SKY_ARENA_COMBINED_Z, curY, prevY);
+  if (arenaY !== null) {
+    best = Math.max(best, arenaY);
+  }
+  return best;
+}
+
+export function combinedGroundNormalAt(
+  x: number,
+  z: number,
+  target = new THREE.Vector3(),
+  curY?: number
+): THREE.Vector3 {
+  const eps = 0.65;
+  const hL = combinedGroundHeightAt(x - eps, z, curY);
+  const hR = combinedGroundHeightAt(x + eps, z, curY);
+  const hD = combinedGroundHeightAt(x, z - eps, curY);
+  const hU = combinedGroundHeightAt(x, z + eps, curY);
+  return target.set(hL - hR, 2 * eps, hD - hU).normalize();
+}
+
 export function getBiomeName(
   x: number,
   z: number,
-  zone: 'kronos' | 'ares_city' = 'kronos'
+  zone: 'kronos' | 'ares_city' | 'combined' = 'kronos'
 ): string {
+  if (zone === 'combined') {
+    if (Math.abs(x) < 34 && z <= -860 && z >= -1900) {
+      return 'Трансокеанский Гипер-Мост';
+    }
+    if (z < ARES_COMBINED_OFFSET_Z * 0.5) {
+      return getBiomeName(x, z - ARES_COMBINED_OFFSET_Z, 'ares_city');
+    }
+    return getBiomeName(x, z, 'kronos');
+  }
   if (zone === 'ares_city') {
     if (Math.hypot(x, z - 48) < 34) return 'Центральная Плаза Пробуждения';
     if (Math.hypot(x, z + 165) < 58) return 'Цитадель Колосса Виверн';
@@ -244,6 +370,7 @@ export interface WorldData {
   cyloopObelisks: CyloopObelisk[];
   patrolEnemyIds: string[];
   emeraldBeams: Map<string, THREE.Mesh>;
+  skyArenaCenter?: { x: number; y: number; z: number; radius: number };
   updateWorldVisuals: (
     time: number,
     dt: number,
@@ -254,11 +381,148 @@ export interface WorldData {
   ) => void;
 }
 
+function buildSkyArenaStructure(
+  parentGroup: THREE.Group,
+  centerZ: number,
+  solidColliders: SolidCollider[],
+  springs: SpringPad[]
+): { arenaGroup: THREE.Group; updateArena: (time: number) => void } {
+  const arenaGroup = new THREE.Group();
+  arenaGroup.position.set(0, SKY_ARENA_Y, centerZ);
+  parentGroup.add(arenaGroup);
+
+  // Translucent cyber-glass battle deck so fighters see Kronos, Bridge, Ocean, and Ares far below
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.25,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.12,
+    metalness: 0.15,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const deckGlass = new THREE.Mesh(new THREE.CircleGeometry(SKY_ARENA_RADIUS - 0.8, 48), glassMat);
+  deckGlass.rotation.x = -Math.PI / 2;
+  deckGlass.position.y = -0.02;
+  arenaGroup.add(deckGlass);
+
+  // Concentric neon cyber-lattice rings & central fighting crest
+  const cyanNeonMat = new THREE.MeshStandardMaterial({
+    color: 0x22e8ff,
+    emissive: 0x00c8ff,
+    emissiveIntensity: 1.7,
+    roughness: 0.2,
+  });
+  const roseNeonMat = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xe11d48,
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+  });
+  const darkFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.35,
+    metalness: 0.82,
+  });
+
+  [10, 22, SKY_ARENA_RADIUS - 1.2].forEach((rad, idx) => {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(rad - (idx === 2 ? 0.9 : 0.28), rad, 48),
+      idx === 1 ? roseNeonMat : cyanNeonMat
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    arenaGroup.add(ring);
+  });
+
+  // Radial glass support ribs underneath (keeps center clear so world below shines through)
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, SKY_ARENA_RADIUS * 2 - 2), darkFrameMat);
+    rib.position.y = -0.62;
+    rib.rotation.y = ang;
+    arenaGroup.add(rib);
+  }
+
+  // Outer solid steel battle rim (with 4 open knock-out gaps on N/S/E/W!)
+  const rimTorus = new THREE.Mesh(new THREE.TorusGeometry(SKY_ARENA_RADIUS, 1.05, 10, 48), darkFrameMat);
+  rimTorus.rotation.x = Math.PI / 2;
+  rimTorus.position.y = -0.45;
+  arenaGroup.add(rimTorus);
+
+  // Underside giant anti-gravity turbine halo
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(20, 0.55, 8, 36), cyanNeonMat);
+  haloRing.rotation.x = Math.PI / 2;
+  haloRing.position.y = -3.8;
+  arenaGroup.add(haloRing);
+
+  // 4 Corner Energy Pylons (solid colliders for cover & wall-bounces) + Inward Recovery Springs
+  const pylonAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+  pylonAngles.forEach((ang, idx) => {
+    const px = Math.cos(ang) * 26.5;
+    const pz = Math.sin(ang) * 26.5;
+    const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 13.5, 10), darkFrameMat);
+    pylon.position.set(px, 6.75, pz);
+    const pylonGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.52, 1.52, 1.6, 10),
+      idx % 2 === 0 ? cyanNeonMat : roseNeonMat
+    );
+    pylonGlow.position.set(px, 12.2, pz);
+    arenaGroup.add(pylon, pylonGlow);
+
+    solidColliders.push({
+      id: `sky_arena_pylon_${centerZ}_${idx}`,
+      kind: 'cylinder',
+      x: px,
+      z: centerZ + pz,
+      radius: 1.75,
+      minY: SKY_ARENA_Y - 1,
+      maxY: SKY_ARENA_Y + 13.5,
+      walkableTop: true,
+    });
+
+    // Edge recovery bounce spring inside each quadrant
+    const spAng = ang + Math.PI * 0.25;
+    const sx = Math.cos(spAng) * 31.5;
+    const sz = Math.sin(spAng) * 31.5;
+    const spGroup = new THREE.Group();
+    spGroup.position.set(sx, 0.2, sz);
+    const spBase = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 0.35, 14), darkFrameMat);
+    const spTop = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.22, 14), roseNeonMat);
+    spTop.position.y = 0.28;
+    spGroup.add(spBase, spTop);
+    arenaGroup.add(spGroup);
+    springs.push({
+      id: `sky_arena_spring_${centerZ}_${idx}`,
+      position: new THREE.Vector3(sx, SKY_ARENA_Y + 0.35, centerZ + sz),
+      impulse: new THREE.Vector3(-Math.cos(spAng) * 26, 26, -Math.sin(spAng) * 26),
+      mesh: spGroup,
+      cooldown: 0,
+    });
+  });
+
+  // Floating Holo-Crown above arena center
+  const crownHolo = new THREE.Mesh(new THREE.OctahedronGeometry(2.2, 0), cyanNeonMat);
+  crownHolo.position.set(0, 14, 0);
+  arenaGroup.add(crownHolo);
+
+  const updateArena = (time: number) => {
+    haloRing.rotation.z = time * 0.45;
+    crownHolo.rotation.y = time * 1.4;
+    crownHolo.position.y = 14 + Math.sin(time * 2.2) * 0.9;
+  };
+
+  return { arenaGroup, updateArena };
+}
+
 export function buildKronosWorld(
   scene: THREE.Scene,
   textures: ProceduralTextures,
   terrainMaterial: THREE.MeshStandardMaterial,
-  compactMode = false
+  compactMode = false,
+  includeDistantHorizon = true
 ): WorldData {
   const kronosGroup = new THREE.Group();
   scene.add(kronosGroup);
@@ -332,6 +596,7 @@ export function buildKronosWorld(
   const terrainSize = TERRAIN_MESH_SIZE;
   const segs = compactMode ? 240 : TERRAIN_MESH_SEGS;
   renderedHeightSegs = segs;
+  kronosCachedSegs = segs;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -725,6 +990,7 @@ export function buildKronosWorld(
     const s = Math.sin(rotY);
     addBoxCollider(id + '_L', x - 6 * c, z + 6 * s, 0.95, 0.95, rotY, gy - 1, gy + 9.5, true);
     addBoxCollider(id + '_R', x + 6 * c, z - 6 * s, 0.95, 0.95, rotY, gy - 1, gy + 9.5, true);
+    addBoxCollider(id + '_beam', x, z, 7.6, 1.15, rotY, gy + 8.3, gy + 10.1, true);
   };
   addArchway('spawn_welcome_gate', 0, 34, 0);
   addArchway('south_coast_gate', 0, 114, 0);
@@ -878,10 +1144,12 @@ export function buildKronosWorld(
     worldScene.add(gatePillar, gateStripe);
     addBoxCollider(`citadel_gate_p_${idx}`, gx, -124, 2.35, 2.35, 0, gy - 1, gy + 23.5, true);
   });
+  const gateLintelY = groundHeightAt(0, -124) + 23.5;
   const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(36, 3.4, 5.0), stoneMat);
-  gateLintel.position.set(0, groundHeightAt(0, -124) + 23.5, -124);
+  gateLintel.position.set(0, gateLintelY, -124);
   gateLintel.castShadow = true;
   worldScene.add(gateLintel);
+  addBoxCollider('citadel_gate_lintel', 0, -124, 18.0, 2.5, 0, gateLintelY - 1.7, gateLintelY + 1.7, true);
 
   [
     [-22, -138],
@@ -2578,7 +2846,8 @@ export function buildKronosWorld(
     }
   };
 
-  // Monumental Overgrown Ruined Cyberpunk Metropolis Background Skyline across the northern open sea (beyond Kronos r=1280 coast)
+  // Monumental Overgrown Ruined Cyberpunk Metropolis Background Skyline across the northern open sea (omitted in Combined World where real Ares City stands)
+  if (includeDistantHorizon) {
   const horizonSkylineMat = new THREE.MeshStandardMaterial({
     map: textures.aresRuinedCityAlbedo,
     normalMap: textures.aresRuinedCityNormal,
@@ -2681,6 +2950,68 @@ export function buildKronosWorld(
   if (horizonAmberGeo) {
     worldScene.add(new THREE.Mesh(horizonAmberGeo, horizonAmberMat));
   }
+  }
+
+  let skyArenaUpdater: ((time: number) => void) | null = null;
+  if (includeDistantHorizon) {
+    const builtArena = buildSkyArenaStructure(worldScene, SKY_ARENA_KRONOS_Z, solidColliders, springs);
+    skyArenaUpdater = builtArena.updateArena;
+  }
+
+  // Ambient High-Altitude Cyber Sky Cruisers patrolling above Kronos
+  const skyCruisers: Array<{ group: THREE.Group; cx: number; cz: number; rx: number; rz: number; y: number; speed: number; phase: number }> = [];
+  if (!compactMode) {
+    const cruiserBodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.8 });
+    const cruiserGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.5,
+    });
+    for (let c = 0; c < 4; c++) {
+      const g = new THREE.Group();
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.1, 9.6), cruiserBodyMat);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.32, 2.8), cruiserBodyMat);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.25, 0.55), cruiserGlowMat);
+      strip.position.y = 0.22;
+      g.add(hull, wing, strip);
+      worldScene.add(g);
+      skyCruisers.push({
+        group: g,
+        cx: (c % 2 === 0 ? -1 : 1) * 140,
+        cz: -120 - c * 90,
+        rx: 180 + c * 40,
+        rz: 140 + c * 35,
+        y: 62 + c * 14,
+        speed: 0.16 + c * 0.03,
+        phase: c * 1.57,
+      });
+    }
+  }
+
+  const baseUpdateWorldVisuals = updateWorldVisuals;
+  const wrappedUpdateWorldVisuals = (
+    time: number,
+    dt: number,
+    playerPos?: THREE.Vector3,
+    windStrength?: number,
+    cameraPos?: THREE.Vector3,
+    qualityScale?: number
+  ) => {
+    baseUpdateWorldVisuals(time, dt, playerPos, windStrength, cameraPos, qualityScale);
+    if (skyArenaUpdater) skyArenaUpdater(time);
+    for (let i = 0; i < skyCruisers.length; i++) {
+      const cr = skyCruisers[i];
+      const ang = time * cr.speed + cr.phase;
+      const nx = cr.cx + Math.cos(ang) * cr.rx;
+      const nz = cr.cz + Math.sin(ang) * cr.rz;
+      const tx = -Math.sin(ang) * cr.rx;
+      const tz = Math.cos(ang) * cr.rz;
+      cr.group.position.set(nx, cr.y + Math.sin(time * 1.3 + i) * 1.8, nz);
+      cr.group.rotation.y = Math.atan2(tx, tz);
+    }
+  };
+
+  kronosCachedGrid = heightGrid;
 
   return {
     kronosGroup,
@@ -2703,7 +3034,10 @@ export function buildKronosWorld(
     cyloopObelisks,
     patrolEnemyIds,
     emeraldBeams,
-    updateWorldVisuals,
+    skyArenaCenter: includeDistantHorizon
+      ? { x: 0, y: SKY_ARENA_Y, z: SKY_ARENA_KRONOS_Z, radius: SKY_ARENA_RADIUS }
+      : undefined,
+    updateWorldVisuals: wrappedUpdateWorldVisuals,
   };
 }
 
@@ -2827,6 +3161,7 @@ export function buildAresRuinedCityWorld(
   const terrainSize = TERRAIN_MESH_SIZE;
   const segs = compactMode ? 240 : TERRAIN_MESH_SEGS;
   renderedHeightSegs = segs;
+  aresCachedSegs = segs;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
@@ -2855,6 +3190,7 @@ export function buildAresRuinedCityWorld(
     colors[i * 3 + 2] = tmpColor.b;
   }
   renderedHeightGrid = heightGrid;
+  aresCachedGrid = heightGrid;
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
@@ -3200,7 +3536,8 @@ export function buildAresRuinedCityWorld(
     tower.add(shaftGroup);
     worldScene.add(tower);
 
-    // Solid walkable tower collider
+    // Solid walkable tower + podium colliders
+    addBoxCollider(`${id}_podium`, x, z, w * 0.6, d * 0.6, rotY, gy - 2, gy + podiumH - 0.1, true);
     addBoxCollider(id, x, z, w * 0.52, d * 0.52, rotY, gy - 2, gy + h, true);
 
     // Allow Sonic to wall-run straight up major skyscrapers!
@@ -3260,6 +3597,7 @@ export function buildAresRuinedCityWorld(
     towerGeo.rotateY(i * 0.4);
     towerGeo.translate(tx, ty + th * 0.5 - 2, tz);
     outerSkylineParts.push(towerGeo);
+    addBoxCollider(`outer_skyline_${i}`, tx, tz, tw * 0.52, tw * 0.52, i * 0.4, ty - 4, ty + th - 2, true);
   }
   const mergedOuterTowers = mergeGeometries(outerSkylineParts, false);
   if (mergedOuterTowers) {
@@ -4550,7 +4888,7 @@ export function buildAresRuinedCityWorld(
     for (const k of lostKocos) {
       if (k.rescued) continue;
       k.mesh.rotation.y += dt * 1.3;
-      k.mesh.position.y = aresGroundHeightAt(k.position.x, k.position.z) + 0.18 + Math.sin(time * 3.1 + k.position.x) * 0.2;
+      k.mesh.position.y = aresGroundHeightAt(k.mesh.position.x, k.mesh.position.z) + 0.18 + Math.sin(time * 3.1 + k.mesh.position.x) * 0.2;
     }
 
     for (const ob of cyloopObelisks) {
@@ -4625,6 +4963,353 @@ export function buildAresRuinedCityWorld(
     cyloopObelisks,
     patrolEnemyIds,
     emeraldBeams,
+    updateWorldVisuals,
+  };
+}
+
+// Combined Multiplayer World: Act I Kronos Island + Act II Ares Overgrown Ruined City connected by a Trans-Oceanic Hyper-Bridge
+export function buildCombinedMultiplayerWorld(
+  scene: THREE.Scene,
+  textures: ProceduralTextures,
+  terrainMaterial: THREE.MeshStandardMaterial,
+  compactMode = false
+): WorldData {
+  const combinedGroup = new THREE.Group();
+  scene.add(combinedGroup);
+
+  const kronos = buildKronosWorld(scene, textures, terrainMaterial, compactMode, false);
+  const ares = buildAresRuinedCityWorld(scene, textures, terrainMaterial, compactMode);
+
+  // Move both island groups inside combinedGroup and shift Ares across the northern strait
+  combinedGroup.add(kronos.kronosGroup);
+  combinedGroup.add(ares.kronosGroup);
+  const zOff = ARES_COMBINED_OFFSET_Z;
+  ares.kronosGroup.position.z = zOff;
+
+  // Shift Ares physics & world-space positions by zOff
+  for (const vs of ares.verticalSurfaces) {
+    vs.position.z += zOff;
+  }
+  for (const sc of ares.solidColliders) {
+    sc.z += zOff;
+  }
+  for (const dp of ares.dynamicProps) {
+    combinedGroup.add(dp.mesh);
+    dp.position.z += zOff;
+    dp.homePos.z += zOff;
+    dp.mesh.position.copy(dp.position);
+  }
+  const shiftedRails: GrindRail[] = ares.grindRails.map((r) => {
+    const pts = r.curve.points.map((pt) => new THREE.Vector3(pt.x, pt.y, pt.z + zOff));
+    const curve = new THREE.CatmullRomCurve3(pts);
+    return { id: `ares_${r.id}`, curve, length: r.length };
+  });
+  for (const sp of ares.springs) sp.position.z += zOff;
+  for (const dr of ares.dashRings) dr.position.z += zOff;
+  for (const bp of ares.boostPads) bp.position.z += zOff;
+  for (const col of ares.collectibles) {
+    col.id = `ares_${col.id}`;
+    col.position.z += zOff;
+  }
+  for (const en of ares.enemies) {
+    en.id = `ares_${en.id}`;
+    en.position.z += zOff;
+    en.homePosition.z += zOff;
+  }
+  for (const npc of ares.npcs) {
+    npc.id = `ares_${npc.id}`;
+    npc.position.z += zOff;
+  }
+  for (const p of ares.portals) {
+    p.id = `ares_${p.id}`;
+    p.position.z += zOff;
+    p.rewardPosition.z += zOff;
+  }
+  for (const sg of ares.speedGates) {
+    sg.id = `ares_${sg.id}`;
+    sg.position.z += zOff;
+  }
+  for (const k of ares.lostKocos) {
+    k.id = `ares_${k.id}`;
+    k.position.z += zOff;
+  }
+  for (const ob of ares.cyloopObelisks) {
+    ob.id = `ares_${ob.id}`;
+    ob.position.z += zOff;
+  }
+
+  // Proxy Ares rings into world-space so collection updates Ares instanced mesh cleanly
+  const aresWorldRings: RingInstanceData[] = ares.rings.map((ar) => ({
+    position: new THREE.Vector3(ar.position.x, ar.position.y, ar.position.z + zOff),
+    get collected() {
+      return ar.collected;
+    },
+    set collected(v: boolean) {
+      ar.collected = v;
+    },
+    get respawnTimer() {
+      return ar.respawnTimer;
+    },
+    set respawnTimer(v: number) {
+      ar.respawnTimer = v;
+    },
+    baseY: ar.baseY,
+  }));
+
+  const solidColliders: SolidCollider[] = [...kronos.solidColliders, ...ares.solidColliders];
+  const grindRails: GrindRail[] = [...kronos.grindRails, ...shiftedRails];
+  const springs: SpringPad[] = [...kronos.springs, ...ares.springs];
+  const dashRings: DashRing[] = [...kronos.dashRings, ...ares.dashRings];
+  const boostPads: BoostPad[] = [...kronos.boostPads, ...ares.boostPads];
+
+  // Build Trans-Oceanic Hyper-Bridge connecting Kronos North (z=-870) across the sea to Ares South (z=-1920)
+  const bridgeDeckMat = new THREE.MeshStandardMaterial({
+    map: textures.stoneAlbedo,
+    normalMap: textures.stoneNormal,
+    color: 0x3b495e,
+    roughness: 0.45,
+    metalness: 0.52,
+  });
+  const bridgeTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x06b6d4,
+    emissive: 0x0891b2,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+  const bridgeNeonPink = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xe11d48,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  });
+  const bridgePylonMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.35,
+    metalness: 0.82,
+  });
+
+  const bridgeStartZ = HYPER_BRIDGE_START_Z;
+  const bridgeEndZ = HYPER_BRIDGE_END_Z;
+  const bridgeHalfW = 11.4;
+  const bridgeDeckThickness = 2.4;
+  const bridgeSteps = 48;
+
+  // Single continuous seamless curved bridge deck mesh matching hyperBridgeCurveY(z) 1:1
+  const deckGeo = new THREE.BoxGeometry(bridgeHalfW * 2, bridgeDeckThickness, bridgeStartZ - bridgeEndZ, 4, 1, bridgeSteps);
+  const deckPos = deckGeo.attributes.position;
+  const zCenter = (bridgeStartZ + bridgeEndZ) * 0.5;
+  for (let i = 0; i < deckPos.count; i++) {
+    const localY = deckPos.getY(i);
+    const localZ = deckPos.getZ(i);
+    const worldZ = localZ + zCenter;
+    const curveY = hyperBridgeCurveY(worldZ);
+    // Top face sits exactly at curveY; bottom sits bridgeDeckThickness below
+    const offsetY = localY >= 0 ? curveY : curveY - bridgeDeckThickness;
+    deckPos.setXYZ(i, deckPos.getX(i), offsetY, worldZ);
+  }
+  deckPos.needsUpdate = true;
+  deckGeo.computeVertexNormals();
+  const continuousDeckMesh = new THREE.Mesh(deckGeo, bridgeDeckMat);
+  continuousDeckMesh.receiveShadow = true;
+  combinedGroup.add(continuousDeckMesh);
+
+  // Continuous glowing left/right cyber side curbs along the bridge
+  [-10.9, 10.9].forEach((rx, rIdx) => {
+    const curbGeo = new THREE.BoxGeometry(0.75, 0.9, bridgeStartZ - bridgeEndZ, 1, 1, bridgeSteps);
+    const curbPos = curbGeo.attributes.position;
+    for (let i = 0; i < curbPos.count; i++) {
+      const localY = curbPos.getY(i);
+      const worldZ = curbPos.getZ(i) + zCenter;
+      const curveY = hyperBridgeCurveY(worldZ);
+      curbPos.setXYZ(i, curbPos.getX(i) + rx, curveY + (localY >= 0 ? 0.85 : -0.1), worldZ);
+    }
+    curbPos.needsUpdate = true;
+    curbGeo.computeVertexNormals();
+    combinedGroup.add(new THREE.Mesh(curbGeo, rIdx === 0 ? bridgeTrimMat : bridgeNeonPink));
+  });
+
+  // Side guardrail colliders + pylons + boost pads along exact curve
+  const guardrailSegs = 22;
+  const segLen = (bridgeStartZ - bridgeEndZ) / guardrailSegs;
+  for (let i = 0; i < guardrailSegs; i++) {
+    const tMid = (i + 0.5) / guardrailSegs;
+    const zMid = THREE.MathUtils.lerp(bridgeStartZ, bridgeEndZ, tMid);
+    const yMid = hyperBridgeCurveY(zMid);
+
+    [-11.15, 11.15].forEach((rx, rIdx) => {
+      solidColliders.push({
+        id: `trans_bridge_rail_${i}_${rIdx}`,
+        kind: 'box',
+        x: rx,
+        z: zMid,
+        halfX: 0.48,
+        halfZ: segLen * 0.54,
+        rotY: 0,
+        minY: yMid - 1.5,
+        maxY: yMid + 1.15,
+        walkableTop: false,
+      });
+    });
+
+    // Suspension pylons every 5 segments
+    if (i > 1 && i < guardrailSegs - 1 && i % 5 === 0) {
+      [-12.2, 12.2].forEach((px) => {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(3.2, 68, 4.2), bridgePylonMat);
+        tower.position.set(px, yMid + 16, zMid);
+        combinedGroup.add(tower);
+
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.2, 4.5), bridgeTrimMat);
+        beacon.position.set(px, yMid + 49, zMid);
+        combinedGroup.add(beacon);
+      });
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(27, 2.6, 3.6), bridgePylonMat);
+      crossBeam.position.set(0, yMid + 44, zMid);
+      combinedGroup.add(crossBeam);
+    }
+
+    // Bidirectional Boost Pads along bridge center
+    if (i % 3 === 1) {
+      const isNorth = i % 2 === 1;
+      const bpGroup = new THREE.Group();
+      bpGroup.position.set(isNorth ? -3.5 : 3.5, yMid + 0.08, zMid);
+      bpGroup.rotation.y = isNorth ? Math.PI : 0;
+      const padBase = new THREE.Mesh(
+        new THREE.BoxGeometry(3.4, 0.2, 5.2),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.25 })
+      );
+      const chevron = new THREE.Mesh(
+        new THREE.ConeGeometry(1.15, 2.4, 3),
+        new THREE.MeshStandardMaterial({
+          color: 0x22e8ff,
+          emissive: 0x00d8ff,
+          emissiveIntensity: 2.0,
+        })
+      );
+      chevron.rotation.x = Math.PI / 2;
+      chevron.position.y = 0.2;
+      bpGroup.add(padBase, chevron);
+      combinedGroup.add(bpGroup);
+      boostPads.push({
+        id: `bridge_boost_${i}`,
+        position: new THREE.Vector3(isNorth ? -3.5 : 3.5, yMid + 0.4, zMid),
+        direction: new THREE.Vector3(0, 0.05, isNorth ? -1 : 1).normalize(),
+        speed: 58,
+        mesh: bpGroup,
+        cooldown: 0,
+      });
+    }
+  }
+
+  // Twin Full-Length Bridge Grind Rails + Aerial Dash Rings aligned to hyperBridgeCurveY
+  [-9.2, 9.2].forEach((gx, gIdx) => {
+    const railPts: THREE.Vector3[] = [];
+    for (let s = 0; s <= 18; s++) {
+      const t = s / 18;
+      const z = THREE.MathUtils.lerp(bridgeStartZ, bridgeEndZ, t);
+      const y = hyperBridgeCurveY(z) + 1.35;
+      railPts.push(new THREE.Vector3(gx, y, z));
+    }
+    const railCurve = new THREE.CatmullRomCurve3(railPts);
+    const railGeo = new THREE.TubeGeometry(railCurve, 48, 0.18, 6, false);
+    const railMesh = new THREE.Mesh(railGeo, gIdx === 0 ? bridgeTrimMat : bridgeNeonPink);
+    combinedGroup.add(railMesh);
+    grindRails.push({
+      id: `bridge_rail_${gIdx}`,
+      curve: railCurve,
+      length: railCurve.getLength(),
+    });
+  });
+
+  for (let d = 1; d <= 5; d++) {
+    const t = d / 6;
+    const z = THREE.MathUtils.lerp(bridgeStartZ, bridgeEndZ, t);
+    const y = hyperBridgeCurveY(z) + 6.5;
+    const drMesh = new THREE.Group();
+    drMesh.position.set(0, y, z);
+    const torus = new THREE.Mesh(
+      new THREE.TorusGeometry(2.6, 0.28, 10, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd700,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.8,
+      })
+    );
+    drMesh.add(torus);
+    combinedGroup.add(drMesh);
+    dashRings.push({
+      id: `bridge_dash_${d}`,
+      position: new THREE.Vector3(0, y, z),
+      direction: new THREE.Vector3(0, 0.12, -1).normalize(),
+      speed: 62,
+      mesh: drMesh,
+      cooldown: 0,
+    });
+  }
+
+  // Build Floating Sky Arena ("Небесный Колизей") at 148m directly above Hyper-Bridge center!
+  const combinedSkyArena = buildSkyArenaStructure(
+    combinedGroup,
+    SKY_ARENA_COMBINED_Z,
+    solidColliders,
+    springs
+  );
+
+  const emeraldBeams = new Map<string, THREE.Mesh>(kronos.emeraldBeams);
+  for (const [k, v] of ares.emeraldBeams.entries()) {
+    emeraldBeams.set(`ares_${k}`, v);
+  }
+
+  const _localPlayerPos = new THREE.Vector3();
+  const _localCamPos = new THREE.Vector3();
+
+  const updateWorldVisuals = (
+    time: number,
+    dt: number,
+    playerPos?: THREE.Vector3,
+    windStrength = 1.0,
+    cameraPos?: THREE.Vector3,
+    qualityScale = 1.0
+  ) => {
+    combinedSkyArena.updateArena(time);
+    kronos.updateWorldVisuals(time, dt, playerPos, windStrength, cameraPos, qualityScale);
+    if (playerPos) {
+      _localPlayerPos.set(playerPos.x, playerPos.y, playerPos.z - zOff);
+    }
+    if (cameraPos) {
+      _localCamPos.set(cameraPos.x, cameraPos.y, cameraPos.z - zOff);
+    }
+    ares.updateWorldVisuals(
+      time,
+      dt,
+      playerPos ? _localPlayerPos : undefined,
+      windStrength,
+      cameraPos ? _localCamPos : undefined,
+      qualityScale
+    );
+  };
+
+  return {
+    kronosGroup: combinedGroup,
+    verticalSurfaces: [...kronos.verticalSurfaces, ...ares.verticalSurfaces],
+    solidColliders,
+    dynamicProps: [...kronos.dynamicProps, ...ares.dynamicProps],
+    grindRails,
+    springs,
+    dashRings,
+    boostPads,
+    collectibles: [...kronos.collectibles, ...ares.collectibles],
+    enemies: [...kronos.enemies, ...ares.enemies],
+    npcs: [...kronos.npcs, ...ares.npcs],
+    portals: [...kronos.portals, ...ares.portals],
+    rings: [...kronos.rings, ...aresWorldRings],
+    ringInstancedMesh: kronos.ringInstancedMesh,
+    floatingMonoliths: [...kronos.floatingMonoliths, ...ares.floatingMonoliths],
+    speedGates: [...kronos.speedGates, ...ares.speedGates],
+    lostKocos: [...kronos.lostKocos, ...ares.lostKocos],
+    cyloopObelisks: [...kronos.cyloopObelisks, ...ares.cyloopObelisks],
+    patrolEnemyIds: [...kronos.patrolEnemyIds, ...ares.patrolEnemyIds.map((id) => `ares_${id}`)],
+    emeraldBeams,
+    skyArenaCenter: { x: 0, y: SKY_ARENA_Y, z: SKY_ARENA_COMBINED_Z, radius: SKY_ARENA_RADIUS },
     updateWorldVisuals,
   };
 }

@@ -1,12 +1,13 @@
 import React, { useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crosshair, Disc, Sparkles, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crosshair, Disc, Shield, Sparkles, Zap } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
+import { getCharacterAbilityMeta } from '../game/characters';
 
 interface MobileControlsProps {
   hud: HudSnapshot;
   onAnalogMove: (x: number, y: number) => void;
   onButtonState: (
-    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super',
+    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super' | 'ability',
     pressed: boolean
   ) => void;
   onCameraSwipe: (dx: number, dy: number) => void;
@@ -111,8 +112,10 @@ export function MobileControls({
     }
   };
 
+  const abilityMeta = getCharacterAbilityMeta(hud.characterId);
+
   const bindActionTouch = (
-    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super'
+    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super' | 'ability'
   ) => ({
     onTouchStart: (e: React.TouchEvent) => {
       e.stopPropagation();
@@ -199,7 +202,7 @@ export function MobileControls({
         )}
 
         {/* Arc Layout of Core Cyber-Medallion Action Buttons (>= 48px hitboxes) */}
-        <div className="relative w-48 h-44">
+        <div className="relative w-56 h-48">
           {/* Cyloop (Top-Center-Right) */}
           <button
             type="button"
@@ -220,7 +223,7 @@ export function MobileControls({
             type="button"
             {...bindActionTouch('attack')}
             aria-label="Атака"
-            className={`absolute top-11 left-0 w-14 h-14 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute top-9 left-2 w-14 h-14 rounded-full border flex flex-col items-center justify-center transition-all ${
               hud.hasHomingTarget
                 ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-white shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_0_20px_rgba(251,191,36,0.75)] scale-105'
                 : activeBtns.attack
@@ -230,6 +233,27 @@ export function MobileControls({
           >
             <Crosshair className="w-4 h-4" />
             <span className="text-[8px] font-bold tracking-wider mt-0.5">УДАР</span>
+          </button>
+
+          {/* Unique Character Skill / Parry [Q] (Bottom-Left of cluster) */}
+          <button
+            type="button"
+            {...bindActionTouch('ability')}
+            aria-label={hud.abilityLabel}
+            className={`absolute bottom-2 left-2 w-13 h-13 rounded-full border flex flex-col items-center justify-center transition-all ${
+              hud.parryActive || hud.abilityActive
+                ? 'bg-gradient-to-b from-rose-400 to-rose-600 text-white border-white scale-95 shadow-[0_0_22px_rgba(244,63,94,0.8)]'
+                : hud.abilityCooldown > 0.05
+                ? 'bg-slate-900/90 text-slate-400 border-white/20 opacity-80'
+                : activeBtns.ability
+                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-white scale-90'
+                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-amber-200 border-amber-400/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_16px_rgba(0,0,0,0.6)]'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span className="text-[8px] font-bold tracking-wider mt-0.5">
+              {hud.abilityCooldown > 0.05 ? `${hud.abilityCooldown.toFixed(1)}с` : abilityMeta.shortLabel}
+            </span>
           </button>
 
           {/* Stomp (shown in air) */}
@@ -245,12 +269,12 @@ export function MobileControls({
             </button>
           ) : null}
 
-          {/* Boost / Air Boost (Bottom-Left of cluster) */}
+          {/* Boost / Air Boost (Bottom-Center) */}
           <button
             type="button"
             {...bindActionTouch('boost')}
             aria-label="Рывок"
-            className={`absolute bottom-1 left-12 w-15 h-15 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-1 right-18 w-15 h-15 rounded-full border flex flex-col items-center justify-center transition-all ${
               activeBtns.boost || hud.isBoosting
                 ? 'bg-gradient-to-b from-cyan-300 to-sky-500 text-slate-950 border-white scale-90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_0_22px_rgba(34,211,238,0.8)]'
                 : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-cyan-300 border-cyan-400/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_18px_rgba(0,0,0,0.65)]'

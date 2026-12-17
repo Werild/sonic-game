@@ -3,6 +3,7 @@ import {
   EnemyEntity,
   GrindRail,
   MovementState,
+  PlayableCharacterId,
   SolidCollider,
   VerticalSurface,
 } from './types';
@@ -23,6 +24,7 @@ export interface InputState {
   attackPressed: boolean;
   cyloopHeld: boolean;
   stompPressed: boolean;
+  abilityPressed: boolean;
   superPressed: boolean;
   interactPressed: boolean;
 }
@@ -73,8 +75,18 @@ export class CharacterPhysics {
   public canAirBoost = true;
   public airBoostCooldown = 0;
 
-  // Super Form
+  // Super Form & Unique Character Abilities
   public isSuperForm = false;
+  public characterId: PlayableCharacterId = 'sonic';
+  public abilityStamina = 100;
+  public readonly abilityMaxStamina = 100;
+  public abilityFatigued = false;
+  public abilityActive = false;
+  public parryTimer = 0;
+  public abilityCooldown = 0;
+  public abilityBurstTimer = 0;
+  public blazeDoubleJumpAvailable = true;
+  public dropDashCharged = false;
 
   // Wall Running (Vertical Surface)
   public activeWall: VerticalSurface | null = null;
@@ -158,6 +170,14 @@ export class CharacterPhysics {
     this.isSkidding = false;
     this.justLandedImpact = 0;
     this.cyloopPoints.length = 0;
+    this.abilityStamina = 100;
+    this.abilityFatigued = false;
+    this.abilityActive = false;
+    this.parryTimer = 0;
+    this.abilityCooldown = 0;
+    this.abilityBurstTimer = 0;
+    this.blazeDoubleJumpAvailable = true;
+    this.dropDashCharged = false;
   }
 
   public triggerSpringLaunch(impulse: THREE.Vector3, springPos: THREE.Vector3): void {
@@ -208,6 +228,9 @@ export class CharacterPhysics {
     if (this.railCooldown > 0) this.railCooldown -= safeDt;
     if (this.airBoostCooldown > 0) this.airBoostCooldown -= safeDt;
     if (this.springTimer > 0) this.springTimer -= safeDt;
+    if (this.parryTimer > 0) this.parryTimer = Math.max(0, this.parryTimer - safeDt);
+    if (this.abilityCooldown > 0) this.abilityCooldown = Math.max(0, this.abilityCooldown - safeDt);
+    if (this.abilityBurstTimer > 0) this.abilityBurstTimer = Math.max(0, this.abilityBurstTimer - safeDt);
 
     if (input.jumpPressed) this.jumpBufferTimer = 0.14;
     else if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= safeDt;
@@ -215,6 +238,13 @@ export class CharacterPhysics {
     if (this.grounded) {
       this.coyoteTimer = 0.14;
       this.canAirBoost = true;
+      this.blazeDoubleJumpAvailable = true;
+      this.abilityActive = false;
+      const regenRate = this.abilityFatigued ? 18 : 36;
+      this.abilityStamina = Math.min(this.abilityMaxStamina, this.abilityStamina + regenRate * safeDt);
+      if (this.abilityFatigued && this.abilityStamina >= 25) {
+        this.abilityFatigued = false;
+      }
     } else if (this.coyoteTimer > 0) {
       this.coyoteTimer -= safeDt;
     }
@@ -429,44 +459,145 @@ export class CharacterPhysics {
       this.velocity.x = _horizVel.x;
       this.velocity.z = _horizVel.z;
     } else {
-      // Airborne Physics + Air Boost
+      // Airborne Physics, Air Boost & Character-Unique Aerial Abilities
+      let usingAirAbility = false;
       if (this.airBoostTimer > 0) {
         this.airBoostTimer -= safeDt;
         this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 0.6, 8, safeDt);
         if (this.airBoostTimer <= 0) {
           this.isBoosting = false;
         }
-      } else {
-        if (input.stompPressed) {
-          this.velocity.x *= 0.2;
-          this.velocity.z *= 0.2;
-          this.velocity.y = this.isSuperForm ? -62 : -48;
-        } else if (this.isSuperForm && input.jumpHeld) {
-          // Super Sonic True 3D Flight Levitation (Ascend smoothly towards Titan's upper body)
-          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 24, 10, safeDt);
-        } else if (this.isSuperForm) {
-          // Gentle floating hover in Super Form
-          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -2.0, 5, safeDt);
+      } else if (input.stompPressed) {
+        this.abilityActive = false;
+        this.dropDashCharged = false;
+        this.velocity.x *= 0.2;
+        this.velocity.z *= 0.2;
+        this.velocity.y = this.isSuperForm ? -62 : this.characterId === 'knuckles' ? -56 : -48;
+      } else if (this.isSuperForm && input.jumpHeld) {
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 24, 10, safeDt);
+      } else if (this.isSuperForm) {
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -2.0, 5, safeDt);
+      } else if (!this.inWater && !this.abilityFatigued) {
+        if (
+          this.characterId === 'tails' &&
+          input.jumpHeld &&
+          this.coyoteTimer <= 0 &&
+          this.velocity.y < 14 &&
+          this.abilityStamina > 0
+        ) {
+          // Tails: Propeller Flight with Stamina & Fatigue
+          usingAirAbility = true;
+          this.abilityActive = true;
+          const drain = 28 * safeDt;
+          this.abilityStamina = Math.max(0, this.abilityStamina - drain);
+          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 8.8, 9, safeDt);
+          if (this.abilityStamina <= 0.1) {
+            this.abilityFatigued = true;
+            this.abilityActive = false;
+          }
+        } else if (
+          this.characterId === 'knuckles' &&
+          input.jumpHeld &&
+          this.coyoteTimer <= 0 &&
+          this.velocity.y < 3.5 &&
+          this.abilityStamina > 0
+        ) {
+          // Knuckles: High-speed Horizontal Glide
+          usingAirAbility = true;
+          this.abilityActive = true;
+          this.abilityStamina = Math.max(0, this.abilityStamina - 10 * safeDt);
+          this.velocity.y = Math.max(this.velocity.y - 8 * safeDt, -2.35);
+          const glideDirX = hasMoveInput ? _wishDir.x : Math.sin(this.facingYaw);
+          const glideDirZ = hasMoveInput ? _wishDir.z : Math.cos(this.facingYaw);
+          const glideSpeed = this.isBoosting ? 42 : 30;
+          this.velocity.x = THREE.MathUtils.damp(this.velocity.x, glideDirX * glideSpeed, 7, safeDt);
+          this.velocity.z = THREE.MathUtils.damp(this.velocity.z, glideDirZ * glideSpeed, 7, safeDt);
+          if (this.abilityStamina <= 0.1) {
+            this.abilityFatigued = true;
+            this.abilityActive = false;
+          }
+        } else if (
+          (this.characterId === 'sage' || this.characterId === 'silver' || this.characterId === 'shadow') &&
+          input.jumpHeld &&
+          this.coyoteTimer <= 0 &&
+          this.velocity.y < 4.5 &&
+          this.abilityStamina > 0
+        ) {
+          // Sage / Silver Telekinetic Levitation & Shadow Air-Shoe Hover
+          usingAirAbility = true;
+          this.abilityActive = true;
+          const drainRate = this.characterId === 'shadow' ? 23 : 19;
+          const targetVy = this.characterId === 'silver' ? 4.2 : this.characterId === 'sage' ? 3.2 : 0.8;
+          this.abilityStamina = Math.max(0, this.abilityStamina - drainRate * safeDt);
+          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, targetVy, 10, safeDt);
+          if (this.abilityStamina <= 0.1) {
+            this.abilityFatigued = true;
+            this.abilityActive = false;
+          }
+        } else if (
+          this.characterId === 'blaze' &&
+          input.jumpPressed &&
+          this.coyoteTimer <= 0 &&
+          this.blazeDoubleJumpAvailable &&
+          this.abilityStamina >= 22
+        ) {
+          // Blaze: Axle Tornado Flame Double-Jump
+          this.blazeDoubleJumpAvailable = false;
+          this.abilityStamina = Math.max(0, this.abilityStamina - 24);
+          this.abilityBurstTimer = 0.45;
+          this.velocity.y = 20.5;
+          soundEngine.playJump(true);
+          if (this.abilityStamina <= 0.1) {
+            this.abilityFatigued = true;
+          }
+        } else if (
+          this.characterId === 'sonic' &&
+          input.jumpHeld &&
+          this.coyoteTimer <= 0 &&
+          this.velocity.y < 1.5 &&
+          this.abilityStamina > 0
+        ) {
+          // Sonic: Mid-Air Drop-Dash Charge (launches forward upon landing!)
+          usingAirAbility = true;
+          this.abilityActive = true;
+          this.dropDashCharged = true;
+          this.abilityStamina = Math.max(0, this.abilityStamina - 10 * safeDt);
+          this.velocity.y -= this.GRAVITY * safeDt;
         } else {
           this.velocity.y -= this.GRAVITY * safeDt;
         }
+      } else {
+        this.velocity.y -= this.GRAVITY * safeDt;
+      }
 
-        if (hasMoveInput) {
-          _horizVel.set(this.velocity.x, 0, this.velocity.z);
-          const airSpd = _horizVel.length();
-          const airMax = this.isSuperForm
-            ? this.isBoosting
-              ? this.SUPER_BOOST_SPEED
-              : 38
-            : Math.max(airSpd, 24);
-          const airAccel = this.isSuperForm ? (this.isBoosting ? 52 : 36) : 28;
-          _horizVel.addScaledVector(_wishDir, airAccel * safeDt);
-          if (_horizVel.length() > airMax) {
-            _horizVel.setLength(airMax);
+      if (!usingAirAbility) {
+        this.abilityActive = false;
+        if (!input.jumpHeld) this.dropDashCharged = false;
+        if (!this.inWater && this.abilityStamina < this.abilityMaxStamina) {
+          this.abilityStamina = Math.min(this.abilityMaxStamina, this.abilityStamina + 8 * safeDt);
+          if (this.abilityFatigued && this.abilityStamina >= 25) {
+            this.abilityFatigued = false;
           }
-          this.velocity.x = _horizVel.x;
-          this.velocity.z = _horizVel.z;
         }
+      }
+
+      if (hasMoveInput && this.airBoostTimer <= 0) {
+        _horizVel.set(this.velocity.x, 0, this.velocity.z);
+        const airSpd = _horizVel.length();
+        const airMax = this.isSuperForm
+          ? this.isBoosting
+            ? this.SUPER_BOOST_SPEED
+            : 38
+          : usingAirAbility && this.characterId === 'tails'
+          ? 24
+          : Math.max(airSpd, 24);
+        const airAccel = this.isSuperForm ? (this.isBoosting ? 52 : 36) : usingAirAbility ? 34 : 28;
+        _horizVel.addScaledVector(_wishDir, airAccel * safeDt);
+        if (_horizVel.length() > airMax) {
+          _horizVel.setLength(airMax);
+        }
+        this.velocity.x = _horizVel.x;
+        this.velocity.z = _horizVel.z;
       }
       this.bankAngle = THREE.MathUtils.damp(this.bankAngle, 0, 8, safeDt);
     }
@@ -574,7 +705,7 @@ export class CharacterPhysics {
     const wasGrounded = this.grounded && !jumpedThisFrame;
     const prevY = this.position.y;
     const disp = this.velocity.length() * safeDt;
-    const subSteps = Math.min(8, Math.max(1, Math.ceil(disp / 0.45)));
+    const subSteps = Math.min(10, Math.max(1, Math.ceil(disp / 0.35)));
     const subDt = safeDt / subSteps;
 
     let attachedWall = false;
@@ -587,8 +718,8 @@ export class CharacterPhysics {
         this.velocity.x = 0;
       }
 
-      if (this.isSuperForm && this.position.y > 62) {
-        this.position.y = 62;
+      if (this.isSuperForm && this.position.y > 240) {
+        this.position.y = 240;
         this.velocity.y = Math.min(0, this.velocity.y);
       }
 
@@ -668,6 +799,20 @@ export class CharacterPhysics {
       return;
     }
 
+    // Sonic Drop-Dash release on landing
+    if (!wasGrounded && this.grounded && this.dropDashCharged && this.characterId === 'sonic') {
+      this.dropDashCharged = false;
+      this.abilityBurstTimer = 0.35;
+      const fwdX = Math.sin(this.facingYaw);
+      const fwdZ = Math.cos(this.facingYaw);
+      this.velocity.x = fwdX * 45;
+      this.velocity.z = fwdZ * 45;
+      this.isBoosting = true;
+      soundEngine.playBoost(false);
+    } else if (this.grounded) {
+      this.dropDashCharged = false;
+    }
+
     // Final safety clamp against terrain penetration on sharp concave bends (never cancel jump/spring)
     if (!jumpedThisFrame && this.springTimer <= 0 && !this.inWater && (this.grounded || !this.isCyberSpace)) {
       const finalFloorY = this.sampleGroundHeight(this.position.x, this.position.z, this.position.y, prevY);
@@ -734,97 +879,99 @@ export class CharacterPhysics {
     this.orientation.slerp(_targetQuat, 1 - Math.exp(-16 * dt));
   }
 
-  // ---- SOLID WORLD COLLIDER RESOLUTION ----
+  // ---- SOLID WORLD COLLIDER RESOLUTION (2-Pass Anti-Tunneling) ----
   private resolveSolidColliders(colliders: SolidCollider[]): number | null {
-    const playerRadius = 0.46;
+    const playerRadius = 0.48;
     const playerHeight = 1.65;
     let bestTop: number | null = null;
 
-    for (let i = 0; i < colliders.length; i++) {
-      const c = colliders[i];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
 
-      if (c.kind === 'cylinder' && c.radius !== undefined) {
-        const dx = this.position.x - c.x;
-        const dz = this.position.z - c.z;
-        const distSq = dx * dx + dz * dz;
-        const minDist = c.radius + playerRadius;
+        if (c.kind === 'cylinder' && c.radius !== undefined) {
+          const dx = this.position.x - c.x;
+          const dz = this.position.z - c.z;
+          const distSq = dx * dx + dz * dz;
+          const minDist = c.radius + playerRadius;
 
-        if (c.walkableTop && distSq <= c.radius * c.radius + 0.35 && this.position.y >= c.maxY - 0.7) {
-          bestTop = bestTop === null ? c.maxY : Math.max(bestTop, c.maxY);
-        }
-
-        if (this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
-          if (distSq < minDist * minDist && distSq > 0.00001) {
-            const dist = Math.sqrt(distSq);
-            const nx = dx / dist;
-            const nz = dz / dist;
-            const push = minDist - dist;
-            this.position.x += nx * push;
-            this.position.z += nz * push;
-            const vn = this.velocity.x * nx + this.velocity.z * nz;
-            if (vn < 0) {
-              this.velocity.x -= nx * vn;
-              this.velocity.z -= nz * vn;
-            }
+          if (c.walkableTop && distSq <= c.radius * c.radius + 0.35 && this.position.y >= c.maxY - 0.7) {
+            bestTop = bestTop === null ? c.maxY : Math.max(bestTop, c.maxY);
           }
-        }
-      } else if (c.kind === 'box' && c.halfX !== undefined && c.halfZ !== undefined) {
-        const rot = c.rotY || 0;
-        const cos = Math.cos(-rot);
-        const sin = Math.sin(-rot);
-        const dx = this.position.x - c.x;
-        const dz = this.position.z - c.z;
-        const lx = dx * cos - dz * sin;
-        const lz = dx * sin + dz * cos;
 
-        if (
-          c.walkableTop &&
-          Math.abs(lx) <= c.halfX + 0.28 &&
-          Math.abs(lz) <= c.halfZ + 0.28 &&
-          this.position.y >= c.maxY - 0.75
-        ) {
-          bestTop = bestTop === null ? c.maxY : Math.max(bestTop, c.maxY);
-        }
-
-        if (this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
-          const clx = THREE.MathUtils.clamp(lx, -c.halfX, c.halfX);
-          const clz = THREE.MathUtils.clamp(lz, -c.halfZ, c.halfZ);
-          const ox = lx - clx;
-          const oz = lz - clz;
-          const distSq = ox * ox + oz * oz;
-
-          if (distSq < playerRadius * playerRadius) {
-            let lnx = 0;
-            let lnz = 0;
-            let push = 0;
-            if (distSq > 0.00001) {
+          if (this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
+            if (distSq < minDist * minDist && distSq > 0.00001) {
               const dist = Math.sqrt(distSq);
-              lnx = ox / dist;
-              lnz = oz / dist;
-              push = playerRadius - dist;
-            } else {
-              // Inside box: push out along shallowest axis
-              const px = c.halfX - Math.abs(lx);
-              const pz = c.halfZ - Math.abs(lz);
-              if (px < pz) {
-                lnx = lx >= 0 ? 1 : -1;
-                push = px + playerRadius;
-              } else {
-                lnz = lz >= 0 ? 1 : -1;
-                push = pz + playerRadius;
+              const nx = dx / dist;
+              const nz = dz / dist;
+              const push = minDist - dist;
+              this.position.x += nx * push;
+              this.position.z += nz * push;
+              const vn = this.velocity.x * nx + this.velocity.z * nz;
+              if (vn < 0) {
+                this.velocity.x -= nx * vn;
+                this.velocity.z -= nz * vn;
               }
             }
+          }
+        } else if (c.kind === 'box' && c.halfX !== undefined && c.halfZ !== undefined) {
+          // Correct Three.js Y-rotation inverse transform: world->local uses +rot with (dx*cos - dz*sin, dx*sin + dz*cos)
+          const rot = c.rotY || 0;
+          const cos = Math.cos(rot);
+          const sin = Math.sin(rot);
+          const dx = this.position.x - c.x;
+          const dz = this.position.z - c.z;
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
 
-            const wCos = Math.cos(rot);
-            const wSin = Math.sin(rot);
-            const wx = lnx * wCos - lnz * wSin;
-            const wz = lnx * wSin + lnz * wCos;
-            this.position.x += wx * push;
-            this.position.z += wz * push;
-            const vn = this.velocity.x * wx + this.velocity.z * wz;
-            if (vn < 0) {
-              this.velocity.x -= wx * vn;
-              this.velocity.z -= wz * vn;
+          if (
+            c.walkableTop &&
+            Math.abs(lx) <= c.halfX + 0.28 &&
+            Math.abs(lz) <= c.halfZ + 0.28 &&
+            this.position.y >= c.maxY - 0.75
+          ) {
+            bestTop = bestTop === null ? c.maxY : Math.max(bestTop, c.maxY);
+          }
+
+          if (this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
+            const clx = THREE.MathUtils.clamp(lx, -c.halfX, c.halfX);
+            const clz = THREE.MathUtils.clamp(lz, -c.halfZ, c.halfZ);
+            const ox = lx - clx;
+            const oz = lz - clz;
+            const distSq = ox * ox + oz * oz;
+
+            if (distSq < playerRadius * playerRadius) {
+              let lnx = 0;
+              let lnz = 0;
+              let push = 0;
+              if (distSq > 0.00001) {
+                const dist = Math.sqrt(distSq);
+                lnx = ox / dist;
+                lnz = oz / dist;
+                push = playerRadius - dist;
+              } else {
+                // Inside box: push out along shallowest axis
+                const px = c.halfX - Math.abs(lx);
+                const pz = c.halfZ - Math.abs(lz);
+                if (px < pz) {
+                  lnx = lx >= 0 ? 1 : -1;
+                  push = px + playerRadius;
+                } else {
+                  lnz = lz >= 0 ? 1 : -1;
+                  push = pz + playerRadius;
+                }
+              }
+
+              // Local -> World vector rotation under Three.js rotation.y = rot
+              const wx = lnx * cos + lnz * sin;
+              const wz = -lnx * sin + lnz * cos;
+              this.position.x += wx * push;
+              this.position.z += wz * push;
+              const vn = this.velocity.x * wx + this.velocity.z * wz;
+              if (vn < 0) {
+                this.velocity.x -= wx * vn;
+                this.velocity.z -= wz * vn;
+              }
             }
           }
         }
@@ -977,8 +1124,8 @@ export class CharacterPhysics {
         }
       } else if (s.kind === 'box_wall' && s.halfSize) {
         const rot = s.rotationY || 0;
-        const cos = Math.cos(-rot);
-        const sin = Math.sin(-rot);
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
         const dx = this.position.x - s.position.x;
         const dz = this.position.z - s.position.z;
         const lx = dx * cos - dz * sin;
@@ -992,14 +1139,21 @@ export class CharacterPhysics {
           if (onFrontBack || onLeftRight) {
             let lnx = 0;
             let lnz = 0;
-            if (onFrontBack) lnz = lz >= 0 ? 1 : -1;
-            else lnx = lx >= 0 ? 1 : -1;
+            let snappedLx = lx;
+            let snappedLz = lz;
+            if (onFrontBack) {
+              lnz = lz >= 0 ? 1 : -1;
+              snappedLz = lnz * (s.halfSize.z + 0.54);
+            } else {
+              lnx = lx >= 0 ? 1 : -1;
+              snappedLx = lnx * (s.halfSize.x + 0.54);
+            }
 
-            const wCos = Math.cos(rot);
-            const wSin = Math.sin(rot);
-            this.wallNormal.set(lnx * wCos - lnz * wSin, 0, lnx * wSin + lnz * wCos).normalize();
+            this.wallNormal.set(lnx * cos + lnz * sin, 0, -lnx * sin + lnz * cos).normalize();
             const approachDot = (this.velocity.x * -this.wallNormal.x + this.velocity.z * -this.wallNormal.z) / (horizSpeed || 1);
             if ((approachDot > 0.45 && hasMoveInput) || this.isBoosting) {
+              this.position.x = s.position.x + snappedLx * cos + snappedLz * sin;
+              this.position.z = s.position.z - snappedLx * sin + snappedLz * cos;
               this.activeWall = s;
               this.wallClimbVel = Math.max(horizSpeed * 0.92, 22);
               this.wallLatVel = 0;
@@ -1131,17 +1285,27 @@ export class CharacterPhysics {
       this.position.z = s.position.z + this.wallNormal.z * (s.radius + 0.55);
     } else if (s.kind === 'box_wall' && s.halfSize) {
       const rot = s.rotationY || 0;
-      const cos = Math.cos(-rot);
-      const sin = Math.sin(-rot);
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
       const dx = this.position.x - s.position.x;
       const dz = this.position.z - s.position.z;
-      const lx = dx * cos - dz * sin;
-      const lz = dx * sin + dz * cos;
+      let lx = dx * cos - dz * sin;
+      let lz = dx * sin + dz * cos;
       if (Math.abs(lx) > s.halfSize.x + 1.2 && Math.abs(lz) > s.halfSize.z + 1.2) {
         this.activeWall = null;
         this.wallDetachCooldown = 0.22;
         return;
       }
+      // Keep player strictly outside the wall face so they never clip inside skyscrapers
+      const localNx = this.wallNormal.x * cos - this.wallNormal.z * sin;
+      const localNz = this.wallNormal.x * sin + this.wallNormal.z * cos;
+      if (Math.abs(localNx) > Math.abs(localNz)) {
+        lx = Math.sign(localNx || 1) * (s.halfSize.x + 0.54);
+      } else {
+        lz = Math.sign(localNz || 1) * (s.halfSize.z + 0.54);
+      }
+      this.position.x = s.position.x + lx * cos + lz * sin;
+      this.position.z = s.position.z - lx * sin + lz * cos;
     }
 
     const wallTop = s.position.y + (s.height || 14);
@@ -1196,8 +1360,8 @@ export class CharacterPhysics {
         }
       } else if (s.kind === 'box_wall' && s.halfSize && s.height) {
         const rot = s.rotationY || 0;
-        const cos = Math.cos(-rot);
-        const sin = Math.sin(-rot);
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
         const dx = x - s.position.x;
         const dz = z - s.position.z;
         const lx = dx * cos - dz * sin;

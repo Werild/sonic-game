@@ -1,23 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CharacterCustomization,
   CutsceneSnapshot,
   CyberClearResult,
   DialogueEntry,
   GameScreen,
   GraphicsQuality,
   HudSnapshot,
+  PlayableCharacterId,
   SavedProgress,
   WeatherType,
 } from './game/types';
 import { StarfallGameEngine, STORY_CHAPTERS } from './game/engine';
+import { createDefaultCustomization } from './game/characters';
 import { CYBER_STAGES } from './game/cyberspace';
 import { soundEngine } from './game/audio';
 import { TitleOverlay } from './components/TitleOverlay';
+import { MultiplayerLobbyOverlay } from './components/MultiplayerLobbyOverlay';
 import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
-import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane } from 'lucide-react';
+import { WorldMapModal } from './components/WorldMapModal';
+import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut } from 'lucide-react';
 
 const SAVE_KEY = 'starfall_frontiers_save_v1';
+const CUSTOM_SAVE_KEY = 'starfall_mp_custom_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
@@ -64,9 +70,50 @@ const INITIAL_HUD: HudSnapshot = {
   isInWater: false,
   waterBreath: 10,
   maxWaterBreath: 10,
+  minimapMarkers: [],
+  worldEvents: [],
+  skyBrawl: {
+    active: false,
+    mode: 'pvp',
+    roundTimeLeft: 180,
+    selfHp: 100,
+    selfMaxHp: 100,
+    kills: 0,
+    deaths: 0,
+    botsRemaining: 0,
+    leaderboard: [],
+    lastKoText: null,
+  },
+  cyberRace: {
+    status: 'idle',
+    stageId: 'portal_1_1',
+    stageCode: '1-1',
+    stageTitle: 'Green Hill · 3D',
+    hostId: null,
+    countdown: 0,
+    participants: [],
+  },
   cyberStage: null,
   boostIntensity: 0,
   sageComm: null,
+  characterId: 'sonic',
+  abilityStamina: 100,
+  abilityMaxStamina: 100,
+  abilityFatigued: false,
+  abilityActive: false,
+  parryActive: false,
+  abilityCooldown: 0,
+  abilityLabel: 'Звуковая Волна [Q]',
+  abilityHint: 'Пробел в воздухе: Drop-Dash',
+  multiplayer: {
+    active: false,
+    connected: false,
+    roomId: 'OPEN-WORLD-1',
+    selfId: null,
+    characterId: 'sonic',
+    players: [],
+    chat: [],
+  },
 };
 
 const INITIAL_CUTSCENE: CutsceneSnapshot = {
@@ -97,14 +144,47 @@ function loadSave(): SavedProgress | null {
   }
 }
 
+interface SavedMpProfile {
+  characterId: PlayableCharacterId;
+  custom: CharacterCustomization;
+  roomId: string;
+}
+
+function loadMpProfile(): SavedMpProfile {
+  try {
+    const raw = localStorage.getItem(CUSTOM_SAVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedMpProfile>;
+      const charId = parsed.characterId || 'sonic';
+      return {
+        characterId: charId,
+        custom: { ...createDefaultCustomization(charId, 'Игрок'), ...(parsed.custom || {}) },
+        roomId: parsed.roomId || 'OPEN-WORLD-1',
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    characterId: 'sonic',
+    custom: createDefaultCustomization('sonic', 'Игрок'),
+    roomId: 'OPEN-WORLD-1',
+  };
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StarfallGameEngine | null>(null);
 
   const initialSave = useRef<SavedProgress | null>(loadSave());
+  const initialMp = useRef<SavedMpProfile>(loadMpProfile());
   const isTouchInitially = useRef<boolean>(detectTouchDevice());
 
   const [screen, setScreen] = useState<GameScreen>('title');
+  const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
+  const [mpCustom, setMpCustom] = useState<CharacterCustomization>(initialMp.current.custom);
+  const [mpRoomId, setMpRoomId] = useState<string>(initialMp.current.roomId);
+  const [mpLobbyInSession, setMpLobbyInSession] = useState<boolean>(false);
   const [touchMode, setTouchMode] = useState<boolean>(isTouchInitially.current);
   const [quality, setQuality] = useState<GraphicsQuality>(
     initialSave.current?.quality ?? (isTouchInitially.current ? 'performance' : 'high')
@@ -116,6 +196,7 @@ export default function App() {
   const [dialogue, setDialogue] = useState<DialogueEntry[] | null>(null);
   const [dialogueIdx, setDialogueIdx] = useState(0);
   const [cyberClearResult, setCyberClearResult] = useState<CyberClearResult | null>(null);
+  const [worldMapOpen, setWorldMapOpen] = useState<boolean>(false);
   const [contextLost, setContextLost] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -145,6 +226,11 @@ export default function App() {
       },
       onCyberStageClear: (result) => {
         setCyberClearResult(result);
+      },
+      onCyberRaceLaunch: () => {
+        setCyberClearResult(null);
+        setDialogue(null);
+        setScreen('playing');
       },
       onCutsceneUpdate: (snap) => {
         setCutscene(snap);
@@ -206,14 +292,48 @@ export default function App() {
   }, [screen, quality, muted]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(
+        CUSTOM_SAVE_KEY,
+        JSON.stringify({ characterId: mpCharacterId, custom: mpCustom, roomId: mpRoomId })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [mpCharacterId, mpCustom, mpRoomId]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'KeyM') {
+        if (screen === 'playing' && !dialogue && !cyberClearResult) {
+          setWorldMapOpen((v) => !v);
+          return;
+        }
+      }
       if (screen === 'cutscene' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
         e.preventDefault();
         engineRef.current?.skipIntroCutscene();
         return;
       }
       if (e.code === 'Escape') {
+        if (worldMapOpen) {
+          setWorldMapOpen(false);
+          return;
+        }
         if (cyberClearResult) return;
+        if (screen === 'multiplayer_lobby') {
+          engineRef.current?.setCharacterPreviewMode(false);
+          if (mpLobbyInSession) {
+            setScreen('playing');
+            engineRef.current?.setPaused(false, false);
+          } else {
+            setScreen('title');
+            engineRef.current?.setPaused(true, true);
+          }
+          return;
+        }
         if (dialogue) {
           setDialogue(null);
           engineRef.current?.setPaused(false, false);
@@ -228,7 +348,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, dialogue, cyberClearResult]);
+  }, [screen, dialogue, cyberClearResult, mpLobbyInSession, worldMapOpen]);
 
   const handleChangeQuality = (q: GraphicsQuality) => {
     setQuality(q);
@@ -246,6 +366,7 @@ export default function App() {
     soundEngine.init();
     setCyberClearResult(null);
     setDialogue(null);
+    engineRef.current?.exitMultiplayerMode();
     engineRef.current?.resetWorldRun(true);
     setScreen('cutscene');
     engineRef.current?.startIntroCutscene();
@@ -254,6 +375,7 @@ export default function App() {
   const handleContinue = () => {
     soundEngine.init();
     setCyberClearResult(null);
+    engineRef.current?.exitMultiplayerMode();
     const saved = loadSave();
     if (saved && engineRef.current) {
       engineRef.current.restoreState(
@@ -266,6 +388,34 @@ export default function App() {
     }
     setScreen('playing');
     engineRef.current?.setPaused(false, false);
+  };
+
+  const handleOpenMultiplayerLobby = (inSession = false) => {
+    soundEngine.init();
+    setCyberClearResult(null);
+    setDialogue(null);
+    setMpLobbyInSession(inSession);
+    engineRef.current?.setCharacterPreviewMode(true, mpCharacterId, mpCustom);
+    setScreen('multiplayer_lobby');
+  };
+
+  const handleChangeMpCharacter = (id: PlayableCharacterId, nextCustom: CharacterCustomization) => {
+    setMpCharacterId(id);
+    setMpCustom(nextCustom);
+    engineRef.current?.applyPlayableCharacter(id, nextCustom);
+  };
+
+  const handleLaunchMultiplayer = () => {
+    soundEngine.init();
+    engineRef.current?.setCharacterPreviewMode(false);
+    if (mpLobbyInSession) {
+      engineRef.current?.applyPlayableCharacter(mpCharacterId, mpCustom);
+      setScreen('playing');
+      engineRef.current?.setPaused(false, false);
+    } else {
+      engineRef.current?.enterMultiplayerMode(mpRoomId, mpCharacterId, mpCustom);
+      setScreen('playing');
+    }
   };
 
   const handleAdvanceDialogue = () => {
@@ -302,8 +452,32 @@ export default function App() {
           touchMode={touchMode}
           onStartNew={handleStartNew}
           onContinue={handleContinue}
+          onOpenMultiplayer={() => handleOpenMultiplayerLobby(false)}
           onChangeQuality={handleChangeQuality}
           onToggleMute={handleToggleMute}
+        />
+      )}
+
+      {screen === 'multiplayer_lobby' && (
+        <MultiplayerLobbyOverlay
+          characterId={mpCharacterId}
+          custom={mpCustom}
+          roomId={mpRoomId}
+          inSession={mpLobbyInSession}
+          onChangeCharacter={handleChangeMpCharacter}
+          onChangeRoomId={setMpRoomId}
+          onRotatePreview={(dx) => engineRef.current?.rotatePreviewCamera(dx)}
+          onLaunchMultiplayer={handleLaunchMultiplayer}
+          onBack={() => {
+            engineRef.current?.setCharacterPreviewMode(false);
+            if (mpLobbyInSession) {
+              setScreen('playing');
+              engineRef.current?.setPaused(false, false);
+            } else {
+              setScreen('title');
+              engineRef.current?.setPaused(true, true);
+            }
+          }}
         />
       )}
 
@@ -347,8 +521,41 @@ export default function App() {
           onTouchAnalog={(x, y) => engineRef.current?.setTouchAnalog(x, y)}
           onTouchButton={(a, p) => engineRef.current?.setTouchButton(a, p)}
           onTouchCameraSwipe={(dx, dy) => engineRef.current?.rotateCameraByDelta(dx, dy)}
+          onTeleportZone={(zone) => engineRef.current?.teleportToCombinedZone(zone)}
+          onTeleportPlayer={(pid) => engineRef.current?.teleportToRemotePlayer(pid)}
+          onSendChat={(text) => engineRef.current?.sendMultiplayerChat(text)}
+          onOpenCustomize={() => handleOpenMultiplayerLobby(true)}
+          onTeleportArena={(withBots) => engineRef.current?.teleportToSkyArena(Boolean(withBots))}
+          onExitArena={() => engineRef.current?.exitSkyArenaBrawl()}
+          onProposeRace={(stageId) => engineRef.current?.proposeCyberRace(stageId)}
+          onToggleRaceReady={() => engineRef.current?.toggleCyberRaceReady()}
+          onStartRace={() => engineRef.current?.startCyberRace()}
+          onCancelRace={() => engineRef.current?.cancelCyberRace()}
+          onTeleportWorldEvent={(eventId) => engineRef.current?.teleportToWorldEvent(eventId)}
         />
       )}
+
+      <WorldMapModal
+        isOpen={worldMapOpen}
+        onClose={() => setWorldMapOpen(false)}
+        playerPos={hud.playerPos}
+        playerYaw={hud.playerYaw}
+        biomeName={hud.biomeName}
+        markers={hud.minimapMarkers}
+        isCombinedWorld={hud.multiplayer.active}
+        onTeleportZone={(zone) => {
+          engineRef.current?.teleportToCombinedZone(zone);
+          setWorldMapOpen(false);
+        }}
+        onTeleportArena={(withBots) => {
+          engineRef.current?.teleportToSkyArena(Boolean(withBots));
+          setWorldMapOpen(false);
+        }}
+        onTeleportCoords={(x, z) => {
+          engineRef.current?.teleportToCoords(x, z);
+          setWorldMapOpen(false);
+        }}
+      />
 
       {screen === 'paused' && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 sm:p-6">
@@ -445,40 +652,42 @@ export default function App() {
               </div>
             )}
 
-            {/* Classic Cyber Space Levels Quick Launcher */}
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-cyan-300 flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5" />
-                <span>Классические уровни (3D и 2D проекции)</span>
-              </div>
-              <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
-                {CYBER_STAGES.map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.init();
-                      setCyberClearResult(null);
-                      engineRef.current?.enterCyberStage(st.id);
-                      setScreen('playing');
-                      engineRef.current?.setPaused(false, false);
-                    }}
-                    className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/12 hover:border-cyan-400/50 text-left transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-bold text-cyan-200 shrink-0">
-                        {st.projection === '2d' ? '2D' : st.projection === 'hybrid' ? '3D+2D' : '3D'}
+            {/* Classic Cyber Space Levels Quick Launcher (Single-player) */}
+            {!hud.multiplayer.active && (
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-cyan-300 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Классические уровни (3D и 2D проекции)</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                  {CYBER_STAGES.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.init();
+                        setCyberClearResult(null);
+                        engineRef.current?.enterCyberStage(st.id);
+                        setScreen('playing');
+                        engineRef.current?.setPaused(false, false);
+                      }}
+                      className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/12 hover:border-cyan-400/50 text-left transition-all cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-bold text-cyan-200 shrink-0">
+                          {st.projection === '2d' ? '2D' : st.projection === 'hybrid' ? '3D+2D' : '3D'}
+                        </span>
+                        <span className="text-xs font-bold text-cyan-300 shrink-0">{st.code}</span>
+                        <span className="text-xs font-semibold text-white truncate">{st.title}</span>
+                      </div>
+                      <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap shrink-0">
+                        S &lt; {st.sRankTime}с · ☆&ge;{st.sRankMinRedRings}
                       </span>
-                      <span className="text-xs font-bold text-cyan-300 shrink-0">{st.code}</span>
-                      <span className="text-xs font-semibold text-white truncate">{st.title}</span>
-                    </div>
-                    <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap shrink-0">
-                      S &lt; {st.sRankTime}с · ☆&ge;{st.sRankMinRedRings}
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex flex-col gap-2.5 pt-1">
               <button
@@ -493,64 +702,91 @@ export default function App() {
                 <span>Продолжить игру</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.init();
-                  setCyberClearResult(null);
-                  setDialogue(null);
-                  setScreen('cutscene');
-                  engineRef.current?.jumpToAresCityCutscene();
-                }}
-                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Plane className="w-4 h-4" />
-                <span>Акт II: Полёт в Город Арес (4K + Кат-сцена)</span>
-              </button>
-
-              {hud.cyberStage ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    engineRef.current?.exitCyberStage(true);
-                    setScreen('playing');
-                    engineRef.current?.setPaused(false, false);
-                  }}
-                  className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>
-                    {engineRef.current?.currentWorldZone === 'ares_city'
-                      ? 'Вернуться в Город Арес'
-                      : 'Вернуться на остров Кронос'}
-                  </span>
-                </button>
+              {hud.multiplayer.active ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenMultiplayerLobby(true)}
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Palette className="w-4 h-4" />
+                    <span>Сменить героя и внешность</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.exitMultiplayerMode();
+                      setScreen('title');
+                      engineRef.current?.setPaused(true, true);
+                    }}
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-rose-950/60 text-rose-200 font-semibold text-sm rounded-xl border border-rose-400/30 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Выйти из мультиплеера</span>
+                  </button>
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    engineRef.current?.resetWorldRun();
-                    setScreen('playing');
-                    engineRef.current?.setPaused(false, false);
-                  }}
-                  className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Вернуться на старт</span>
-                </button>
-              )}
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.init();
+                      setCyberClearResult(null);
+                      setDialogue(null);
+                      setScreen('cutscene');
+                      engineRef.current?.jumpToAresCityCutscene();
+                    }}
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Plane className="w-4 h-4" />
+                    <span>Акт II: Полёт в Город Арес (4K + Кат-сцена)</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setScreen('title');
-                  engineRef.current?.setPaused(true, true);
-                }}
-                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Home className="w-4 h-4" />
-                <span>Главное меню</span>
-              </button>
+                  {hud.cyberStage ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.exitCyberStage(true);
+                        setScreen('playing');
+                        engineRef.current?.setPaused(false, false);
+                      }}
+                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>
+                        {engineRef.current?.currentWorldZone === 'ares_city'
+                          ? 'Вернуться в Город Арес'
+                          : 'Вернуться на остров Кронос'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.resetWorldRun();
+                        setScreen('playing');
+                        engineRef.current?.setPaused(false, false);
+                      }}
+                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Вернуться на старт</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScreen('title');
+                      engineRef.current?.setPaused(true, true);
+                    }}
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" />
+                    <span>Главное меню</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -615,6 +851,29 @@ export default function App() {
                 Счёт: <span className="font-bold text-cyan-300">+{cyberClearResult.scoreEarned}</span>
               </div>
             </div>
+
+            {hud.multiplayer.active && hud.cyberRace.participants.length > 0 && (
+              <div className="rounded-xl bg-slate-950/90 border border-amber-400/35 p-3 text-left space-y-1.5">
+                <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Зачёт Кибер-Гонки ({hud.cyberRace.stageCode})</span>
+                </div>
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {[...hud.cyberRace.participants]
+                    .sort((a, b) => (a.finishedTime ?? 99999) - (b.finishedTime ?? 99999))
+                    .map((p, idx) => (
+                      <div key={p.id} className="flex items-center justify-between text-xs">
+                        <span className="text-slate-100 truncate">
+                          {idx + 1}. {p.name}
+                        </span>
+                        <span className="font-mono font-bold text-cyan-300 tabular-nums shrink-0">
+                          {p.finishedTime !== null ? `${p.finishedTime.toFixed(2)}с` : 'В пути...'}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-col gap-2.5">
               {cyberClearResult.nextStageId && (

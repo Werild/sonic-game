@@ -17,8 +17,21 @@ import {
   Flag,
   Check,
   Droplets,
+  Globe,
+  MessageSquare,
+  Navigation,
+  Palette,
+  Send,
+  Shield,
+  Swords,
+  Trophy,
+  Users,
+  X,
 } from 'lucide-react';
 import { DialogueEntry, GraphicsQuality, HudSnapshot, WeatherType } from '../game/types';
+import { getCharacterAbilityMeta, getCharacterPreset } from '../game/characters';
+import { CYBER_STAGES } from '../game/cyberspace';
+import { Minimap } from './Minimap';
 import { MobileControls } from './MobileControls';
 
 function formatTimer(sec: number): string {
@@ -26,6 +39,13 @@ function formatTimer(sec: number): string {
   const s = Math.floor(sec % 60);
   const cs = Math.floor((sec * 100) % 100);
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+function formatShortClock(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 interface GameHudProps {
@@ -48,10 +68,21 @@ interface GameHudProps {
   onExitCyberStage: () => void;
   onTouchAnalog: (x: number, y: number) => void;
   onTouchButton: (
-    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super',
+    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super' | 'ability',
     pressed: boolean
   ) => void;
   onTouchCameraSwipe: (dx: number, dy: number) => void;
+  onTeleportZone?: (zone: 'kronos' | 'bridge' | 'ares_city') => void;
+  onTeleportPlayer?: (playerId: string) => void;
+  onSendChat?: (text: string) => void;
+  onOpenCustomize?: () => void;
+  onTeleportArena?: (withBots?: boolean) => void;
+  onExitArena?: () => void;
+  onProposeRace?: (stageId: string) => void;
+  onToggleRaceReady?: () => void;
+  onStartRace?: () => void;
+  onCancelRace?: () => void;
+  onTeleportWorldEvent?: (eventId: string) => void;
 }
 
 const PORTRAIT_MAP: Record<string, string> = {
@@ -101,19 +132,47 @@ export function GameHud({
   onTouchAnalog,
   onTouchButton,
   onTouchCameraSwipe,
+  onTeleportZone,
+  onTeleportPlayer,
+  onSendChat,
+  onOpenCustomize,
+  onTeleportArena,
+  onExitArena,
+  onProposeRace,
+  onToggleRaceReady,
+  onStartRace,
+  onCancelRace,
+  onTeleportWorldEvent,
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [questsExpanded, setQuestsExpanded] = useState(true);
+  const [mpTab, setMpTab] = useState<'none' | 'players' | 'race' | 'chat'>('players');
+  const [selectedRaceStage, setSelectedRaceStage] = useState<string>(CYBER_STAGES[0]?.id ?? 'portal_1_1');
+  const [chatInput, setChatInput] = useState('');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.code === 'KeyH') setDockCollapsed((v) => !v);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const submitChat = () => {
+    const text = chatInput.trim();
+    if (!text || !onSendChat) return;
+    onSendChat(text);
+    setChatInput('');
+  };
+
   const speedPct = Math.min(100, Math.round((hud.speedKmh / hud.maxSpeedKmh) * 100));
+  const abilityStaminaPct = Math.max(
+    0,
+    Math.min(100, Math.round((hud.abilityStamina / Math.max(1, hud.abilityMaxStamina)) * 100))
+  );
+  const abilityMeta = getCharacterAbilityMeta(hud.characterId);
   const emeraldColors = ['#10ff68', '#00e5ff', '#ffd700', '#c04dff', '#2955ff', '#f0f4ff', '#ff2a4a'];
   const boostLevel = Math.max(0, Math.min(1, hud.boostIntensity));
   const boostTint = hud.isSuperForm ? 'rgba(251, 191, 36, 0.34)' : 'rgba(34, 211, 238, 0.32)';
@@ -221,8 +280,329 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Story Quest Banner OR Cyber Space Red Star Rings */}
-          {hud.cyberStage ? (
+          {/* Story Quest Banner OR Cyber Space Red Star Rings OR Multiplayer Combined Hub */}
+          {hud.multiplayer.active ? (
+            <div className="px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-lg bg-[#080d1a]/92 border border-emerald-400/35 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      hud.multiplayer.connected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  <Globe className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-bold text-white truncate">
+                    {hud.multiplayer.roomId}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
+                  {1 + hud.multiplayer.players.length} в мире
+                </span>
+              </div>
+
+              {/* Zone Quick-Travel across Combined World */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'kronos', label: 'Кронос' },
+                    { id: 'bridge', label: 'Мост' },
+                    { id: 'ares_city', label: 'Арес' },
+                  ] as const
+                ).map((z) => (
+                  <button
+                    key={z.id}
+                    type="button"
+                    onClick={() => onTeleportZone?.(z.id)}
+                    className="min-h-[34px] px-1.5 py-1 rounded bg-slate-900 hover:bg-cyan-500/20 border border-white/12 hover:border-cyan-400/50 text-[10px] sm:text-[11px] font-semibold text-slate-200 hover:text-cyan-200 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {z.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onTeleportArena?.(false)}
+                  className={`min-h-[34px] px-1.5 py-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    hud.skyBrawl.active
+                      ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                      : 'bg-slate-900 hover:bg-rose-500/20 border-white/12 hover:border-rose-400/50 text-rose-200'
+                  }`}
+                >
+                  Арена
+                </button>
+              </div>
+
+              {/* Controls: Players / Races / Chat / Customize */}
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMpTab((t) => (t === 'players' ? 'none' : 'players'))}
+                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                    mpTab === 'players'
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Users className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Игроки</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMpTab((t) => (t === 'race' ? 'none' : 'race'))}
+                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                    mpTab === 'race' || hud.cyberRace.status !== 'idle'
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Trophy className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Гонки</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMpTab((t) => (t === 'chat' ? 'none' : 'chat'))}
+                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                    mpTab === 'chat'
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <MessageSquare className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Чат</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenCustomize?.()}
+                  className="min-h-[36px] flex items-center justify-center gap-1 px-1 rounded bg-slate-900 hover:bg-emerald-500/20 border border-white/12 hover:border-emerald-400/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 transition-colors cursor-pointer"
+                >
+                  <Palette className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Стиль</span>
+                </button>
+              </div>
+
+              {mpTab === 'players' && (
+                <div className="pt-1 border-t border-white/10 space-y-1 max-h-36 overflow-y-auto">
+                  {hud.multiplayer.players.length === 0 ? (
+                    <div className="text-[11px] text-slate-400 py-1">
+                      Других игроков пока нет. Открой вторую вкладку или поделись кодом «{hud.multiplayer.roomId}»!
+                    </div>
+                  ) : (
+                    hud.multiplayer.players.map((pl) => {
+                      const zLabel =
+                        pl.zone === 'sky_arena'
+                          ? 'Арена'
+                          : pl.zone === 'ares_city'
+                          ? 'Арес'
+                          : pl.zone === 'bridge'
+                          ? 'Мост'
+                          : 'Кронос';
+                      return (
+                        <div
+                          key={pl.id}
+                          className="flex items-center justify-between gap-2 text-[11px] bg-slate-950/75 px-2 py-1 rounded border border-white/10"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: pl.primaryColor }}
+                            />
+                            <span className="font-semibold text-white truncate">{pl.name}</span>
+                            <span className="text-slate-400 truncate">
+                              ({getCharacterPreset(pl.characterId).name} · {zLabel}
+                              {pl.zone === 'sky_arena' && typeof pl.brawlHp === 'number' ? ` · ${pl.brawlHp}HP` : ''})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onTeleportPlayer?.(pl.id)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-[10px] font-semibold text-cyan-200 shrink-0 cursor-pointer"
+                            title="Телепортироваться к игроку"
+                          >
+                            <Navigation className="w-2.5 h-2.5" />
+                            <span>К нему</span>
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {mpTab === 'race' && (
+                <div className="pt-1 border-t border-white/10 space-y-2">
+                  {hud.cyberRace.status === 'idle' ? (
+                    <>
+                      <div className="text-[11px] text-slate-300">
+                        Выбери классический уровень (старт при <span className="text-amber-300 font-bold">2+ готовых</span>):
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={selectedRaceStage}
+                          onChange={(e) => setSelectedRaceStage(e.target.value)}
+                          className="flex-1 min-w-0 min-h-[38px] px-2 rounded bg-slate-950 border border-white/15 text-[11px] text-white focus:border-amber-400 focus:outline-none"
+                        >
+                          {CYBER_STAGES.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.code} · {st.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => onProposeRace?.(selectedRaceStage)}
+                          className="min-h-[38px] px-3 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                        >
+                          Собрать
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    (() => {
+                      const selfParticipant = hud.cyberRace.participants.find(
+                        (p) => p.id === hud.multiplayer.selfId
+                      );
+                      const readyCount = hud.cyberRace.participants.filter((p) => p.ready).length;
+                      const isLobby = hud.cyberRace.status === 'lobby';
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-[11px] font-bold text-amber-300 truncate">
+                              {hud.cyberRace.stageCode} · {hud.cyberRace.stageTitle}
+                            </div>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 whitespace-nowrap">
+                              {hud.cyberRace.status === 'countdown'
+                                ? `Старт: ${hud.cyberRace.countdown}с`
+                                : hud.cyberRace.status === 'racing'
+                                ? 'Заезд идёт'
+                                : hud.cyberRace.status === 'finished'
+                                ? 'Финиш'
+                                : `Готовы ${readyCount}/2+`}
+                            </span>
+                          </div>
+
+                          <div className="max-h-24 overflow-y-auto space-y-1">
+                            {hud.cyberRace.participants.map((p, idx) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2 text-[11px] bg-slate-950/80 px-2 py-1 rounded border border-white/10"
+                              >
+                                <span className="truncate text-white font-medium">
+                                  {idx + 1}. {p.name}{' '}
+                                  <span className="text-slate-400">
+                                    ({getCharacterPreset(p.characterId).name})
+                                  </span>
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold shrink-0 ${
+                                    p.finishedTime !== null
+                                      ? 'text-cyan-300 tabular-nums'
+                                      : p.ready
+                                      ? 'text-emerald-300'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {p.finishedTime !== null
+                                    ? `${formatTimer(p.finishedTime)}`
+                                    : p.ready
+                                    ? 'Готов'
+                                    : 'Ждёт'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1">
+                            <button
+                              type="button"
+                              disabled={!isLobby}
+                              onClick={() => onToggleRaceReady?.()}
+                              className={`min-h-[38px] px-2 rounded border text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-45 ${
+                                selfParticipant?.ready
+                                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                                  : 'bg-slate-900 hover:bg-emerald-500/20 border-white/15 text-white'
+                              }`}
+                            >
+                              {selfParticipant?.ready ? 'Не готов' : 'Готов'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!isLobby || readyCount < 2}
+                              onClick={() => onStartRace?.()}
+                              className="min-h-[38px] px-2 rounded bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-[11px] font-bold transition-colors cursor-pointer"
+                              title={readyCount < 2 ? 'Нужно минимум 2 готовых игрока' : 'Запустить гонку'}
+                            >
+                              Старт ({readyCount}/2)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCancelRace?.()}
+                              className="min-h-[38px] px-2 rounded bg-slate-900 hover:bg-rose-950/70 border border-rose-400/35 text-rose-200 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Отмена
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  )}
+                </div>
+              )}
+
+              {mpTab === 'chat' && (
+                <div className="pt-1 border-t border-white/10 space-y-1.5">
+                  <div className="max-h-28 overflow-y-auto space-y-1 text-[11px]">
+                    {hud.multiplayer.chat.length === 0 ? (
+                      <div className="text-slate-400">Чат пуст. Напиши сообщение или выбери фразу!</div>
+                    ) : (
+                      hud.multiplayer.chat.slice(-8).map((m) => (
+                        <div key={m.id} className="leading-snug break-words">
+                          <span className="font-bold text-cyan-300">{m.playerName}: </span>
+                          <span className="text-slate-100">{m.text}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1">
+                    {['На Небесную Арену!', 'Го в гонку 1-1!', 'В Город Арес!'].map((phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        onClick={() => onSendChat?.(phrase)}
+                        className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/12 text-[10px] text-slate-300 cursor-pointer"
+                      >
+                        {phrase}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          submitChat();
+                        }
+                      }}
+                      placeholder="Сообщение..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={submitChat}
+                      className="min-h-[32px] min-w-[34px] flex items-center justify-center rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer"
+                      aria-label="Отправить"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : hud.cyberStage ? (
             <div className="px-2.5 sm:px-4 py-1.5 sm:py-2.5 rounded-lg bg-[#080d1a]/92 border border-cyan-400/35 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -342,9 +722,43 @@ export function GameHud({
               )}
             </>
           )}
+
+          {/* Live Dynamic World Events Strip */}
+          {!hud.cyberStage && hud.worldEvents.length > 0 && (
+            <div className="hidden sm:block px-3 py-2 rounded-lg bg-[#080d1a]/92 border border-amber-400/35 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                <Sparkles className="w-3 h-3" />
+                <span>События мира</span>
+              </div>
+              <div className="space-y-1">
+                {hud.worldEvents.map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => onTeleportWorldEvent?.(ev.id)}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-950/85 hover:bg-amber-500/15 border border-white/10 hover:border-amber-400/50 text-left transition-colors cursor-pointer"
+                    title={ev.description}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-white truncate">{ev.title}</div>
+                      <div className="text-[10px] text-slate-400 truncate">{ev.description}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-bold text-amber-300 tabular-nums">
+                        {ev.progress}/{ev.target}
+                      </div>
+                      <div className="text-[9px] text-slate-400 tabular-nums">
+                        {Math.max(0, Math.ceil(ev.timeLeft))}с
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Top-Center: Cyber Space Speedrun Timer OR Titan Boss Bar */}
+        {/* Top-Center: Cyber Space Speedrun Timer OR Cyber Race Countdown OR Sky Brawl Arena OR Titan Boss Bar */}
         {hud.cyberStage ? (
           <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg bg-[#080d1a]/92 border border-cyan-400/40">
             <div className="text-center">
@@ -354,6 +768,13 @@ export function GameHud({
               <div className="text-[10px] text-amber-300 font-semibold tabular-nums mt-0.5 whitespace-nowrap">
                 Ранг S &lt; {formatTimer(hud.cyberStage.sRankTime)} · ☆&ge;{hud.cyberStage.sRankMinRedRings}
               </div>
+              {hud.multiplayer.active && hud.cyberRace.status === 'racing' && (
+                <div className="text-[10px] text-emerald-300 font-bold mt-0.5 whitespace-nowrap">
+                  Гонка {hud.cyberRace.stageCode} · Финиш:{' '}
+                  {hud.cyberRace.participants.filter((p) => p.finishedTime !== null).length}/
+                  {hud.cyberRace.participants.length}
+                </div>
+              )}
             </div>
             <button
               type="button"
@@ -373,6 +794,81 @@ export function GameHud({
             >
               <LogOut className="w-4 h-4" />
             </button>
+          </div>
+        ) : hud.multiplayer.active && hud.cyberRace.status === 'countdown' ? (
+          <div className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-xl bg-[#080d1a]/95 border border-amber-400/70 shadow-xl">
+            <Trophy className="w-5 h-5 text-amber-300 shrink-0" />
+            <div className="text-center">
+              <div className="text-[11px] font-bold text-amber-200">
+                КИБЕР-ГОНКА {hud.cyberRace.stageCode} · {hud.cyberRace.stageTitle}
+              </div>
+              <div className="font-display text-lg sm:text-xl font-bold text-white tabular-nums">
+                СТАРТ ЧЕРЕЗ {hud.cyberRace.countdown}...
+              </div>
+            </div>
+          </div>
+        ) : hud.skyBrawl.active ? (
+          <div className="pointer-events-auto flex flex-col gap-1.5 px-3.5 py-2 rounded-xl bg-[#080d1a]/94 border border-rose-400/55 min-w-[230px] sm:min-w-[300px] shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-rose-300">
+                <Swords className="w-3.5 h-3.5" />
+                <span>НЕБЕСНЫЙ КОЛИЗЕЙ</span>
+              </span>
+              <span className="text-[11px] font-bold text-slate-200 tabular-nums">
+                {formatShortClock(hud.skyBrawl.roundTimeLeft)} · K/D {hud.skyBrawl.kills}/{hud.skyBrawl.deaths}
+              </span>
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between text-[10px] font-semibold">
+                <span className="text-slate-300">Здоровье бойца</span>
+                <span className="text-rose-200 tabular-nums">
+                  {hud.skyBrawl.selfHp}/{hud.skyBrawl.selfMaxHp}
+                </span>
+              </div>
+              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-100"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (hud.skyBrawl.selfHp / Math.max(1, hud.skyBrawl.selfMaxHp)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {hud.skyBrawl.lastKoText && (
+              <div className="text-[10px] font-semibold text-amber-300 text-center truncate">
+                {hud.skyBrawl.lastKoText}
+              </div>
+            )}
+
+            {hud.skyBrawl.leaderboard.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                {hud.skyBrawl.leaderboard.slice(0, 3).map((entry) => (
+                  <span key={entry.id} className="px-1.5 py-0.5 rounded bg-slate-900 border border-white/10">
+                    {entry.name}: {entry.kills} KO
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onTeleportArena?.(true)}
+                className="min-h-[34px] px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-[10px] sm:text-[11px] font-bold text-rose-200 cursor-pointer"
+              >
+                Боты AI ({hud.skyBrawl.botsRemaining})
+              </button>
+              <button
+                type="button"
+                onClick={() => onExitArena?.()}
+                className="min-h-[34px] flex items-center justify-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Спуститься</span>
+              </button>
+            </div>
           </div>
         ) : hud.bossActive ? (
           <div className="hidden lg:flex flex-col items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#080d1a]/92 border border-red-500/40 min-w-[380px]">
@@ -472,36 +968,101 @@ export function GameHud({
             </button>
           </div>
 
-          {/* Speed & Boost Gauges */}
-          <div className="w-36 sm:w-56 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-[#080d1a]/88 border border-white/12 space-y-1">
-            <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-300">
-              <span className="flex items-center gap-1">
-                <Zap className="w-3 h-3 text-cyan-300" />
-                <span className="hidden sm:inline">Энергия рывка</span>
-                <span className="sm:hidden">Рывок</span>
-              </span>
-              <span className="tabular-nums font-semibold">{hud.boostEnergy}%</span>
+          {/* Speed, Boost & Character Ability / Stamina Gauges */}
+          <div className="w-40 sm:w-56 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-[#080d1a]/88 border border-white/12 space-y-1.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-300">
+                <span className="flex items-center gap-1">
+                  <Zap className="w-3 h-3 text-cyan-300" />
+                  <span className="hidden sm:inline">Энергия рывка</span>
+                  <span className="sm:hidden">Рывок</span>
+                </span>
+                <span className="tabular-nums font-semibold">{hud.boostEnergy}%</span>
+              </div>
+              <div className="w-full h-1.5 sm:h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    hud.isSuperForm ? 'bg-amber-400' : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${hud.boostEnergy}%` }}
+                />
+              </div>
+              <div className="hidden sm:block w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 transition-all duration-75"
+                  style={{ width: `${speedPct}%` }}
+                />
+              </div>
             </div>
-            <div className="w-full h-1.5 sm:h-2 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all duration-75 ${
-                  hud.isSuperForm ? 'bg-amber-400' : 'bg-cyan-400'
-                }`}
-                style={{ width: `${hud.boostEnergy}%` }}
-              />
-            </div>
-            <div className="hidden sm:block w-full h-1 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-400 transition-all duration-75"
-                style={{ width: `${speedPct}%` }}
-              />
+
+            <div className="pt-1 border-t border-white/10 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px]">
+                <span className="flex items-center gap-1 min-w-0 truncate font-semibold text-slate-200">
+                  <Shield className="w-3 h-3 shrink-0" style={{ color: abilityMeta.color }} />
+                  <span className="truncate">{hud.abilityLabel}</span>
+                </span>
+                <span
+                  className={`tabular-nums font-bold shrink-0 ${
+                    hud.parryActive
+                      ? 'text-rose-300'
+                      : hud.abilityFatigued
+                      ? 'text-rose-400 animate-pulse'
+                      : hud.abilityCooldown > 0.05
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.parryActive
+                    ? 'ЩИТ!'
+                    : hud.abilityFatigued
+                    ? 'УСТАЛ'
+                    : hud.abilityCooldown > 0.05
+                    ? `${hud.abilityCooldown.toFixed(1)}с`
+                    : `${abilityStaminaPct}%`}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    hud.parryActive
+                      ? 'bg-rose-400'
+                      : hud.abilityFatigued
+                      ? 'bg-rose-500'
+                      : hud.abilityActive
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
+                  }`}
+                  style={{ width: `${abilityStaminaPct}%` }}
+                />
+              </div>
+              <div className="hidden sm:block text-[10px] text-slate-400 truncate">
+                {hud.abilityHint}
+              </div>
             </div>
           </div>
+
+          {hud.parryActive && (
+            <div className="px-2.5 py-0.5 rounded bg-rose-500/90 text-white font-display text-xs font-bold tracking-wide shadow-[0_0_16px_rgba(244,63,94,0.6)]">
+              ПАРИРОВАНИЕ АКТИВНО
+            </div>
+          )}
 
           {hud.comboCount > 1 && (
             <div className="px-2.5 py-0.5 rounded bg-amber-500/90 text-slate-950 font-display text-xs font-bold tabular-nums">
               КОМБО x{hud.comboCount}
             </div>
+          )}
+
+          {!hud.cyberStage && (
+            <Minimap
+              playerPos={hud.playerPos}
+              playerYaw={hud.playerYaw}
+              biomeName={hud.biomeName}
+              markers={hud.minimapMarkers}
+              isCombinedWorld={hud.multiplayer.active}
+              inSkyArena={hud.skyBrawl.active}
+              onTeleportArena={() => onTeleportArena?.(false)}
+            />
           )}
         </div>
       </div>
@@ -656,7 +1217,9 @@ export function GameHud({
                 <span aria-hidden="true">·</span>
                 <span>Shift/ПКМ: Рывок</span>
                 <span aria-hidden="true">·</span>
-                <span>Пробел: Прыжок</span>
+                <span>Пробел: Прыжок/Полёт</span>
+                <span aria-hidden="true">·</span>
+                <span className="text-cyan-300 font-semibold">Q: {abilityMeta.shortLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span>E: Циклоп</span>
                 <span aria-hidden="true">·</span>

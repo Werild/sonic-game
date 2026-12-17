@@ -4,7 +4,65 @@ export type GraphicsQuality = 'ultra4k' | 'high' | 'performance';
 
 export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'starfall';
 
-export type GameScreen = 'title' | 'cutscene' | 'playing' | 'paused' | 'victory';
+export type GameScreen = 'title' | 'multiplayer_lobby' | 'cutscene' | 'playing' | 'paused' | 'victory';
+
+export type PlayableCharacterId =
+  | 'sonic'
+  | 'shadow'
+  | 'tails'
+  | 'knuckles'
+  | 'silver'
+  | 'blaze'
+  | 'sage';
+
+export type HatAccessory = 'none' | 'goggles' | 'visor' | 'crown' | 'headphones';
+export type BackGear = 'none' | 'jetpack' | 'wings' | 'scarf';
+
+export interface CharacterCustomization {
+  playerName: string;
+  primaryColor: string;
+  accentColor: string;
+  auraColor: string;
+  eyeColor: string;
+  hat: HatAccessory;
+  backGear: BackGear;
+  scale: number;
+}
+
+export interface RemotePlayerStatePayload {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  speed: number;
+  movementState: string;
+  isBoosting: boolean;
+  isSuperForm: boolean;
+  abilityActive?: boolean;
+  abilityKind?: string;
+  brawlHp?: number;
+  inSkyArena?: boolean;
+  inCyberRace?: boolean;
+}
+
+export interface RemotePlayerInfo {
+  id: string;
+  characterId: PlayableCharacterId;
+  custom: CharacterCustomization;
+  state: RemotePlayerStatePayload;
+}
+
+export interface MultiplayerChatMessage {
+  id: string;
+  playerId: string;
+  playerName: string;
+  characterId: PlayableCharacterId;
+  text: string;
+  ts: number;
+}
 
 export interface CutsceneSnapshot {
   active: boolean;
@@ -65,6 +123,78 @@ export interface WorldQuestProgress {
   reward: string;
 }
 
+export type MinimapMarkerKind =
+  | 'emerald'
+  | 'portal'
+  | 'npc'
+  | 'titan'
+  | 'arena'
+  | 'event'
+  | 'player'
+  | 'bridge';
+
+export interface MinimapMarker {
+  id: string;
+  kind: MinimapMarkerKind;
+  x: number;
+  z: number;
+  label: string;
+  color: string;
+}
+
+export type WorldEventKind = 'meteor_shower' | 'drone_surge' | 'ring_blitz' | 'arena_bounty';
+
+export interface WorldEventSnapshot {
+  id: string;
+  kind: WorldEventKind;
+  title: string;
+  description: string;
+  x: number;
+  y: number;
+  z: number;
+  timeLeft: number;
+  progress: number;
+  target: number;
+  completed: boolean;
+}
+
+export interface CyberRaceParticipant {
+  id: string;
+  name: string;
+  characterId: PlayableCharacterId;
+  ready: boolean;
+  finishedTime: number | null;
+}
+
+export interface CyberRaceLobbyState {
+  status: 'idle' | 'lobby' | 'countdown' | 'racing' | 'finished';
+  stageId: string;
+  stageCode: string;
+  stageTitle: string;
+  hostId: string | null;
+  countdown: number;
+  participants: CyberRaceParticipant[];
+}
+
+export interface SkyBrawlState {
+  active: boolean;
+  mode: 'pvp' | 'bot';
+  roundTimeLeft: number;
+  selfHp: number;
+  selfMaxHp: number;
+  kills: number;
+  deaths: number;
+  botsRemaining: number;
+  leaderboard: Array<{
+    id: string;
+    name: string;
+    characterId: PlayableCharacterId;
+    kills: number;
+    hp: number;
+  }>;
+  lastKoText: string | null;
+}
+
 export interface HudSnapshot {
   speedKmh: number;
   maxSpeedKmh: number;
@@ -116,12 +246,25 @@ export interface HudSnapshot {
   superFlightActive: boolean;
   comboCount: number;
   cyloopReady: boolean;
+  characterId: PlayableCharacterId;
+  abilityStamina: number;
+  abilityMaxStamina: number;
+  abilityFatigued: boolean;
+  abilityActive: boolean;
+  parryActive: boolean;
+  abilityCooldown: number;
+  abilityLabel: string;
+  abilityHint: string;
   playerPos: { x: number; y: number; z: number };
   playerYaw: number;
   biomeName: string;
   weather: WeatherType;
   fps: number;
   score: number;
+  minimapMarkers: MinimapMarker[];
+  worldEvents: WorldEventSnapshot[];
+  skyBrawl: SkyBrawlState;
+  cyberRace: CyberRaceLobbyState;
   cyberStage: {
     id: string;
     code: string;
@@ -134,6 +277,25 @@ export interface HudSnapshot {
     redRings: number;
     totalRedRings: number;
   } | null;
+  multiplayer: {
+    active: boolean;
+    connected: boolean;
+    roomId: string;
+    selfId: string | null;
+    characterId: PlayableCharacterId;
+    players: Array<{
+      id: string;
+      name: string;
+      characterId: PlayableCharacterId;
+      x: number;
+      y: number;
+      z: number;
+      primaryColor: string;
+      zone: 'kronos' | 'bridge' | 'ares_city' | 'sky_arena';
+      brawlHp?: number;
+    }>;
+    chat: MultiplayerChatMessage[];
+  };
 }
 
 export interface VerticalSurface {
