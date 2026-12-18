@@ -193,10 +193,12 @@ export class MultiplayerClient {
   private gpPlayers = new Map<string, RemotePlayerInfo>();
   private gpPendingLeaves = new Map<string, number>();
   private gpLastSeenAt = new Map<string, number>();
+  private gpLastMsgStateAt = new Map<string, number>();
   private gpProfileAskAt = new Map<string, number>();
   private gpProfileSyncTimer: number | null = null;
   private gpKeepAliveTimer: number | null = null;
   private gpLastSentAtEpoch = 0;
+  private gpLastHostStatePushAt = 0;
   private gpLastSentX = Number.NaN;
   private gpLastSentY = Number.NaN;
   private gpLastSentZ = Number.NaN;
@@ -263,6 +265,7 @@ export class MultiplayerClient {
       case 's':
       case 'state': {
         if (senderId === this.selfId) return;
+        this.gpLastMsgStateAt.set(senderId, Date.now());
         const existing = this.gpPlayers.get(senderId);
         const nextState = parseRemoteState(data, existing?.state);
         if (existing) {
@@ -282,6 +285,7 @@ export class MultiplayerClient {
             state: nextState,
           };
           this.gpPlayers.set(senderId, placeholder);
+          console.info(`[GamePush] Peer discovered via state message: ${senderId}`);
           this.callbacks.onPlayerJoined(placeholder);
           this.askGpProfileIfNeeded(senderId);
           this.sendGpProfile(senderId);
@@ -311,7 +315,12 @@ export class MultiplayerClient {
         if (existed) {
           this.callbacks.onPlayerUpdated(incoming);
         } else {
+          console.info(
+            `[GamePush] Peer profile received: ${senderId} ("${incoming.custom.playerName}", ${incoming.characterId})`
+          );
           this.callbacks.onPlayerJoined(incoming);
+          this.sendGpProfile(senderId);
+          this.sendGpState(senderId);
         }
         break;
       }
@@ -500,12 +509,16 @@ export class MultiplayerClient {
     if (obj?.isSelf) return;
     const joinedId = obj?.player?.playerId != null ? String(obj.player.playerId) : '';
     if (joinedId) {
+      console.info(
+        `[GamePush] Event playerJoined: ${joinedId} (name="${obj?.player?.name || ''}")`
+      );
       this.gpLastSeenAt.set(joinedId, Date.now());
       this.cancelGpPendingLeave(joinedId);
       if (!this.gpPlayers.has(joinedId)) {
         this.askGpProfileIfNeeded(joinedId);
       }
       this.sendGpProfile(joinedId);
+      this.sendGpState(joinedId);
     } else {
       this.sendGpProfile();
     }
@@ -527,8 +540,10 @@ export class MultiplayerClient {
         return;
       }
 
+      console.info(`[GamePush] Peer left after grace period: ${id}`);
       this.gpPlayers.delete(id);
       this.gpLastSeenAt.delete(id);
+      this.gpLastMsgStateAt.delete(id);
       this.gpProfileAskAt.delete(id);
       delete this.gpBrawlKills[id];
       this.callbacks.onPlayerLeft(id);
@@ -557,8 +572,11 @@ export class MultiplayerClient {
       const existing = this.gpPlayers.get(id);
       const nextState = parseRemoteState(rawState as Record<string, unknown>, existing?.state);
       if (existing) {
-        existing.state = nextState;
-        this.callbacks.onPlayerState(id, nextState);
+        const msSinceDirect = Date.now() - (this.gpLastMsgStateAt.get(id) ?? 0);
+        if (msSinceDirect > 1500) {
+          existing.state = nextState;
+          this.callbacks.onPlayerState(id, nextState);
+        }
       } else {
         const peerMeta = this.gp?.multiplayer.connectedPlayers?.find(
           (p) => String(p.playerId) === id
@@ -573,14 +591,48 @@ export class MultiplayerClient {
           state: nextState,
         };
         this.gpPlayers.set(id, placeholder);
+        console.info(`[GamePush] Peer discovered via playersUpdated: ${id}`);
         this.callbacks.onPlayerJoined(placeholder);
         this.askGpProfileIfNeeded(id);
+        this.sendGpProfile(id);
       }
     }
   };
 
+  private configureGpPlayerInitializer(): void {
+    if (!this.gp?.multiplayer.isHost || !this.gp.multiplayer.setPlayerInitializer) return;
+    void this.gp.multiplayer
+      .setPlayerInitializer((playerId) => {
+        if (String(playerId) === this.selfId) {
+          return this.compactGpState(this.latestState);
+        }
+        return {
+          x: 0,
+          y: 5.5,
+          z: 48,
+          yaw: Math.PI,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          speed: 0,
+          movementState: 'idle',
+          isBoosting: false,
+          isSuperForm: false,
+          abilityActive: false,
+          abilityKind: '',
+          brawlHp: 100,
+          inSkyArena: false,
+          inCyberRace: false,
+        };
+      })
+      .catch(() => {
+        // Ignore initializer errors when host role shifts
+      });
+  }
+
   private gpOnHostChange = () => {
     if (!this.active || this.mode !== 'gamepush') return;
+    this.configureGpPlayerInitializer();
     this.sendGpProfile();
     this.sendGpState();
   };
@@ -696,7 +748,8 @@ export class MultiplayerClient {
     if (!this.gp || !this.gp.multiplayer.isConnected || !this.selfId) return;
     const s = this.latestState;
     const compact = this.compactGpState(s);
-    this.gpLastSentAtEpoch = Date.now();
+    const now = Date.now();
+    this.gpLastSentAtEpoch = now;
     this.gpLastSentX = s.x;
     this.gpLastSentY = s.y;
     this.gpLastSentZ = s.z;
@@ -704,6 +757,10 @@ export class MultiplayerClient {
     const numTarget = targetId ? Number(targetId) : NaN;
     const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
     this.gp.multiplayer.sendMessage('s', compact, opts);
+    if (!opts && now - this.gpLastHostStatePushAt >= 250) {
+      this.gpLastHostStatePushAt = now;
+      this.gp.multiplayer.setPlayerState(compact);
+    }
   }
 
   private sendGpProfile(targetId?: string): void {
@@ -815,7 +872,7 @@ export class MultiplayerClient {
       if (!this.active || this.mode !== 'gamepush') return;
 
       if (gp.multiplayer.isConnected) {
-        await gp.multiplayer.disconnect(prevChannelId ? { channelId: prevChannelId } : undefined);
+        await gp.multiplayer.disconnect();
       }
       if (prevChannelId && prevChannelId !== channel.id) {
         void gp.channels.leave?.({ channelId: prevChannelId })?.catch?.(() => {
@@ -826,7 +883,7 @@ export class MultiplayerClient {
       this.bindGamePushListeners(gp);
       await gp.multiplayer.connect({ channelId: channel.id });
       if (!this.active || this.mode !== 'gamepush') {
-        void gp.multiplayer.disconnect({ channelId: channel.id });
+        void gp.multiplayer.disconnect();
         return;
       }
 
@@ -837,6 +894,7 @@ export class MultiplayerClient {
       this.clearAllGpPendingLeaves();
       this.gpPlayers.clear();
       this.gpLastSeenAt.clear();
+      this.gpLastMsgStateAt.clear();
       this.gpProfileAskAt.clear();
       this.gpBrawlKills = {};
       this.gpRace = createEmptyRaceState();
@@ -845,6 +903,12 @@ export class MultiplayerClient {
       this.gpLastSentZ = Number.NaN;
       this.gpLastSentYaw = Number.NaN;
       this.gpLastSentAtEpoch = 0;
+      this.gpLastHostStatePushAt = 0;
+
+      console.info(
+        `[GamePush] Connected: room="${this.roomId}", channelId=${channel.id}, selfId=${this.selfId}, isHost=${gp.multiplayer.isHost}, connectedPlayers=${gp.multiplayer.connectedPlayers?.length ?? 0}`
+      );
+      this.configureGpPlayerInitializer();
 
       this.callbacks.onConnectionChange(true, this.selfId);
       this.callbacks.onInitPlayers([], this.gpRace, this.gpBrawlKills);
@@ -1064,7 +1128,7 @@ export class MultiplayerClient {
         Math.abs(state.yaw - this.gpLastSentYaw) > 0.01;
       if (!importantChange) {
         if (!moved && now - this.lastSentAt < 1200) return;
-        if (moved && now - this.lastSentAt < 50) return;
+        if (moved && now - this.lastSentAt < 75) return;
       }
       this.lastSentAt = now;
       this.lastSentMoveState = state.movementState;
@@ -1248,13 +1312,12 @@ export class MultiplayerClient {
       this.unbindGamePushListeners(oldGp);
       this.gpPlayers.clear();
       this.gpLastSeenAt.clear();
+      this.gpLastMsgStateAt.clear();
       this.gpProfileAskAt.clear();
       if (oldGp.multiplayer.isConnected) {
-        void oldGp.multiplayer
-          .disconnect(oldChannelId ? { channelId: oldChannelId } : undefined)
-          .catch(() => {
-            // ignore disconnect errors during teardown
-          });
+        void oldGp.multiplayer.disconnect().catch(() => {
+          // ignore disconnect errors during teardown
+        });
       }
       if (notify && oldChannelId) {
         void oldGp.channels.leave?.({ channelId: oldChannelId })?.catch?.(() => {

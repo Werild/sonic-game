@@ -383,7 +383,7 @@ export function GameHud({
                 <div className="pt-1 border-t border-white/10 space-y-1 max-h-36 overflow-y-auto">
                   {hud.multiplayer.players.length === 0 ? (
                     <div className="text-[11px] text-slate-400 py-1">
-                      Других игроков пока нет. Открой вторую вкладку или поделись кодом «{hud.multiplayer.roomId}»!
+                      Других игроков пока нет. Поделись кодом «{hud.multiplayer.roomId}» с другом (на Яндекс Играх во второй вкладке нужен режим инкогнито или другой аккаунт).
                     </div>
                   ) : (
                     hud.multiplayer.players.map((pl) => {

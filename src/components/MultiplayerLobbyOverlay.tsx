@@ -22,7 +22,7 @@ import {
   getCharacterPreset,
   PLAYABLE_CHARACTER_PRESETS,
 } from '../game/characters';
-import { fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
+import { DEFAULT_GAMEPUSH_ROOMS, fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
 import { shouldUseGamePushTransport } from '../game/multiplayer';
 
 interface RoomSummary {
@@ -73,7 +73,7 @@ const GEAR_OPTIONS: Array<{ id: BackGear; label: string }> = [
   { id: 'scarf', label: 'Шарф героя' },
 ];
 
-const SUGGESTED_ROOMS = ['OPEN-WORLD-1', 'KRONOS-ARES', 'HYPER-BRIDGE'];
+const SUGGESTED_ROOMS = DEFAULT_GAMEPUSH_ROOMS.map((r) => r.id);
 
 export function MultiplayerLobbyOverlay({
   characterId,
