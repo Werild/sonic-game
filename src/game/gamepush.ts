@@ -27,6 +27,11 @@ export interface GamePushMultiplayerAPI {
   isHost: boolean;
   connectedPlayers?: GamePushConnectedPlayer[];
   playersState?: Map<number, Record<string, unknown>>;
+  networkStats?: {
+    ping: number;
+    bufferSize: number;
+    bufferDelay: number;
+  };
   connect: (options: { channelId: number }) => Promise<{ success?: boolean }>;
   disconnect: () => Promise<void>;
   definePlayerSchema: (schema: Record<string, { interpolate?: boolean; readonly?: boolean }>) => void;
