@@ -1360,6 +1360,11 @@ export class StarfallGameEngine {
           this.onToast('Соединение потеряно — переподключение...');
         }
       },
+      onError: (message) => {
+        if (this.multiplayerActive) {
+          this.onToast(message);
+        }
+      },
       onInitPlayers: (players, race, brawlKills) => {
         const incomingIds = new Set(players.map((p) => p.id));
         for (const existingId of Array.from(this.remotePlayers.keys())) {

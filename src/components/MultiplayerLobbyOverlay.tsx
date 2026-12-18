@@ -125,6 +125,14 @@ export function MultiplayerLobbyOverlay({
     fetchRooms();
   }, [fetchRooms]);
 
+  useEffect(() => {
+    if (inSession || tab !== 'world') return;
+    const timer = window.setInterval(() => {
+      void fetchRooms();
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [fetchRooms, inSession, tab]);
+
   const handleSelectCharacter = (id: PlayableCharacterId) => {
     const defaults = createDefaultCustomization(id, custom.playerName || 'Игрок');
     onChangeCharacter(id, defaults);

@@ -44,6 +44,7 @@ export interface GamePushMultiplayerAPI {
 }
 
 export interface GamePushChannelsAPI {
+  fetchChannel: (params: { channelId: number }) => Promise<GamePushChannel>;
   fetchChannels: (params: {
     ids?: number[];
     location?: string;
@@ -216,18 +217,34 @@ export async function fetchGamePushRooms(): Promise<
   const customTitles = new Map<string, string>();
 
   try {
-    let res = await gp.channels.fetchChannels({
+    const byId = new Map<number, GamePushChannel>();
+    const tagged = await gp.channels.fetchChannels({
       tags: [GAMEPUSH_ROOM_TAG],
       limit: 50,
       offset: 0,
     });
-    if (!res.items || res.items.length === 0) {
-      res = await gp.channels.fetchChannels({
+    for (const ch of tagged.items || []) {
+      byId.set(ch.id, ch);
+    }
+    if (byId.size < DEFAULT_GAMEPUSH_ROOMS.length) {
+      const all = await gp.channels.fetchChannels({
         limit: 50,
         offset: 0,
       });
+      for (const ch of all.items || []) {
+        if (!byId.has(ch.id)) {
+          byId.set(ch.id, ch);
+        }
+      }
     }
-    for (const ch of res.items || []) {
+
+    const candidates = Array.from(byId.values()).slice(0, 15);
+    const detailed = await Promise.allSettled(
+      candidates.map((ch) => gp.channels.fetchChannel({ channelId: ch.id }))
+    );
+
+    detailed.forEach((result, idx) => {
+      const ch = result.status === 'fulfilled' && result.value ? result.value : candidates[idx];
       const code = normalizeRoomCode(ch.name || '');
       const online =
         typeof ch.membersOnlineCount === 'number'
@@ -239,7 +256,7 @@ export async function fetchGamePushRooms(): Promise<
       if (!DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code)) {
         customTitles.set(code, `Комната ${code}`);
       }
-    }
+    });
   } catch (err) {
     console.warn('[GamePush] fetchChannels failed:', err);
   }
