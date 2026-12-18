@@ -298,7 +298,9 @@ export default function App() {
       const payload = { progress: data, mpProfile: mpProfileRef.current };
       const serialized = JSON.stringify(payload);
       const now = Date.now();
-      if (flush || (serialized !== lastCloudPayloadRef.current && now - lastCloudSaveAtRef.current >= 10000)) {
+      // Yandex Player.setData rejects identical payloads; even a forced flush
+      // must not resend data that has not changed since the previous save.
+      if (serialized !== lastCloudPayloadRef.current && (flush || now - lastCloudSaveAtRef.current >= 10000)) {
         lastCloudSaveAtRef.current = now;
         lastCloudPayloadRef.current = serialized;
         void yandexGames.saveData(payload, flush);
