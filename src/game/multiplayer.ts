@@ -761,19 +761,16 @@ export class MultiplayerClient {
     this.gpLastSentY = s.y;
     this.gpLastSentZ = s.z;
     this.gpLastSentYaw = s.yaw;
-    const numTarget = targetId ? Number(targetId) : NaN;
-    const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
-    this.gp.multiplayer.sendMessage('s', compact, opts);
-
-    const hasHost =
-      this.gp.multiplayer.isHost ||
-      Boolean(this.gp.multiplayer.connectedPlayers?.some((p) => (p as { isHost?: boolean }).isHost));
-    if (!opts && hasHost && now - this.gpLastHostStatePushAt >= 250) {
+    // Player State is the single source of truth for movement replication.
+    // Sending the same transform through custom messages as well creates two
+    // competing update streams and can leave remote interpolation stale.
+    // GamePush keeps each connected player's state; no host-only gate is needed.
+    if (!targetId && now - this.gpLastHostStatePushAt >= 50) {
       this.gpLastHostStatePushAt = now;
       try {
         this.gp.multiplayer.setPlayerState(compact);
-      } catch {
-        // Host may have just migrated — ignore transient SDK errors.
+      } catch (err) {
+        console.warn('[GamePush] setPlayerState failed:', err);
       }
     }
   }
@@ -881,7 +878,7 @@ export class MultiplayerClient {
         inSkyArena: { interpolate: false },
         inCyberRace: { interpolate: false },
       });
-      // Smooth (20Hz, 100-300ms interpolation) matches sendState cadence and avoids flooding WS.
+      // Smooth mode interpolates the shared Player State stream at a stable cadence.
       gp.multiplayer.setMode?.('smooth');
     }
 
@@ -1148,7 +1145,7 @@ export class MultiplayerClient {
         Math.abs(state.yaw - this.gpLastSentYaw) > 0.01;
       if (!importantChange) {
         if (!moved && now - this.lastSentAt < 1200) return;
-        if (moved && now - this.lastSentAt < 75) return;
+        if (moved && now - this.lastSentAt < 50) return;
       }
       this.lastSentAt = now;
       this.lastSentMoveState = state.movementState;
