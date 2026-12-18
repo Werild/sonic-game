@@ -1,0 +1,309 @@
+export interface GamePushChannel {
+  id: number;
+  name?: string;
+  description?: string;
+  tags?: string[];
+  capacity?: number;
+  membersCount?: number;
+  membersOnlineCount?: number;
+  isJoined?: boolean;
+}
+
+export interface GamePushConnectedPlayer {
+  playerId: number;
+  name?: string;
+  avatar?: string;
+}
+
+export interface GamePushCustomMessage {
+  eventName: string;
+  senderId: number;
+  data: unknown;
+  timestamp: number;
+}
+
+export interface GamePushMultiplayerAPI {
+  isConnected: boolean;
+  isHost: boolean;
+  connectedPlayers?: GamePushConnectedPlayer[];
+  playersState?: Map<number, Record<string, unknown>>;
+  connect: (options: { channelId: number }) => Promise<{ success?: boolean }>;
+  disconnect: () => Promise<void>;
+  definePlayerSchema: (schema: Record<string, { interpolate?: boolean; readonly?: boolean }>) => void;
+  setMode?: (mode: 'fast' | 'smooth') => void;
+  setPlayerState: (state: Record<string, unknown>) => void;
+  sendMessage: (
+    eventName: string,
+    data: unknown,
+    options?: number[] | { target?: number[]; echo?: boolean }
+  ) => void;
+  onMessage: (cb: (msg: GamePushCustomMessage) => void) => void;
+  offMessage: (cb: (msg: GamePushCustomMessage) => void) => void;
+  on: (event: string, cb: (...args: unknown[]) => void) => void;
+  off: (event: string, cb: (...args: unknown[]) => void) => void;
+}
+
+export interface GamePushChannelsAPI {
+  fetchChannels: (params: {
+    ids?: number[];
+    location?: string;
+    onlyJoined?: boolean;
+    onlyOwned?: boolean;
+    tags?: string[];
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }) => Promise<{ items: GamePushChannel[] }>;
+  join: (params: { channelId: number; password?: string }) => Promise<unknown>;
+  leave?: (params: { channelId: number }) => Promise<unknown>;
+  createChannel: (params: {
+    template?: string;
+    tags?: string[];
+    capacity?: number;
+    name?: string;
+    description?: string;
+    visible?: boolean;
+    private?: boolean;
+  }) => Promise<GamePushChannel>;
+}
+
+export interface GamePushInstance {
+  player: {
+    id: number;
+    name?: string;
+    location?: string;
+  };
+  channels: GamePushChannelsAPI;
+  multiplayer: GamePushMultiplayerAPI;
+}
+
+declare global {
+  interface Window {
+    onGPInit?: (gp: GamePushInstance) => void;
+    gp?: GamePushInstance;
+  }
+}
+
+export const GAMEPUSH_ROOM_TAG = 'starfall_room';
+
+export const DEFAULT_GAMEPUSH_ROOMS: Array<{ id: string; title: string }> = [
+  { id: 'OPEN-WORLD-1', title: 'Открытый мир · Кронос + Арес #1' },
+  { id: 'OPEN-WORLD-2', title: 'Скоростная трасса · Кронос + Арес #2' },
+  { id: 'ARES-CITY-VIP', title: 'Мегаполис Арес · Ночная встреча' },
+];
+
+function readEnv(key: string): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return typeof env?.[key] === 'string' ? env[key]!.trim() : '';
+}
+
+export function getGamePushConfig(): { projectId: number; publicToken: string } | null {
+  const rawId = readEnv('VITE_GAMEPUSH_PROJECT_ID');
+  const publicToken = readEnv('VITE_GAMEPUSH_PUBLIC_TOKEN');
+  const projectId = Number(rawId);
+  if (!Number.isFinite(projectId) || projectId <= 0 || !publicToken) {
+    return null;
+  }
+  return { projectId, publicToken };
+}
+
+export function isGamePushConfigured(): boolean {
+  return getGamePushConfig() !== null;
+}
+
+let cachedGp: GamePushInstance | null = null;
+let loadPromise: Promise<GamePushInstance | null> | null = null;
+
+export function getGamePushInstance(): GamePushInstance | null {
+  if (cachedGp) return cachedGp;
+  if (typeof window !== 'undefined' && window.gp) {
+    cachedGp = window.gp;
+    return cachedGp;
+  }
+  return null;
+}
+
+export function loadGamePushSdk(): Promise<GamePushInstance | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const existing = getGamePushInstance();
+  if (existing) return Promise.resolve(existing);
+
+  const cfg = getGamePushConfig();
+  if (!cfg) return Promise.resolve(null);
+
+  if (loadPromise) return loadPromise;
+
+  loadPromise = new Promise<GamePushInstance | null>((resolve) => {
+    let settled = false;
+    const finish = (gp: GamePushInstance | null) => {
+      if (settled) return;
+      settled = true;
+      if (gp) {
+        cachedGp = gp;
+        window.gp = gp;
+      }
+      resolve(gp);
+    };
+
+    const timeout = window.setTimeout(() => {
+      finish(null);
+    }, 15000);
+
+    const prevInit = window.onGPInit;
+    window.onGPInit = (gp: GamePushInstance) => {
+      window.clearTimeout(timeout);
+      try {
+        prevInit?.(gp);
+      } catch {
+        // ignore previous handler errors
+      }
+      finish(gp);
+    };
+
+    const existingScript = document.querySelector<HTMLScriptElement>('script[data-gamepush-sdk="true"]');
+    if (existingScript) {
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.dataset.gamepushSdk = 'true';
+    script.src = `https://gs.eponesh.com/sdk/gamepush.js?projectId=${encodeURIComponent(
+      String(cfg.projectId)
+    )}&publicToken=${encodeURIComponent(cfg.publicToken)}&callback=onGPInit`;
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      loadPromise = null;
+      finish(null);
+    };
+    document.head.appendChild(script);
+  });
+
+  return loadPromise;
+}
+
+function normalizeRoomCode(roomId: string): string {
+  const cleaned = roomId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 20);
+  return cleaned || 'OPEN-WORLD-1';
+}
+
+export async function fetchGamePushRooms(): Promise<
+  Array<{ id: string; title?: string; players: number }>
+> {
+  const gp = await loadGamePushSdk();
+  if (!gp) return [];
+
+  const counts = new Map<string, number>();
+  const customTitles = new Map<string, string>();
+
+  try {
+    let res = await gp.channels.fetchChannels({
+      tags: [GAMEPUSH_ROOM_TAG],
+      limit: 50,
+      offset: 0,
+    });
+    if (!res.items || res.items.length === 0) {
+      res = await gp.channels.fetchChannels({
+        limit: 50,
+        offset: 0,
+      });
+    }
+    for (const ch of res.items || []) {
+      const code = normalizeRoomCode(ch.name || '');
+      const online =
+        typeof ch.membersOnlineCount === 'number'
+          ? ch.membersOnlineCount
+          : typeof ch.membersCount === 'number'
+            ? ch.membersCount
+            : 0;
+      counts.set(code, Math.max(counts.get(code) ?? 0, online));
+      if (!DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code)) {
+        customTitles.set(code, `Комната ${code}`);
+      }
+    }
+  } catch (err) {
+    console.warn('[GamePush] fetchChannels failed:', err);
+  }
+
+  const list = DEFAULT_GAMEPUSH_ROOMS.map((d) => ({
+    id: d.id,
+    title: d.title,
+    players: counts.get(d.id) ?? 0,
+  }));
+
+  for (const [code, title] of customTitles.entries()) {
+    list.push({
+      id: code,
+      title,
+      players: counts.get(code) ?? 0,
+    });
+  }
+
+  return list;
+}
+
+export async function resolveOrCreateGamePushChannel(
+  gp: GamePushInstance,
+  rawRoomId: string
+): Promise<GamePushChannel> {
+  const roomCode = normalizeRoomCode(rawRoomId);
+  const template = readEnv('VITE_GAMEPUSH_CHANNEL_TEMPLATE') || GAMEPUSH_ROOM_TAG;
+
+  let found = await gp.channels.fetchChannels({
+    tags: [GAMEPUSH_ROOM_TAG],
+    search: roomCode,
+    limit: 20,
+    offset: 0,
+  });
+
+  let exact = (found.items || []).find(
+    (ch) =>
+      normalizeRoomCode(ch.name || '') === roomCode ||
+      (Array.isArray(ch.tags) && ch.tags.some((t) => normalizeRoomCode(t) === roomCode))
+  );
+
+  if (!exact) {
+    found = await gp.channels.fetchChannels({
+      search: roomCode,
+      limit: 20,
+      offset: 0,
+    });
+    exact = (found.items || []).find(
+      (ch) =>
+        normalizeRoomCode(ch.name || '') === roomCode ||
+        (Array.isArray(ch.tags) && ch.tags.some((t) => normalizeRoomCode(t) === roomCode))
+    );
+  }
+
+  if (exact) {
+    if (!exact.isJoined) {
+      try {
+        await gp.channels.join({ channelId: exact.id });
+      } catch {
+        // Ignore if player is already a member on the server side
+      }
+    }
+    return exact;
+  }
+
+  const defaultMeta = DEFAULT_GAMEPUSH_ROOMS.find((d) => d.id === roomCode);
+  const created = await gp.channels.createChannel({
+    template,
+    name: roomCode,
+    description: defaultMeta?.title || `Starfall Frontiers · ${roomCode}`,
+    tags: [GAMEPUSH_ROOM_TAG, roomCode],
+    capacity: 16,
+    visible: true,
+    private: false,
+  });
+
+  if (!created.isJoined) {
+    try {
+      await gp.channels.join({ channelId: created.id });
+    } catch {
+      // Creator is normally joined automatically
+    }
+  }
+
+  return created;
+}

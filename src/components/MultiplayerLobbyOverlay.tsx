@@ -22,7 +22,8 @@ import {
   getCharacterPreset,
   PLAYABLE_CHARACTER_PRESETS,
 } from '../game/characters';
-import { getMultiplayerApiBaseUrl } from '../game/multiplayer';
+import { fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
+import { shouldUseGamePushTransport } from '../game/multiplayer';
 
 interface RoomSummary {
   id: string;
@@ -96,17 +97,25 @@ export function MultiplayerLobbyOverlay({
   const preset = getCharacterPreset(characterId);
   const abilityMeta = getCharacterAbilityMeta(characterId);
 
+  const gpConfigured = isGamePushConfigured();
+
   const fetchRooms = useCallback(async () => {
     setLoadingRooms(true);
     try {
-      const apiBase = getMultiplayerApiBaseUrl(isYandexGames);
-      const res = await fetch(`${apiBase}/api/multiplayer/rooms`);
-      if (res.ok) {
-        const data = (await res.json()) as { rooms?: RoomSummary[] };
-        setRooms(Array.isArray(data.rooms) ? data.rooms : []);
+      if (shouldUseGamePushTransport()) {
+        const gpRooms = await fetchGamePushRooms();
+        setRooms(gpRooms);
+      } else if (!isYandexGames) {
+        const res = await fetch('/api/multiplayer/rooms');
+        if (res.ok) {
+          const data = (await res.json()) as { rooms?: RoomSummary[] };
+          setRooms(Array.isArray(data.rooms) ? data.rooms : []);
+        }
+      } else {
+        setRooms([]);
       }
     } catch {
-      // Ignore transient network failures (e.g. cold start or CORS before server redeploy)
+      // Ignore transient network failures
     } finally {
       setLoadingRooms(false);
     }
@@ -491,13 +500,29 @@ export function MultiplayerLobbyOverlay({
               </div>
 
               {isYandexGames ? (
-                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 space-y-1.5 text-xs text-emerald-100 leading-relaxed">
-                  <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                <div
+                  className={`p-3.5 rounded-xl border space-y-1.5 text-xs leading-relaxed ${
+                    gpConfigured
+                      ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
+                      : 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                  }`}
+                >
+                  <div
+                    className={`font-bold flex items-center gap-1.5 ${
+                      gpConfigured ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
                     <Globe className="w-4 h-4 shrink-0" />
-                    <span>Онлайн-сервер + гонки-призраки</span>
+                    <span>
+                      {gpConfigured
+                        ? 'Мультиплеер GamePush + гонки-призраки'
+                        : 'Онлайн-комнаты ожидают подключения'}
+                    </span>
                   </div>
                   <p className="text-slate-200">
-                    Живой мультиплеер подключён к выделенному WSS-серверу. Забеги в Кибер-Пространстве дополнительно сохраняются как асинхронные рекорды Яндекс Игр.
+                    {gpConfigured
+                      ? 'Живые комнаты работают через GamePush. Забеги в Кибер-Пространстве дополнительно сохраняются как асинхронные рекорды.'
+                      : 'Живые комнаты скоро будут доступны. Сейчас уже работают асинхронные гонки-призраки и таблица лидеров Яндекс Игр.'}
                   </p>
                 </div>
               ) : (
