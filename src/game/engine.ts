@@ -2184,6 +2184,14 @@ export class StarfallGameEngine {
     }
   }
 
+  public grantBonusRings(amount: number): void {
+    const safeAmount = Math.max(0, Math.floor(amount));
+    if (safeAmount <= 0) return;
+    this.rings += safeAmount;
+    this.score += safeAmount * 10;
+    soundEngine.playRing();
+  }
+
   public resetWorldRun(fullCampaign = false): void {
     if (this.activeCyberStage) {
       this.exitCyberStage(false);

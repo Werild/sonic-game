@@ -86,9 +86,9 @@ interface GameHudProps {
 }
 
 const PORTRAIT_MAP: Record<string, string> = {
-  hero: '/src/assets/images/portrait_hero_sonic_1797257659055.jpg',
-  tails: '/src/assets/images/portrait_fox_tails_1797257660247.jpg',
-  sage: '/src/assets/images/portrait_cyber_sage_1797257659068.jpg',
+  hero: './src/assets/images/portrait_hero_sonic_1797257659055.jpg',
+  tails: './src/assets/images/portrait_fox_tails_1797257660247.jpg',
+  sage: './src/assets/images/portrait_cyber_sage_1797257659068.jpg',
 };
 
 const STATE_LABELS: Record<HudSnapshot['movementState'], string> = {

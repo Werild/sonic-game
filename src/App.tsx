@@ -15,12 +15,14 @@ import { StarfallGameEngine, STORY_CHAPTERS } from './game/engine';
 import { createDefaultCustomization } from './game/characters';
 import { CYBER_STAGES } from './game/cyberspace';
 import { soundEngine } from './game/audio';
+import { yandexGames, YandexProfile, GhostSessionEntry, LeaderboardEntry, YandexDeviceType } from './game/yandex';
 import { TitleOverlay } from './components/TitleOverlay';
 import { MultiplayerLobbyOverlay } from './components/MultiplayerLobbyOverlay';
 import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
-import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut } from 'lucide-react';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut, Tv, BookmarkPlus } from 'lucide-react';
 
 const SAVE_KEY = 'starfall_frontiers_save_v1';
 const CUSTOM_SAVE_KEY = 'starfall_mp_custom_v1';
@@ -150,6 +152,21 @@ interface SavedMpProfile {
   roomId: string;
 }
 
+interface CloudSaveBundle extends Record<string, unknown> {
+  progress?: SavedProgress;
+  mpProfile?: SavedMpProfile;
+}
+
+function getProgressRank(save: SavedProgress | null | undefined): number {
+  if (!save) return -1;
+  return (
+    (save.emeralds || 0) * 10000 +
+    (save.memoryTokens || 0) * 1000 +
+    (save.chapterIndex || 0) * 500 +
+    (save.score || 0)
+  );
+}
+
 function loadMpProfile(): SavedMpProfile {
   try {
     const raw = localStorage.getItem(CUSTOM_SAVE_KEY);
@@ -177,9 +194,21 @@ export default function App() {
   const engineRef = useRef<StarfallGameEngine | null>(null);
 
   const initialSave = useRef<SavedProgress | null>(loadSave());
+  const latestSaveRef = useRef<SavedProgress | null>(initialSave.current);
   const initialMp = useRef<SavedMpProfile>(loadMpProfile());
   const isTouchInitially = useRef<boolean>(detectTouchDevice());
 
+  const [hasSave, setHasSave] = useState<boolean>(Boolean(initialSave.current));
+  const [yandexProfile, setYandexProfile] = useState<YandexProfile>(() => yandexGames.getProfile());
+  const [lang, setLang] = useState<'ru' | 'en'>(() => yandexGames.getLang());
+  const [deviceType, setDeviceType] = useState<YandexDeviceType>(() => yandexGames.getDeviceType());
+  const [canReview, setCanReview] = useState<boolean>(false);
+  const [canShortcut, setCanShortcut] = useState<boolean>(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState<boolean>(false);
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [ghostBoard, setGhostBoard] = useState<GhostSessionEntry[]>([]);
+  const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
   const [screen, setScreen] = useState<GameScreen>('title');
   const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
   const [mpCustom, setMpCustom] = useState<CharacterCustomization>(initialMp.current.custom);
@@ -199,11 +228,129 @@ export default function App() {
   const [worldMapOpen, setWorldMapOpen] = useState<boolean>(false);
   const [contextLost, setContextLost] = useState(false);
 
+  const screenRef = useRef<GameScreen>(screen);
+  const dialogueRef = useRef<DialogueEntry[] | null>(dialogue);
+  const cyberClearRef = useRef<CyberClearResult | null>(cyberClearResult);
+  const worldMapRef = useRef<boolean>(worldMapOpen);
+
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+  useEffect(() => {
+    dialogueRef.current = dialogue;
+  }, [dialogue]);
+  useEffect(() => {
+    cyberClearRef.current = cyberClearResult;
+  }, [cyberClearResult]);
+  useEffect(() => {
+    worldMapRef.current = worldMapOpen;
+  }, [worldMapOpen]);
+
+  const mutedRef = useRef<boolean>(muted);
+  const qualityRef = useRef<GraphicsQuality>(quality);
+  const mpProfileRef = useRef<SavedMpProfile>({
+    characterId: mpCharacterId,
+    custom: mpCustom,
+    roomId: mpRoomId,
+  });
+  const yandexInitializedRef = useRef<boolean>(false);
+  const lastCloudSaveAtRef = useRef<number>(0);
+  const lastCloudPayloadRef = useRef<string>('');
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+  useEffect(() => {
+    qualityRef.current = quality;
+  }, [quality]);
+  useEffect(() => {
+    mpProfileRef.current = { characterId: mpCharacterId, custom: mpCustom, roomId: mpRoomId };
+  }, [mpCharacterId, mpCustom, mpRoomId]);
+
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const persistProgress = useCallback((flush = false) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const data: SavedProgress = {
+      rings: eng.rings,
+      emeralds: eng.emeralds,
+      memoryTokens: eng.memoryTokens,
+      chapterIndex: eng.chapterIndex,
+      score: eng.score,
+      quality: qualityRef.current,
+      muted: mutedRef.current,
+    };
+    latestSaveRef.current = data;
+    setHasSave(true);
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      // ignore storage quota errors
+    }
+
+    if (yandexInitializedRef.current) {
+      const payload = { progress: data, mpProfile: mpProfileRef.current };
+      const serialized = JSON.stringify(payload);
+      const now = Date.now();
+      if (flush || (serialized !== lastCloudPayloadRef.current && now - lastCloudSaveAtRef.current >= 10000)) {
+        lastCloudSaveAtRef.current = now;
+        lastCloudPayloadRef.current = serialized;
+        void yandexGames.saveData(payload, flush);
+      }
+      void yandexGames.submitScore(eng.score, 'score');
+    }
+  }, []);
+
+  const applyCloudBundle = useCallback((cloud: Partial<CloudSaveBundle> | null, profile?: YandexProfile) => {
+    if (cloud?.progress) {
+      const cloudSave = cloud.progress;
+      const localSave = latestSaveRef.current ?? loadSave();
+      if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
+        latestSaveRef.current = cloudSave;
+        setHasSave(true);
+        try {
+          localStorage.setItem(SAVE_KEY, JSON.stringify(cloudSave));
+        } catch {
+          // ignore storage quota errors
+        }
+        if (cloudSave.quality) {
+          setQuality(cloudSave.quality);
+          engineRef.current?.applyQuality(cloudSave.quality);
+        }
+        if (typeof cloudSave.muted === 'boolean') {
+          setMuted(cloudSave.muted);
+          if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
+        }
+      }
+    }
+
+    if (cloud?.mpProfile) {
+      const charId = cloud.mpProfile.characterId || mpProfileRef.current.characterId;
+      const mergedCustom = {
+        ...createDefaultCustomization(charId, profile?.name || 'Игрок'),
+        ...(cloud.mpProfile.custom || {}),
+      };
+      const roomId = cloud.mpProfile.roomId || mpProfileRef.current.roomId;
+      setMpCharacterId(charId);
+      setMpCustom(mergedCustom);
+      setMpRoomId(roomId);
+      try {
+        localStorage.setItem(CUSTOM_SAVE_KEY, JSON.stringify({ characterId: charId, custom: mergedCustom, roomId }));
+      } catch {
+        // ignore storage quota errors
+      }
+    } else if (profile?.authorized && profile.name) {
+      setMpCustom((prev) => {
+        if (prev.playerName && prev.playerName !== 'Игрок') return prev;
+        return { ...prev, playerName: profile.name.slice(0, 18) };
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -221,11 +368,22 @@ export default function App() {
       },
       onToast: (msg) => showToast(msg),
       onVictory: () => {
+        persistProgress(true);
         engine.setPaused(true, false);
         setScreen('victory');
       },
       onCyberStageClear: (result) => {
+        setCyberRewardDoubled(false);
+        setGhostBoard([]);
+        persistProgress(true);
         setCyberClearResult(result);
+        const stageIdx = Math.max(
+          0,
+          CYBER_STAGES.findIndex((s) => s.id === result.stageId)
+        );
+        void yandexGames
+          .recordGhostFinish(stageIdx, result.time, result.scoreEarned, result.redRings, mpProfileRef.current.custom.playerName)
+          .then((entries) => setGhostBoard(entries));
       },
       onCyberRaceLaunch: () => {
         setCyberClearResult(null);
@@ -269,37 +427,144 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (screen !== 'playing') return;
-    const id = window.setInterval(() => {
-      const eng = engineRef.current;
-      if (!eng) return;
-      const data: SavedProgress = {
-        rings: eng.rings,
-        emeralds: eng.emeralds,
-        memoryTokens: eng.memoryTokens,
-        chapterIndex: eng.chapterIndex,
-        score: eng.score,
-        quality,
-        muted,
-      };
-      try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-      } catch {
-        // ignore storage quota errors
+    let active = true;
+    let unsubSdkPause: (() => void) | null = null;
+    let pausedByPlatform = false;
+
+    const pauseForPlatform = () => {
+      soundEngine.setMuted(true);
+      persistProgress(true);
+      const isManuallyPaused =
+        screenRef.current !== 'playing' ||
+        Boolean(dialogueRef.current) ||
+        Boolean(cyberClearRef.current) ||
+        worldMapRef.current;
+      if (!isManuallyPaused) {
+        pausedByPlatform = true;
+        engineRef.current?.setPaused(true, false);
+        yandexGames.stopGameplay();
       }
-    }, 2500);
-    return () => window.clearInterval(id);
-  }, [screen, quality, muted]);
+    };
+
+    const resumeFromPlatform = () => {
+      if (!document.hidden && document.hasFocus()) {
+        soundEngine.setMuted(mutedRef.current);
+      }
+      if (pausedByPlatform) {
+        pausedByPlatform = false;
+        const stillPlaying =
+          screenRef.current === 'playing' &&
+          !dialogueRef.current &&
+          !cyberClearRef.current &&
+          !worldMapRef.current;
+        if (stillPlaying) {
+          engineRef.current?.setPaused(false, false);
+          yandexGames.startGameplay();
+        }
+      }
+    };
+
+    void (async () => {
+      const profile = await yandexGames.init();
+      if (!active) return;
+      const detectedLang = yandexGames.getLang();
+      const detectedDevice = yandexGames.getDeviceType();
+      setLang(detectedLang);
+      setDeviceType(detectedDevice);
+      document.documentElement.lang = detectedLang;
+      if (detectedDevice === 'mobile' || detectedDevice === 'tablet') {
+        setTouchMode(true);
+      }
+      yandexInitializedRef.current = profile.available;
+      setYandexProfile(profile);
+
+      if (profile.available) {
+        unsubSdkPause = yandexGames.subscribePauseResume(pauseForPlatform, resumeFromPlatform);
+        const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
+        if (!active) return;
+        applyCloudBundle(cloud, profile);
+        yandexGames.ready();
+        const [reviewOk, shortcutOk] = await Promise.all([
+          yandexGames.checkCanReview(),
+          yandexGames.checkCanShortcut(),
+        ]);
+        if (!active) return;
+        setCanReview(reviewOk);
+        setCanShortcut(shortcutOk);
+      }
+    })();
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        pauseForPlatform();
+      } else {
+        resumeFromPlatform();
+      }
+    };
+    const onBlur = () => {
+      soundEngine.setMuted(true);
+      persistProgress(true);
+    };
+    const onFocus = () => {
+      if (!document.hidden) {
+        soundEngine.setMuted(mutedRef.current);
+      }
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      active = false;
+      unsubSdkPause?.();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, [applyCloudBundle, persistProgress]);
 
   useEffect(() => {
+    const activeGameplay = screen === 'playing' && !dialogue && !cyberClearResult && !worldMapOpen;
+    if (activeGameplay) {
+      yandexGames.startGameplay();
+      void yandexGames.hideBanner();
+    } else {
+      yandexGames.stopGameplay();
+      if (screen === 'title' || screen === 'paused' || screen === 'victory') {
+        void yandexGames.showBanner();
+      } else {
+        void yandexGames.hideBanner();
+      }
+    }
+  }, [screen, dialogue, cyberClearResult, worldMapOpen]);
+
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    const id = window.setInterval(() => {
+      persistProgress(false);
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [screen, persistProgress]);
+
+  useEffect(() => {
+    const profile: SavedMpProfile = { characterId: mpCharacterId, custom: mpCustom, roomId: mpRoomId };
     try {
-      localStorage.setItem(
-        CUSTOM_SAVE_KEY,
-        JSON.stringify({ characterId: mpCharacterId, custom: mpCustom, roomId: mpRoomId })
-      );
+      localStorage.setItem(CUSTOM_SAVE_KEY, JSON.stringify(profile));
     } catch {
       // ignore storage quota errors
     }
+    if (!yandexInitializedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void yandexGames.saveData({ mpProfile: profile }, false);
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, [mpCharacterId, mpCustom, mpRoomId]);
 
   useEffect(() => {
@@ -364,6 +629,9 @@ export default function App() {
 
   const handleStartNew = () => {
     soundEngine.init();
+    if (deviceType === 'mobile' || deviceType === 'tablet') {
+      void yandexGames.requestFullscreen();
+    }
     setCyberClearResult(null);
     setDialogue(null);
     engineRef.current?.exitMultiplayerMode();
@@ -372,11 +640,66 @@ export default function App() {
     engineRef.current?.startIntroCutscene();
   };
 
+  const handleOpenLeaderboard = useCallback(async () => {
+    setLeaderboardOpen(true);
+    setLeaderboardLoading(true);
+    const localBest = Math.max(engineRef.current?.score ?? 0, latestSaveRef.current?.score ?? 0);
+    const entries = await yandexGames.getLeaderboardEntries(
+      'score',
+      localBest,
+      mpProfileRef.current.custom.playerName
+    );
+    setLeaderboardEntries(entries);
+    setLeaderboardLoading(false);
+  }, []);
+
+  const handleRequestReview = useCallback(async () => {
+    const sent = await yandexGames.requestReview();
+    if (sent) {
+      setCanReview(false);
+      showToast(lang === 'en' ? 'Thank you for rating the game!' : 'Спасибо за оценку игры!');
+    } else {
+      const stillCan = await yandexGames.checkCanReview();
+      setCanReview(stillCan);
+    }
+  }, [lang, showToast]);
+
+  const handleAddShortcut = useCallback(async () => {
+    const accepted = await yandexGames.promptShortcut();
+    setCanShortcut(false);
+    if (accepted) {
+      engineRef.current?.grantBonusRings(25);
+      persistProgress(true);
+      showToast(
+        lang === 'en' ? 'Shortcut added! +25 rings bonus!' : 'Ярлык добавлен! Бонус: +25 колец!'
+      );
+    }
+  }, [lang, persistProgress, showToast]);
+
+  const handleYandexLogin = useCallback(async () => {
+    const profile = await yandexGames.requestAuth();
+    setYandexProfile(profile);
+    if (profile.authorized) {
+      const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
+      applyCloudBundle(cloud, profile);
+      const reviewOk = await yandexGames.checkCanReview();
+      setCanReview(reviewOk);
+      showToast(
+        lang === 'en'
+          ? `Yandex profile connected: ${profile.name || 'Player'}`
+          : `Профиль Яндекс подключён: ${profile.name || 'Игрок'}`
+      );
+    }
+  }, [applyCloudBundle, lang, showToast]);
+
   const handleContinue = () => {
     soundEngine.init();
+    if (deviceType === 'mobile' || deviceType === 'tablet') {
+      void yandexGames.requestFullscreen();
+    }
     setCyberClearResult(null);
     engineRef.current?.exitMultiplayerMode();
-    const saved = loadSave();
+    const saved = latestSaveRef.current ?? loadSave();
     if (saved && engineRef.current) {
       engineRef.current.restoreState(
         saved.rings,
@@ -436,9 +759,13 @@ export default function App() {
       {contextLost && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6 text-center">
           <div className="max-w-md space-y-3">
-            <h2 className="font-display text-xl font-bold text-white">Восстановление WebGL</h2>
+            <h2 className="font-display text-xl font-bold text-white">
+              {lang === 'en' ? 'Restoring WebGL' : 'Восстановление WebGL'}
+            </h2>
             <p className="text-sm text-slate-300">
-              Графический контекст был приостановлен браузером. Пожалуйста, обновите страницу.
+              {lang === 'en'
+                ? 'The graphics context was paused by the browser. Please reload the page.'
+                : 'Графический контекст был приостановлен браузером. Пожалуйста, обновите страницу.'}
             </p>
           </div>
         </div>
@@ -446,10 +773,16 @@ export default function App() {
 
       {screen === 'title' && (
         <TitleOverlay
-          hasSave={Boolean(initialSave.current)}
+          hasSave={hasSave}
           quality={quality}
           muted={muted}
           touchMode={touchMode}
+          lang={lang}
+          yandexProfile={yandexProfile}
+          canShortcut={canShortcut}
+          onAddShortcut={handleAddShortcut}
+          onOpenLeaderboard={handleOpenLeaderboard}
+          onYandexLogin={handleYandexLogin}
           onStartNew={handleStartNew}
           onContinue={handleContinue}
           onOpenMultiplayer={() => handleOpenMultiplayerLobby(false)}
@@ -458,12 +791,26 @@ export default function App() {
         />
       )}
 
+      <LeaderboardModal
+        isOpen={leaderboardOpen}
+        loading={leaderboardLoading}
+        entries={leaderboardEntries}
+        lang={lang}
+        showAuthHint={yandexProfile.available && !yandexProfile.authorized}
+        onRequestAuth={() => {
+          setLeaderboardOpen(false);
+          void handleYandexLogin();
+        }}
+        onClose={() => setLeaderboardOpen(false)}
+      />
+
       {screen === 'multiplayer_lobby' && (
         <MultiplayerLobbyOverlay
           characterId={mpCharacterId}
           custom={mpCustom}
           roomId={mpRoomId}
           inSession={mpLobbyInSession}
+          isYandexGames={yandexProfile.available}
           onChangeCharacter={handleChangeMpCharacter}
           onChangeRoomId={setMpRoomId}
           onRotatePreview={(dx) => engineRef.current?.rotatePreviewCamera(dx)}
@@ -699,8 +1046,77 @@ export default function App() {
                 className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 text-slate-950 font-bold text-sm rounded-xl border border-cyan-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(6,182,212,0.35)] active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>Продолжить игру</span>
+                <span>{lang === 'en' ? 'Resume Game' : 'Продолжить игру'}</span>
               </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenLeaderboard}
+                  className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-amber-200 font-semibold text-xs rounded-xl border border-amber-400/35 cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4 text-amber-300" />
+                  <span>{lang === 'en' ? 'Leaders' : 'Лидеры'}</span>
+                </button>
+                {canReview ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestReview}
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-cyan-200 font-semibold text-xs rounded-xl border border-cyan-400/35 cursor-pointer"
+                  >
+                    <Star className="w-4 h-4 text-cyan-300" />
+                    <span>{lang === 'en' ? 'Rate game' : 'Оценить'}</span>
+                  </button>
+                ) : canShortcut ? (
+                  <button
+                    type="button"
+                    onClick={handleAddShortcut}
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-emerald-200 font-semibold text-xs rounded-xl border border-emerald-400/35 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-4 h-4 text-emerald-300" />
+                    <span>{lang === 'en' ? 'Shortcut +25' : 'Ярлык +25'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-slate-200 font-semibold text-xs rounded-xl border border-white/12 cursor-pointer"
+                  >
+                    {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    <span>{muted ? (lang === 'en' ? 'Muted' : 'Без звука') : lang === 'en' ? 'Sound' : 'Звук'}</span>
+                  </button>
+                )}
+              </div>
+
+              {yandexProfile.available && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    yandexGames.showRewardedAdv(
+                      () => {
+                        engineRef.current?.grantBonusRings(50);
+                        persistProgress(true);
+                        showToast(
+                          lang === 'en'
+                            ? 'Video reward: +50 rings!'
+                            : 'Бонус за просмотр видео: +50 колец!'
+                        );
+                      },
+                      () => {
+                        soundEngine.setMuted(true);
+                        engineRef.current?.setPaused(true, false);
+                      },
+                      () => {
+                        soundEngine.setMuted(mutedRef.current);
+                      }
+                    );
+                  }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-amber-400/25 to-orange-500/25 hover:from-amber-400/35 hover:to-orange-500/35 text-amber-200 font-semibold text-sm rounded-xl border border-amber-400/50 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Tv className="w-4 h-4" />
+                  <span>{lang === 'en' ? 'Watch video for +50 rings' : 'Смотреть видео за +50 колец'}</span>
+                </button>
+              )}
 
               {hud.multiplayer.active ? (
                 <>
@@ -875,15 +1291,79 @@ export default function App() {
               </div>
             )}
 
+            {ghostBoard.length > 0 && (
+              <div className="rounded-xl bg-slate-950/90 border border-emerald-400/35 p-3 text-left space-y-1.5">
+                <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Забеги соперников (Призраки · {cyberClearResult.code})</span>
+                </div>
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {ghostBoard.map((g, idx) => (
+                    <div
+                      key={g.id}
+                      className={`flex items-center justify-between text-xs ${
+                        g.isSelf ? 'text-amber-300 font-bold' : 'text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {idx + 1}. {g.name}
+                      </span>
+                      <span className="font-mono tabular-nums shrink-0">
+                        {g.timeSec.toFixed(2)}с · ☆{g.redRings}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col gap-2.5">
+              {yandexProfile.available && !cyberRewardDoubled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const bonus = cyberClearResult.ringsEarned;
+                    yandexGames.showRewardedAdv(
+                      () => {
+                        setCyberRewardDoubled(true);
+                        engineRef.current?.grantBonusRings(bonus);
+                        persistProgress(true);
+                        showToast(`Награда удвоена за видео: +${bonus} колец!`);
+                      },
+                      () => {
+                        soundEngine.setMuted(true);
+                        engineRef.current?.setPaused(true, false);
+                      },
+                      () => {
+                        soundEngine.setMuted(mutedRef.current);
+                      }
+                    );
+                  }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-amber-400/30 to-orange-500/30 hover:from-amber-400/40 hover:to-orange-500/40 text-amber-200 font-bold text-sm rounded-xl border border-amber-400/55 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Tv className="w-4 h-4" />
+                  <span>Видео · удвоить (+{cyberClearResult.ringsEarned} колец)</span>
+                </button>
+              )}
+
               {cyberClearResult.nextStageId && (
                 <button
                   type="button"
                   onClick={() => {
                     const nextId = cyberClearResult.nextStageId!;
-                    setCyberClearResult(null);
-                    engineRef.current?.enterCyberStage(nextId);
-                    engineRef.current?.setPaused(false, false);
+                    const proceed = () => {
+                      soundEngine.setMuted(mutedRef.current);
+                      setCyberClearResult(null);
+                      engineRef.current?.enterCyberStage(nextId);
+                      engineRef.current?.setPaused(false, false);
+                    };
+                    yandexGames.showFullscreenAdv(
+                      () => {
+                        soundEngine.setMuted(true);
+                        engineRef.current?.setPaused(true, false);
+                      },
+                      proceed
+                    );
                   }}
                   className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 text-slate-950 font-bold text-sm rounded-xl border border-cyan-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(6,182,212,0.35)] active:scale-[0.98] transition-all cursor-pointer"
                 >
@@ -895,9 +1375,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setCyberClearResult(null);
-                  engineRef.current?.restartCyberStage();
-                  engineRef.current?.setPaused(false, false);
+                  const proceed = () => {
+                    soundEngine.setMuted(mutedRef.current);
+                    setCyberClearResult(null);
+                    engineRef.current?.restartCyberStage();
+                    engineRef.current?.setPaused(false, false);
+                  };
+                  yandexGames.showFullscreenAdv(
+                    () => {
+                      soundEngine.setMuted(true);
+                      engineRef.current?.setPaused(true, false);
+                    },
+                    proceed
+                  );
                 }}
                 className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 active:scale-[0.98] transition-all cursor-pointer"
               >
@@ -908,9 +1398,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setCyberClearResult(null);
-                  engineRef.current?.exitCyberStage(true);
-                  engineRef.current?.setPaused(false, false);
+                  const proceed = () => {
+                    soundEngine.setMuted(mutedRef.current);
+                    setCyberClearResult(null);
+                    engineRef.current?.exitCyberStage(true);
+                    engineRef.current?.setPaused(false, false);
+                  };
+                  yandexGames.showFullscreenAdv(
+                    () => {
+                      soundEngine.setMuted(true);
+                      engineRef.current?.setPaused(true, false);
+                    },
+                    proceed
+                  );
                 }}
                 className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
               >
@@ -972,14 +1472,32 @@ export default function App() {
                 }}
                 className="min-h-[48px] px-5 py-3 bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-bold text-sm rounded-xl border border-amber-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(245,158,11,0.35)] active:scale-[0.98] transition-all cursor-pointer"
               >
-                Свободный полёт (Супер-Форма)
+                {lang === 'en' ? 'Free Flight (Super Form)' : 'Свободный полёт (Супер-Форма)'}
+              </button>
+              {canReview && (
+                <button
+                  type="button"
+                  onClick={handleRequestReview}
+                  className="min-h-[48px] px-5 py-3 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-semibold text-sm rounded-xl border border-cyan-400/50 flex items-center gap-2 cursor-pointer"
+                >
+                  <Star className="w-4 h-4" />
+                  <span>{lang === 'en' ? 'Rate game' : 'Оценить игру'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleOpenLeaderboard}
+                className="min-h-[48px] px-5 py-3 bg-slate-800 hover:bg-slate-700 text-amber-200 font-semibold text-sm rounded-xl border border-amber-400/40 flex items-center gap-2 cursor-pointer"
+              >
+                <Trophy className="w-4 h-4 text-amber-300" />
+                <span>{lang === 'en' ? 'Leaderboard' : 'Таблица лидеров'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setScreen('title')}
                 className="min-h-[48px] px-5 py-3 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
               >
-                В главное меню
+                {lang === 'en' ? 'Main Menu' : 'В главное меню'}
               </button>
             </div>
           </div>

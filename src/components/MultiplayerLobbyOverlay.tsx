@@ -34,6 +34,7 @@ interface MultiplayerLobbyOverlayProps {
   custom: CharacterCustomization;
   roomId: string;
   inSession?: boolean;
+  isYandexGames?: boolean;
   onChangeCharacter: (id: PlayableCharacterId, nextCustom: CharacterCustomization) => void;
   onChangeRoomId: (roomId: string) => void;
   onRotatePreview: (dx: number) => void;
@@ -77,6 +78,7 @@ export function MultiplayerLobbyOverlay({
   custom,
   roomId,
   inSession = false,
+  isYandexGames = false,
   onChangeCharacter,
   onChangeRoomId,
   onRotatePreview,
@@ -94,6 +96,7 @@ export function MultiplayerLobbyOverlay({
   const abilityMeta = getCharacterAbilityMeta(characterId);
 
   const fetchRooms = useCallback(async () => {
+    if (isYandexGames) return;
     setLoadingRooms(true);
     try {
       const res = await fetch('/api/multiplayer/rooms');
@@ -106,11 +109,13 @@ export function MultiplayerLobbyOverlay({
     } finally {
       setLoadingRooms(false);
     }
-  }, []);
+  }, [isYandexGames]);
 
   useEffect(() => {
-    fetchRooms();
-  }, [fetchRooms]);
+    if (!isYandexGames) {
+      fetchRooms();
+    }
+  }, [fetchRooms, isYandexGames]);
 
   const handleSelectCharacter = (id: PlayableCharacterId) => {
     const defaults = createDefaultCustomization(id, custom.playerName || 'Игрок');
@@ -486,73 +491,87 @@ export function MultiplayerLobbyOverlay({
                 </div>
               </div>
 
-              {/* Radmin VPN Host IP Input */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300" htmlFor="radmin-ip-input">
-                  IP-адрес друга по Radmin VPN (оставьте пустым, если хост вы)
-                </label>
-                <input
-                  id="radmin-ip-input"
-                  type="text"
-                  maxLength={40}
-                  defaultValue={typeof window !== 'undefined' ? localStorage.getItem('starfall_radmin_ip') || '' : ''}
-                  onChange={(e) => {
-                    const val = e.target.value.trim();
-                    if (val) {
-                      localStorage.setItem('starfall_radmin_ip', val);
-                    } else {
-                      localStorage.removeItem('starfall_radmin_ip');
-                    }
-                  }}
-                  placeholder="Например: 26.54.12.88"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm font-mono text-white"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-300">Активные комнаты онлайн</span>
-                  <button
-                    type="button"
-                    onClick={fetchRooms}
-                    className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${loadingRooms ? 'animate-spin' : ''}`} />
-                    <span>Обновить</span>
-                  </button>
+              {isYandexGames ? (
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-400/35 space-y-2 text-xs text-emerald-100 leading-relaxed">
+                  <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <Globe className="w-4 h-4 shrink-0" />
+                    <span>Асинхронные гонки-призраки (Яндекс Игры)</span>
+                  </div>
+                  <p className="text-slate-200">
+                    Проходите любые уровни Кибер-Пространства — ваши забеги автоматически сохраняются через модуль асинхронного мультиплеера Яндекс Игр и сравниваются с результатами других игроков.
+                  </p>
                 </div>
-
-                {rooms.length === 0 ? (
-                  <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-slate-400">
-                    Сейчас нет активных комнат — создайте комнату, войдя в «{roomId || 'OPEN-WORLD-1'}»!
-                  </div>
-                ) : (
+              ) : (
+                <>
+                  {/* Radmin VPN Host IP Input */}
                   <div className="space-y-1.5">
-                    {rooms.map((rm) => (
-                      <button
-                        key={rm.id}
-                        type="button"
-                        onClick={() => onChangeRoomId(rm.id)}
-                        className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
-                          roomId === rm.id
-                            ? 'bg-cyan-500/15 border-cyan-400 text-white'
-                            : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25'
-                        }`}
-                      >
-                        <div className="text-left min-w-0">
-                          <div className="font-mono font-bold truncate">{rm.id}</div>
-                          {rm.title && (
-                            <div className="text-[10px] text-slate-400 truncate">{rm.title}</div>
-                          )}
-                        </div>
-                        <span className="text-emerald-300 font-semibold tabular-nums shrink-0">
-                          {rm.players} игрок(ов)
-                        </span>
-                      </button>
-                    ))}
+                    <label className="block text-xs font-semibold text-slate-300" htmlFor="radmin-ip-input">
+                      IP-адрес друга по Radmin VPN (оставьте пустым, если хост вы)
+                    </label>
+                    <input
+                      id="radmin-ip-input"
+                      type="text"
+                      maxLength={40}
+                      defaultValue={typeof window !== 'undefined' ? localStorage.getItem('starfall_radmin_ip') || '' : ''}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (val) {
+                          localStorage.setItem('starfall_radmin_ip', val);
+                        } else {
+                          localStorage.removeItem('starfall_radmin_ip');
+                        }
+                      }}
+                      placeholder="Например: 26.54.12.88"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm font-mono text-white"
+                    />
                   </div>
-                )}
-              </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300">Активные комнаты онлайн</span>
+                      <button
+                        type="button"
+                        onClick={fetchRooms}
+                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${loadingRooms ? 'animate-spin' : ''}`} />
+                        <span>Обновить</span>
+                      </button>
+                    </div>
+
+                    {rooms.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-slate-400">
+                        Сейчас нет активных комнат — создайте комнату, войдя в «{roomId || 'OPEN-WORLD-1'}»!
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {rooms.map((rm) => (
+                          <button
+                            key={rm.id}
+                            type="button"
+                            onClick={() => onChangeRoomId(rm.id)}
+                            className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
+                              roomId === rm.id
+                                ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                                : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="text-left min-w-0">
+                              <div className="font-mono font-bold truncate">{rm.id}</div>
+                              {rm.title && (
+                                <div className="text-[10px] text-slate-400 truncate">{rm.title}</div>
+                              )}
+                            </div>
+                            <span className="text-emerald-300 font-semibold tabular-nums shrink-0">
+                              {rm.players} игрок(ов)
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
