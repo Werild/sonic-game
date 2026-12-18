@@ -210,6 +210,7 @@ export class MultiplayerClient {
   private gpVisibilityBound = false;
   private gpConnectInFlight = false;
   private gpStatePublishingBlocked = false;
+  private gpStateRetryTimer: number | null = null;
   private gpIntentionalDisconnect = false;
   private lastErrorNotified = '';
 
@@ -802,6 +803,10 @@ export class MultiplayerClient {
   private gpOnConnect = () => {
     if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
     this.gpStatePublishingBlocked = false;
+    if (this.gpStateRetryTimer !== null) {
+      window.clearTimeout(this.gpStateRetryTimer);
+      this.gpStateRetryTimer = null;
+    }
     console.info(
       `[GamePush] Connect event: isConnected=${this.gp.multiplayer.isConnected}, isHost=${this.gp.multiplayer.isHost}, players=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
     );
@@ -810,10 +815,32 @@ export class MultiplayerClient {
   private gpOnErrorSendState = (err: unknown) => {
     const code = (err as { code?: number })?.code;
     if (code === 11) {
-      // Centrifugo has already closed the transport. Stop feeding new player
-      // states until GamePush emits a fresh connect event; otherwise the SDK
-      // repeatedly attempts to publish over the dead connection.
+      // The transport is closed. Wait for a real GamePush connect event.
       this.gpStatePublishingBlocked = true;
+      if (this.gpStateRetryTimer !== null) {
+        window.clearTimeout(this.gpStateRetryTimer);
+        this.gpStateRetryTimer = null;
+      }
+      console.warn('[GamePush] State publishing paused: Centrifugo connection closed.');
+      return;
+    }
+    if (code === 1) {
+      // A timeout is transient: briefly reduce pressure on the SDK transport,
+      // then resume only if the multiplayer connection is still alive.
+      this.gpStatePublishingBlocked = true;
+      if (this.gpStateRetryTimer !== null) window.clearTimeout(this.gpStateRetryTimer);
+      this.gpStateRetryTimer = window.setTimeout(() => {
+        this.gpStateRetryTimer = null;
+        if (
+          this.active &&
+          this.mode === 'gamepush' &&
+          this.gp?.multiplayer.isConnected
+        ) {
+          this.gpStatePublishingBlocked = false;
+          console.info('[GamePush] Resuming state publishing after timeout cooldown.');
+        }
+      }, 1500);
+      console.warn('[GamePush] State publish timeout; cooling down for 1500ms.', this.gp?.multiplayer.networkStats);
       return;
     }
     console.warn('[GamePush] error:sendState:', err, 'networkStats=', this.gp?.multiplayer.networkStats);
@@ -1356,6 +1383,11 @@ export class MultiplayerClient {
 
   public disconnect(notify = true): void {
     this.active = false;
+    if (this.gpStateRetryTimer !== null) {
+      window.clearTimeout(this.gpStateRetryTimer);
+      this.gpStateRetryTimer = null;
+    }
+    this.gpStatePublishingBlocked = false;
     this.stopGpCountdown();
     this.clearAllGpPendingLeaves();
     if (this.gpKeepAliveTimer !== null) {
