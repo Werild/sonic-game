@@ -240,7 +240,10 @@ interface RemotePlayerVisual {
   chatText: string;
   chatUntil: number;
   targetPos: THREE.Vector3;
+  previousTargetPos: THREE.Vector3;
   currentPos: THREE.Vector3;
+  previousTargetAt: number;
+  targetUpdatedAt: number;
   targetYaw: number;
   currentYaw: number;
   vx: number;
@@ -271,6 +274,8 @@ const _wingRPos = new THREE.Vector3();
 const _exhLPos = new THREE.Vector3();
 const _exhRPos = new THREE.Vector3();
 const _cutForward = new THREE.Vector3();
+const _remotePredictedPos = new THREE.Vector3();
+const _remoteVelocity = new THREE.Vector3();
 
 export class StarfallGameEngine {
   private container: HTMLElement;
@@ -1317,7 +1322,10 @@ export class StarfallGameEngine {
       chatText: '',
       chatUntil: 0,
       targetPos: new THREE.Vector3(st.x, st.y, st.z),
+      previousTargetPos: new THREE.Vector3(st.x, st.y, st.z),
       currentPos: new THREE.Vector3(st.x, st.y, st.z),
+      previousTargetAt: performance.now(),
+      targetUpdatedAt: performance.now(),
       targetYaw: st.yaw,
       currentYaw: st.yaw,
       vx: st.vx,
@@ -1386,7 +1394,11 @@ export class StarfallGameEngine {
       onPlayerState: (id, st) => {
         const rp = this.remotePlayers.get(id);
         if (!rp) return;
+        const receivedAt = performance.now();
+        rp.previousTargetPos.copy(rp.targetPos);
+        rp.previousTargetAt = rp.targetUpdatedAt || receivedAt;
         rp.targetPos.set(st.x, st.y, st.z);
+        rp.targetUpdatedAt = receivedAt;
         rp.targetYaw = st.yaw;
         rp.vx = st.vx;
         rp.vy = st.vy;
@@ -1877,8 +1889,10 @@ export class StarfallGameEngine {
   private updateRemotePlayers(dt: number): void {
     if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
     const now = performance.now();
-    const posBlend = 1 - Math.exp(-14 * dt);
-    const yawBlend = 1 - Math.exp(-14 * dt);
+    const yawBlend = 1 - Math.exp(-18 * dt);
+    // Render remote movement slightly behind the newest packet so ordinary
+    // packet jitter is absorbed instead of appearing as visible teleporting.
+    const interpolationDelayMs = 90;
 
     for (const rp of this.remotePlayers.values()) {
       if (rp.chatText && rp.chatUntil > 0 && now > rp.chatUntil) {
@@ -1889,9 +1903,31 @@ export class StarfallGameEngine {
 
       const distSq = rp.currentPos.distanceToSquared(rp.targetPos);
       if (distSq > 2025) {
+        // Large discontinuities are intentional teleports / respawns.
         rp.currentPos.copy(rp.targetPos);
+        rp.previousTargetPos.copy(rp.targetPos);
+        rp.previousTargetAt = now;
+        rp.targetUpdatedAt = now;
       } else {
-        rp.currentPos.lerp(rp.targetPos, posBlend);
+        const sampleTime = now - interpolationDelayMs;
+        const packetSpan = Math.max(1, rp.targetUpdatedAt - rp.previousTargetAt);
+        if (sampleTime <= rp.targetUpdatedAt) {
+          const alpha = THREE.MathUtils.clamp(
+            (sampleTime - rp.previousTargetAt) / packetSpan,
+            0,
+            1
+          );
+          rp.currentPos.lerpVectors(rp.previousTargetPos, rp.targetPos, alpha);
+        } else {
+          // If a packet is late, briefly extrapolate using its velocity rather
+          // than freezing at the last received position. Keep the horizon short.
+          const extrapolation = Math.min(0.12, (sampleTime - rp.targetUpdatedAt) / 1000);
+          const predicted = _remotePredictedPos.copy(rp.targetPos).addScaledVector(
+            _remoteVelocity.set(rp.vx, rp.vy, rp.vz),
+            extrapolation
+          );
+          rp.currentPos.lerp(predicted, 1 - Math.exp(-22 * dt));
+        }
       }
 
       const yawDiff = Math.atan2(
