@@ -7,9 +7,9 @@ import { defineConfig } from 'vite';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
-    base: './',
+    base: command === 'build' ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -47,8 +47,9 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // HMR is disabled in AI Studio to prevent WebSocket disconnect reload loops in the preview iframe.
+      // HMR and Vite WS are disabled in AI Studio to prevent port 24678 collisions and reload loops in the preview iframe.
       hmr: false,
+      ws: false,
       watch: null,
       allowedHosts: true as const,
       cors: true,

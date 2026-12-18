@@ -7,6 +7,59 @@ import {
   RemotePlayerStatePayload,
 } from './types';
 
+export const DEFAULT_ONLINE_SERVER_URL = 'https://sonic-game-s3x1.onrender.com';
+
+function isYandexGamesHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.YaGames && typeof window.YaGames.init === 'function') {
+    return true;
+  }
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h.endsWith('.yandex.net') ||
+    h.endsWith('.yandex.ru') ||
+    h.endsWith('.yandex.com') ||
+    h.endsWith('.yandex.by') ||
+    h.endsWith('.yandex.kz') ||
+    h.endsWith('.yandex.uz')
+  );
+}
+
+function getConfiguredServerUrl(): string {
+  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_MULTIPLAYER_SERVER_URL;
+  return typeof envUrl === 'string' ? envUrl.trim().replace(/\/+$/, '') : '';
+}
+
+export function getMultiplayerApiBaseUrl(isYandexGames = false): string {
+  const envUrl = getConfiguredServerUrl();
+  if (envUrl) return envUrl;
+  if (isYandexGames || isYandexGamesHost()) {
+    return DEFAULT_ONLINE_SERVER_URL;
+  }
+  return '';
+}
+
+export function getMultiplayerWsUrl(isYandexGames = false): string {
+  if (typeof window === 'undefined') return 'ws://localhost:3000/ws';
+  const yandex = isYandexGames || isYandexGamesHost();
+  if (!yandex) {
+    const customHost = localStorage.getItem('starfall_radmin_ip')?.trim();
+    if (customHost) {
+      return `ws://${customHost}:3000/ws`;
+    }
+  }
+  const envUrl = getConfiguredServerUrl();
+  if (envUrl) {
+    return `${envUrl.replace(/^http/i, 'ws')}/ws`;
+  }
+  if (yandex) {
+    return `${DEFAULT_ONLINE_SERVER_URL.replace(/^http/i, 'ws')}/ws`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
 export interface BrawlHitEvent {
   fromId: string;
   fromName: string;
@@ -114,10 +167,7 @@ export class MultiplayerClient {
 
   private openSocket(): void {
     if (!this.active || typeof window === 'undefined') return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const customHost = localStorage.getItem('starfall_radmin_ip');
-    const host = customHost ? `${customHost}:3000` : window.location.host;
-    const url = `${proto}//${host}/ws`;
+    const url = getMultiplayerWsUrl();
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);

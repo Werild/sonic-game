@@ -304,8 +304,21 @@ async function startServer() {
     session.player = null;
   };
 
-  // REST API: Live public rooms directory
+  // Lightweight health check for Render / uptime monitoring
+  app.get('/health', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json({ ok: true, rooms: rooms.size });
+  });
+
+  // REST API: Live public rooms directory (with CORS for Yandex Games origin)
+  app.options('/api/multiplayer/rooms', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.sendStatus(204);
+  });
   app.get('/api/multiplayer/rooms', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     const defaults = [
       { id: 'OPEN-WORLD-1', title: 'Открытый мир · Кронос + Арес #1' },
       { id: 'OPEN-WORLD-2', title: 'Скоростная трасса · Кронос + Арес #2' },
@@ -328,12 +341,17 @@ async function startServer() {
     res.json({ rooms: list });
   });
 
+  let viteServer: { close: () => Promise<void> } | null = null;
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/sdk.js', (_req, res) => {
+      res.type('application/javascript').send('/* Yandex Games SDK is injected in production */\n');
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, watch: null, allowedHosts: true, cors: true },
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null, allowedHosts: true, cors: true },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -675,10 +693,39 @@ async function startServer() {
   }, 15000);
 
   wss.on('close', () => clearInterval(heartbeat));
+  wss.on('error', (err) => {
+    console.error('[WSS] error:', err);
+  });
+  server.on('error', (err) => {
+    console.error('[HTTP] server error:', err);
+  });
 
-  const port = Number(process.env.PORT) || 3000;
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`Starfall Frontiers server listening on http://0.0.0.0:${port}`);
+  const portArgIdx = process.argv.indexOf('--port');
+  const cliPort =
+    portArgIdx !== -1 && process.argv[portArgIdx + 1] ? Number(process.argv[portArgIdx + 1]) : NaN;
+  const hostArgIdx = process.argv.indexOf('--host');
+  const cliHost =
+    hostArgIdx !== -1 && process.argv[hostArgIdx + 1] ? process.argv[hostArgIdx + 1] : '';
+  const port = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT) || 3000;
+  const host = cliHost || process.env.HOST || '0.0.0.0';
+
+  const shutdown = () => {
+    clearInterval(heartbeat);
+    wss.close();
+    server.close(() => {
+      if (viteServer) {
+        void viteServer.close().finally(() => process.exit(0));
+      } else {
+        process.exit(0);
+      }
+    });
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  server.listen(port, host, () => {
+    console.log(`Starfall Frontiers server listening on http://${host}:${port}`);
   });
 }
 
