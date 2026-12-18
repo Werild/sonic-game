@@ -70,6 +70,7 @@ export interface GamePushChannelsAPI {
 export interface GamePushInstance {
   player: {
     id: number;
+    ready?: Promise<unknown>;
     name?: string;
     location?: string;
   };
@@ -97,11 +98,17 @@ function readEnv(key: string): string {
   return typeof env?.[key] === 'string' ? env[key]!.trim() : '';
 }
 
+export const DEFAULT_GAMEPUSH_PROJECT_ID = 35635;
+export const DEFAULT_GAMEPUSH_PUBLIC_TOKEN = 'onyZ3L2sA1vtVDnDzldtACWso1qSduQW';
+
 export function getGamePushConfig(): { projectId: number; publicToken: string } | null {
   const rawId = readEnv('VITE_GAMEPUSH_PROJECT_ID');
-  const publicToken = readEnv('VITE_GAMEPUSH_PUBLIC_TOKEN');
-  const projectId = Number(rawId);
-  if (!Number.isFinite(projectId) || projectId <= 0 || !publicToken) {
+  const envToken = readEnv('VITE_GAMEPUSH_PUBLIC_TOKEN');
+  const parsedId = Number(rawId);
+  const projectId =
+    Number.isFinite(parsedId) && parsedId > 0 ? parsedId : DEFAULT_GAMEPUSH_PROJECT_ID;
+  const publicToken = envToken || DEFAULT_GAMEPUSH_PUBLIC_TOKEN;
+  if (!projectId || !publicToken) {
     return null;
   }
   return { projectId, publicToken };
@@ -126,7 +133,11 @@ export function getGamePushInstance(): GamePushInstance | null {
 export function loadGamePushSdk(): Promise<GamePushInstance | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
   const existing = getGamePushInstance();
-  if (existing) return Promise.resolve(existing);
+  if (existing) {
+    return Promise.resolve(existing.player?.ready ?? null)
+      .catch(() => null)
+      .then(() => existing);
+  }
 
   const cfg = getGamePushConfig();
   if (!cfg) return Promise.resolve(null);
@@ -141,6 +152,8 @@ export function loadGamePushSdk(): Promise<GamePushInstance | null> {
       if (gp) {
         cachedGp = gp;
         window.gp = gp;
+      } else {
+        loadPromise = null;
       }
       resolve(gp);
     };
@@ -150,13 +163,20 @@ export function loadGamePushSdk(): Promise<GamePushInstance | null> {
     }, 15000);
 
     const prevInit = window.onGPInit;
-    window.onGPInit = (gp: GamePushInstance) => {
-      window.clearTimeout(timeout);
+    window.onGPInit = async (gp: GamePushInstance) => {
       try {
         prevInit?.(gp);
       } catch {
         // ignore previous handler errors
       }
+      try {
+        if (gp?.player?.ready) {
+          await gp.player.ready;
+        }
+      } catch (err) {
+        console.warn('[GamePush] player.ready warning:', err);
+      }
+      window.clearTimeout(timeout);
       finish(gp);
     };
 
@@ -173,7 +193,6 @@ export function loadGamePushSdk(): Promise<GamePushInstance | null> {
     )}&publicToken=${encodeURIComponent(cfg.publicToken)}&callback=onGPInit`;
     script.onerror = () => {
       window.clearTimeout(timeout);
-      loadPromise = null;
       finish(null);
     };
     document.head.appendChild(script);
