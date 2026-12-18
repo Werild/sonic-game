@@ -31,6 +31,15 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'strip-local-crossorigin',
+        apply: 'build',
+        transformIndexHtml(html: string): string {
+          return html
+            .replace(/<script([^>]*)\scrossorigin(?=\s|>)([^>]*src="\.\/assets\/)/g, '<script$1$2')
+            .replace(/<link([^>]*)\scrossorigin(?=\s|>)([^>]*href="\.\/assets\/)/g, '<link$1$2');
+        },
+      },
     ],
     resolve: {
       alias: {

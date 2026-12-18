@@ -161,6 +161,7 @@ declare global {
     YaGames?: {
       init: () => Promise<YandexSDK>;
     };
+    __ysdkInitPromise?: Promise<YandexSDK | null>;
   }
 }
 
@@ -252,15 +253,34 @@ class YandexGamesService {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      if (typeof window === 'undefined' || !window.YaGames) {
+      if (typeof window === 'undefined') {
         return { ...DEFAULT_PROFILE };
       }
 
       try {
-        this.ysdk = await window.YaGames.init();
+        if (window.__ysdkInitPromise) {
+          this.ysdk = await window.__ysdkInitPromise;
+        } else if (window.YaGames && typeof window.YaGames.init === 'function') {
+          this.ysdk = await window.YaGames.init();
+        } else {
+          this.ysdk = null;
+        }
       } catch {
         this.ysdk = null;
+      }
+
+      if (!this.ysdk) {
         return { ...DEFAULT_PROFILE };
+      }
+
+      // Immediately read i18n.lang so Yandex Debug Panel detects I18N usage right after init.
+      try {
+        const sdkLang = this.ysdk.environment?.i18n?.lang;
+        if (sdkLang) {
+          document.documentElement.lang = sdkLang.toLowerCase().startsWith('en') ? 'en' : 'ru';
+        }
+      } catch {
+        // ignore i18n access errors
       }
 
       try {

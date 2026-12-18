@@ -359,54 +359,67 @@ export default function App() {
 
     soundEngine.setMuted(muted);
 
-    const engine = new StarfallGameEngine(el, quality, {
-      onHudUpdate: (snap) => setHud(snap),
-      onDialogueTrigger: (lines) => {
-        setDialogue(lines);
-        setDialogueIdx(0);
-        engine.setPaused(true, false);
-      },
-      onToast: (msg) => showToast(msg),
-      onVictory: () => {
-        persistProgress(true);
-        engine.setPaused(true, false);
-        setScreen('victory');
-      },
-      onCyberStageClear: (result) => {
-        setCyberRewardDoubled(false);
-        setGhostBoard([]);
-        persistProgress(true);
-        setCyberClearResult(result);
-        const stageIdx = Math.max(
-          0,
-          CYBER_STAGES.findIndex((s) => s.id === result.stageId)
-        );
-        void yandexGames
-          .recordGhostFinish(stageIdx, result.time, result.scoreEarned, result.redRings, mpProfileRef.current.custom.playerName)
-          .then((entries) => setGhostBoard(entries));
-      },
-      onCyberRaceLaunch: () => {
-        setCyberClearResult(null);
-        setDialogue(null);
-        setScreen('playing');
-      },
-      onCutsceneUpdate: (snap) => {
-        setCutscene(snap);
-        if (snap.active) {
-          setScreen((prev) => (prev === 'cutscene' ? prev : 'cutscene'));
-        }
-      },
-      onCutsceneFinish: () => {
-        setScreen('playing');
-        engine.setPaused(false, false);
-        if (engine.currentWorldZone === 'ares_city') {
-          showToast('Город Арес (4K): Собери 7 Изумрудов Хаоса среди руин и джунглей!');
-        } else {
-          showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
-        }
-      },
-    });
-    engineRef.current = engine;
+    let engine: StarfallGameEngine | null = null;
+    try {
+      engine = new StarfallGameEngine(el, quality, {
+        onHudUpdate: (snap) => setHud(snap),
+        onDialogueTrigger: (lines) => {
+          setDialogue(lines);
+          setDialogueIdx(0);
+          engine?.setPaused(true, false);
+        },
+        onToast: (msg) => showToast(msg),
+        onVictory: () => {
+          persistProgress(true);
+          engine?.setPaused(true, false);
+          setScreen('victory');
+        },
+        onCyberStageClear: (result) => {
+          setCyberRewardDoubled(false);
+          setGhostBoard([]);
+          persistProgress(true);
+          setCyberClearResult(result);
+          const stageIdx = Math.max(
+            0,
+            CYBER_STAGES.findIndex((s) => s.id === result.stageId)
+          );
+          void yandexGames
+            .recordGhostFinish(
+              stageIdx,
+              result.time,
+              result.scoreEarned,
+              result.redRings,
+              mpProfileRef.current.custom.playerName
+            )
+            .then((entries) => setGhostBoard(entries));
+        },
+        onCyberRaceLaunch: () => {
+          setCyberClearResult(null);
+          setDialogue(null);
+          setScreen('playing');
+        },
+        onCutsceneUpdate: (snap) => {
+          setCutscene(snap);
+          if (snap.active) {
+            setScreen((prev) => (prev === 'cutscene' ? prev : 'cutscene'));
+          }
+        },
+        onCutsceneFinish: () => {
+          setScreen('playing');
+          engine?.setPaused(false, false);
+          if (engine?.currentWorldZone === 'ares_city') {
+            showToast('Город Арес (4K): Собери 7 Изумрудов Хаоса среди руин и джунглей!');
+          } else {
+            showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
+          }
+        },
+      });
+      engineRef.current = engine;
+    } catch (err) {
+      console.error('[StarfallGameEngine] init failed:', err);
+      setContextLost(true);
+      return;
+    }
 
     const canvas = el.querySelector('canvas');
     const onLost = (e: Event) => {
@@ -420,7 +433,7 @@ export default function App() {
     return () => {
       canvas?.removeEventListener('webglcontextlost', onLost);
       canvas?.removeEventListener('webglcontextrestored', onRestored);
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -480,15 +493,15 @@ export default function App() {
 
       if (profile.available) {
         unsubSdkPause = yandexGames.subscribePauseResume(pauseForPlatform, resumeFromPlatform);
-        const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
-        if (!active) return;
-        applyCloudBundle(cloud, profile);
+        // Signal Game Ready immediately after SDK init so the menu/game never hangs waiting on network saves.
         yandexGames.ready();
-        const [reviewOk, shortcutOk] = await Promise.all([
+        const [cloud, reviewOk, shortcutOk] = await Promise.all([
+          yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']),
           yandexGames.checkCanReview(),
           yandexGames.checkCanShortcut(),
         ]);
         if (!active) return;
+        applyCloudBundle(cloud, profile);
         setCanReview(reviewOk);
         setCanShortcut(shortcutOk);
       }
