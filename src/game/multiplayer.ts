@@ -208,6 +208,8 @@ export class MultiplayerClient {
   private gpCountdownTimer: number | null = null;
   private gpListenersBound = false;
   private gpVisibilityBound = false;
+  private gpConnectInFlight = false;
+  private gpIntentionalDisconnect = false;
   private lastErrorNotified = '';
 
   constructor(callbacks: MultiplayerCallbacks) {
@@ -645,7 +647,7 @@ export class MultiplayerClient {
   };
 
   private gpOnDisconnected = () => {
-    if (this.mode !== 'gamepush') return;
+    if (this.mode !== 'gamepush' || this.gpIntentionalDisconnect) return;
     if (this.connected) {
       this.connected = false;
       this.selfId = null;
@@ -795,6 +797,21 @@ export class MultiplayerClient {
     this.gp.multiplayer.sendMessage('profile', payload, opts);
   }
 
+  private gpOnConnect = () => {
+    if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
+    console.info(
+      `[GamePush] Connect event: isConnected=${this.gp.multiplayer.isConnected}, isHost=${this.gp.multiplayer.isHost}, players=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
+    );
+  };
+
+  private gpOnErrorSendState = (err: unknown) => {
+    console.warn('[GamePush] error:sendState:', err, 'networkStats=', this.gp?.multiplayer.networkStats);
+  };
+
+  private gpOnErrorDisconnect = (err: unknown) => {
+    console.warn('[GamePush] error:disconnect:', err);
+  };
+
   private gpOnErrorConnect = (err: unknown) => {
     const msg = String((err as { message?: string })?.message || err || 'connect_error');
     console.warn('[GamePush] error:connect:', err);
@@ -833,8 +850,11 @@ export class MultiplayerClient {
     gp.multiplayer.on('playersUpdated', this.gpOnPlayersUpdated);
     gp.multiplayer.on('becameHost', this.gpOnHostChange);
     gp.multiplayer.on('hostMigrated', this.gpOnHostChange);
+    gp.multiplayer.on('connect', this.gpOnConnect);
     gp.multiplayer.on('disconnect', this.gpOnDisconnected);
     gp.multiplayer.on('error:connect', this.gpOnErrorConnect);
+    gp.multiplayer.on('error:sendState', this.gpOnErrorSendState);
+    gp.multiplayer.on('error:disconnect', this.gpOnErrorDisconnect);
   }
 
   private unbindGamePushListeners(gp: GamePushInstance): void {
@@ -850,12 +870,17 @@ export class MultiplayerClient {
     gp.multiplayer.off('playersUpdated', this.gpOnPlayersUpdated);
     gp.multiplayer.off('becameHost', this.gpOnHostChange);
     gp.multiplayer.off('hostMigrated', this.gpOnHostChange);
+    gp.multiplayer.off('connect', this.gpOnConnect);
     gp.multiplayer.off('disconnect', this.gpOnDisconnected);
     gp.multiplayer.off('error:connect', this.gpOnErrorConnect);
+    gp.multiplayer.off('error:sendState', this.gpOnErrorSendState);
+    gp.multiplayer.off('error:disconnect', this.gpOnErrorDisconnect);
   }
 
   private async openGamePush(): Promise<void> {
-    if (!this.active) return;
+    if (!this.active || this.gpConnectInFlight) return;
+    this.gpConnectInFlight = true;
+    try {
     const gp = await loadGamePushSdk();
     if (!this.active || this.mode !== 'gamepush') return;
 
@@ -894,8 +919,16 @@ export class MultiplayerClient {
       const channel = await resolveOrCreateGamePushChannel(gp, this.roomId);
       if (!this.active || this.mode !== 'gamepush') return;
 
-      if (gp.multiplayer.isConnected) {
-        await gp.multiplayer.disconnect();
+      // GamePush can restore the transport after a temporary WebSocket drop.
+      // Reuse the live room instead of disconnecting it and racing a second connect.
+      const alreadyInRoom = gp.multiplayer.isConnected && prevChannelId === channel.id;
+      if (gp.multiplayer.isConnected && !alreadyInRoom) {
+        this.gpIntentionalDisconnect = true;
+        try {
+          await gp.multiplayer.disconnect();
+        } finally {
+          this.gpIntentionalDisconnect = false;
+        }
       }
       if (prevChannelId && prevChannelId !== channel.id) {
         void gp.channels.leave?.({ channelId: prevChannelId })?.catch?.(() => {
@@ -904,7 +937,9 @@ export class MultiplayerClient {
       }
       if (!this.active || this.mode !== 'gamepush') return;
       this.bindGamePushListeners(gp);
-      await gp.multiplayer.connect({ channelId: channel.id });
+      if (!alreadyInRoom) {
+        await gp.multiplayer.connect({ channelId: channel.id });
+      }
       if (!this.active || this.mode !== 'gamepush') {
         void gp.multiplayer.disconnect();
         return;
@@ -969,6 +1004,7 @@ export class MultiplayerClient {
       this.gpProfileSyncTimer = window.setInterval(() => {
         if (this.active && this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
           this.sendGpProfile();
+          console.info('[GamePush] Network stats:', this.gp.multiplayer.networkStats);
         }
       }, 10000);
     } catch (err) {
@@ -989,6 +1025,9 @@ export class MultiplayerClient {
         }
       }
       this.scheduleReconnect();
+    }
+    } finally {
+      this.gpConnectInFlight = false;
     }
   }
 
