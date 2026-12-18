@@ -1278,7 +1278,11 @@ export class StarfallGameEngine {
         existing.custom = { ...info.custom };
         this.refreshRemoteNameplate(existing);
       }
+      const receivedAt = performance.now();
+      existing.previousTargetPos.copy(existing.targetPos);
+      existing.previousTargetAt = existing.targetUpdatedAt || receivedAt;
       existing.targetPos.set(st.x, st.y, st.z);
+      existing.targetUpdatedAt = receivedAt;
       existing.targetYaw = st.yaw;
       existing.vx = st.vx;
       existing.vy = st.vy;
