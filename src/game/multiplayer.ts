@@ -761,11 +761,18 @@ export class MultiplayerClient {
     this.gpLastSentY = s.y;
     this.gpLastSentZ = s.z;
     this.gpLastSentYaw = s.yaw;
-    // Player State is the single source of truth for movement replication.
-    // Sending the same transform through custom messages as well creates two
-    // competing update streams and can leave remote interpolation stale.
-    // GamePush keeps each connected player's state; no host-only gate is needed.
-    if (!targetId && now - this.gpLastHostStatePushAt >= 50) {
+    if (targetId) {
+      // A targeted snapshot is still useful when a peer first joins.
+      const numTarget = Number(targetId);
+      const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
+      this.gp.multiplayer.sendMessage('s', compact, opts);
+      return;
+    }
+
+    // Broadcast movement only through GamePush Player State. Previously the
+    // same transform was sent both as a custom message and as Player State,
+    // creating competing streams with different delivery/interpolation paths.
+    if (now - this.gpLastHostStatePushAt >= 50) {
       this.gpLastHostStatePushAt = now;
       try {
         this.gp.multiplayer.setPlayerState(compact);
