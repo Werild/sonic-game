@@ -1,0 +1,104 @@
+--- a/src/game/multiplayer.ts
++++ b/src/game/multiplayer.ts
+@@ -526,17 +526,21 @@
+ 
+   private scheduleGpLeaveCheck(id: string, delayMs: number): void {
+     this.cancelGpPendingLeave(id);
++    const GRACE_MS = 25000;
+     const timer = window.setTimeout(() => {
+       this.gpPendingLeaves.delete(id);
+       if (!this.active || this.mode !== 'gamepush') return;
+       const stillInConnected = this.gp?.multiplayer.connectedPlayers?.some(
+         (p) => String(p.playerId) === id
+       );
+-      if (stillInConnected) return;
++      if (stillInConnected) {
++        this.scheduleGpLeaveCheck(id, 5000);
++        return;
++      }
+ 
+       const sinceLastSeen = Date.now() - (this.gpLastSeenAt.get(id) ?? 0);
+-      if (sinceLastSeen < 12000) {
+-        this.scheduleGpLeaveCheck(id, Math.max(2000, 12000 - sinceLastSeen));
++      if (sinceLastSeen < GRACE_MS) {
++        this.scheduleGpLeaveCheck(id, Math.max(2000, GRACE_MS - sinceLastSeen));
+         return;
+       }
+ 
+@@ -558,8 +562,8 @@
+     const id = String(obj.playerId);
+     if (id === this.selfId || this.gpPendingLeaves.has(id)) return;
+ 
+-    // Wait 12s with packet/heartbeat verification so tab switches or jitter never drop players.
+-    this.scheduleGpLeaveCheck(id, 12000);
++    // Longer grace: tab switches / Yandex pauses often cause false timeouts.
++    this.scheduleGpLeaveCheck(id, 25000);
+   };
+ 
+   private gpOnPlayersUpdated = (playersMap: unknown) => {
+@@ -631,7 +635,10 @@
+   }
+ 
+   private gpOnHostChange = () => {
+-    if (!this.active || this.mode !== 'gamepush') return;
++    if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
++    console.info(
++      `[GamePush] Host role update: isHost=${this.gp.multiplayer.isHost}, connected=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
++    );
+     this.configureGpPlayerInitializer();
+     this.sendGpProfile();
+     this.sendGpState();
+@@ -757,9 +764,17 @@
+     const numTarget = targetId ? Number(targetId) : NaN;
+     const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
+     this.gp.multiplayer.sendMessage('s', compact, opts);
+-    if (!opts && now - this.gpLastHostStatePushAt >= 250) {
++
++    const hasHost =
++      this.gp.multiplayer.isHost ||
++      Boolean(this.gp.multiplayer.connectedPlayers?.some((p) => (p as { isHost?: boolean }).isHost));
++    if (!opts && hasHost && now - this.gpLastHostStatePushAt >= 250) {
+       this.gpLastHostStatePushAt = now;
+-      this.gp.multiplayer.setPlayerState(compact);
++      try {
++        this.gp.multiplayer.setPlayerState(compact);
++      } catch {
++        // Host may have just migrated — ignore transient SDK errors.
++      }
+     }
+   }
+ 
+@@ -785,8 +800,12 @@
+   };
+ 
+   private gpOnVisibilityChange = () => {
++    if (typeof document === 'undefined') return;
++    if (document.visibilityState === 'hidden') {
++      console.warn('[GamePush] Tab hidden — multiplayer may time out if left in background');
++      return;
++    }
+     if (
+-      typeof document !== 'undefined' &&
+       document.visibilityState === 'visible' &&
+       this.active &&
+       this.mode === 'gamepush' &&
+@@ -925,18 +944,18 @@
+       this.gpKeepAliveTimer = window.setInterval(() => {
+         if (!this.active || this.mode !== 'gamepush' || !this.gp?.multiplayer.isConnected) return;
+-        if (Date.now() - this.gpLastSentAtEpoch >= 1200) {
+-          this.sendGpState();
+-        }
++        this.sendGpState();
+         const peers = this.gp.multiplayer.connectedPlayers || [];
+         for (const p of peers) {
+           const pid = String(p.playerId);
+-          if (pid !== this.selfId && !this.gpPlayers.has(pid)) {
++          if (pid === this.selfId) continue;
++          this.gpLastSeenAt.set(pid, Date.now());
++          this.cancelGpPendingLeave(pid);
++          if (!this.gpPlayers.has(pid)) {
+             this.askGpProfileIfNeeded(pid);
+           }
+         }
+-      }, 1500);
++      }, 1000);
