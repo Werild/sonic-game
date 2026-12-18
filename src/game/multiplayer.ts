@@ -209,6 +209,7 @@ export class MultiplayerClient {
   private gpListenersBound = false;
   private gpVisibilityBound = false;
   private gpConnectInFlight = false;
+  private gpStatePublishingBlocked = false;
   private gpIntentionalDisconnect = false;
   private lastErrorNotified = '';
 
@@ -241,6 +242,7 @@ export class MultiplayerClient {
     this.custom = { ...custom };
     this.latestState = { ...initialState };
     this.reconnectAttempts = 0;
+    this.gpStatePublishingBlocked = false;
 
     if (shouldUseGamePushTransport()) {
       this.mode = 'gamepush';
@@ -754,7 +756,7 @@ export class MultiplayerClient {
   }
 
   private sendGpState(targetId?: string): void {
-    if (!this.gp || !this.gp.multiplayer.isConnected || !this.selfId) return;
+    if (!this.gp || !this.gp.multiplayer.isConnected || !this.selfId || this.gpStatePublishingBlocked) return;
     const s = this.latestState;
     const compact = this.compactGpState(s);
     const now = Date.now();
@@ -799,12 +801,21 @@ export class MultiplayerClient {
 
   private gpOnConnect = () => {
     if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
+    this.gpStatePublishingBlocked = false;
     console.info(
       `[GamePush] Connect event: isConnected=${this.gp.multiplayer.isConnected}, isHost=${this.gp.multiplayer.isHost}, players=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
     );
   };
 
   private gpOnErrorSendState = (err: unknown) => {
+    const code = (err as { code?: number })?.code;
+    if (code === 11) {
+      // Centrifugo has already closed the transport. Stop feeding new player
+      // states until GamePush emits a fresh connect event; otherwise the SDK
+      // repeatedly attempts to publish over the dead connection.
+      this.gpStatePublishingBlocked = true;
+      return;
+    }
     console.warn('[GamePush] error:sendState:', err, 'networkStats=', this.gp?.multiplayer.networkStats);
   };
 
