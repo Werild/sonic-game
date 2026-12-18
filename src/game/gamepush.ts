@@ -28,14 +28,14 @@ export interface GamePushMultiplayerAPI {
   connectedPlayers?: GamePushConnectedPlayer[];
   playersState?: Map<number, Record<string, unknown>>;
   connect: (options: { channelId: number }) => Promise<{ success?: boolean }>;
-  disconnect: () => Promise<void>;
+  disconnect: (options?: { channelId?: number }) => Promise<void>;
   definePlayerSchema: (schema: Record<string, { interpolate?: boolean; readonly?: boolean }>) => void;
   setMode?: (mode: 'fast' | 'smooth') => void;
   setPlayerState: (state: Record<string, unknown>) => void;
   sendMessage: (
     eventName: string,
     data: unknown,
-    options?: number[] | { target?: number[]; echo?: boolean }
+    options?: number | 'all' | { target?: number | 'all'; echo?: boolean }
   ) => void;
   onMessage: (cb: (msg: GamePushCustomMessage) => void) => void;
   offMessage: (cb: (msg: GamePushCustomMessage) => void) => void;
@@ -246,6 +246,13 @@ export async function fetchGamePushRooms(): Promise<
     detailed.forEach((result, idx) => {
       const ch = result.status === 'fulfilled' && result.value ? result.value : candidates[idx];
       const code = normalizeRoomCode(ch.name || '');
+      const isDefault = DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code);
+      const isStarfallRoom =
+        isDefault ||
+        (Array.isArray(ch.tags) && ch.tags.includes(GAMEPUSH_ROOM_TAG)) ||
+        Boolean(ch.description && ch.description.includes('Starfall Frontiers'));
+      if (!isStarfallRoom) return;
+
       const online =
         typeof ch.membersOnlineCount === 'number'
           ? ch.membersOnlineCount
@@ -253,7 +260,7 @@ export async function fetchGamePushRooms(): Promise<
             ? ch.membersCount
             : 0;
       counts.set(code, Math.max(counts.get(code) ?? 0, online));
-      if (!DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code)) {
+      if (!isDefault) {
         customTitles.set(code, `Комната ${code}`);
       }
     });
