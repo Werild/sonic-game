@@ -230,6 +230,15 @@ interface VfxParticle {
   color: THREE.Color;
 }
 
+interface RemoteSnapshot {
+  t: number;
+  pos: THREE.Vector3;
+  yaw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 interface RemotePlayerVisual {
   id: string;
   characterId: PlayableCharacterId;
@@ -244,12 +253,15 @@ interface RemotePlayerVisual {
   currentPos: THREE.Vector3;
   previousTargetAt: number;
   targetUpdatedAt: number;
+  snapshots: RemoteSnapshot[];
+  lastSenderTs: number;
   targetYaw: number;
   currentYaw: number;
   vx: number;
   vy: number;
   vz: number;
   speed: number;
+  smoothSpeed: number;
   movementState: string;
   isBoosting: boolean;
   isSuperForm: boolean;
@@ -1257,6 +1269,95 @@ export class StarfallGameEngine {
     rp.nameTexture = nextTex;
   }
 
+  private pushRemoteSnapshot(
+    rp: RemotePlayerVisual,
+    st: RemotePlayerInfo['state'],
+    senderTs?: number
+  ): void {
+    const now = performance.now();
+    const dx = st.x - rp.targetPos.x;
+    const dy = st.y - rp.targetPos.y;
+    const dz = st.z - rp.targetPos.z;
+    const isTeleport = dx * dx + dy * dy + dz * dz > 900;
+
+    rp.previousTargetPos.copy(rp.targetPos);
+    rp.previousTargetAt = rp.targetUpdatedAt || now;
+    rp.targetPos.set(st.x, st.y, st.z);
+    rp.targetUpdatedAt = now;
+    rp.targetYaw = st.yaw;
+    rp.vx = st.vx;
+    rp.vy = st.vy;
+    rp.vz = st.vz;
+    rp.speed = st.speed;
+    rp.movementState = st.movementState;
+    rp.isBoosting = st.isBoosting;
+    rp.isSuperForm = st.isSuperForm;
+    rp.abilityActive = Boolean(st.abilityActive);
+    rp.abilityKind = st.abilityKind || '';
+    rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
+    rp.inSkyArena = Boolean(st.inSkyArena);
+
+    if (isTeleport) {
+      rp.currentPos.set(st.x, st.y, st.z);
+      rp.currentYaw = st.yaw;
+      rp.smoothSpeed = st.speed;
+      rp.lastSenderTs = senderTs ?? 0;
+      rp.snapshots = [
+        {
+          t: now,
+          pos: new THREE.Vector3(st.x, st.y, st.z),
+          yaw: st.yaw,
+          vx: st.vx,
+          vy: st.vy,
+          vz: st.vz,
+        },
+      ];
+      return;
+    }
+
+    const lastSnap = rp.snapshots[rp.snapshots.length - 1];
+    let snapTime = now;
+    if (lastSnap) {
+      if (senderTs && senderTs > 0 && rp.lastSenderTs > 0) {
+        const senderDelta = senderTs - rp.lastSenderTs;
+        if (senderDelta >= 15 && senderDelta <= 1800) {
+          // Pace samples by the sender's actual clock delta to absorb network packet bursts.
+          snapTime = lastSnap.t + senderDelta;
+        }
+      }
+      // Keep buffered playback clock close to wall-clock time after stalls or tab resumes.
+      if (snapTime < lastSnap.t + 10) snapTime = lastSnap.t + 10;
+      if (now - snapTime > 650 || snapTime - now > 650) {
+        snapTime = now;
+        rp.snapshots = [
+          {
+            t: now - 140,
+            pos: rp.currentPos.clone(),
+            yaw: rp.currentYaw,
+            vx: rp.vx,
+            vy: rp.vy,
+            vz: rp.vz,
+          },
+        ];
+      }
+    }
+    if (senderTs && senderTs > 0) {
+      rp.lastSenderTs = senderTs;
+    }
+
+    rp.snapshots.push({
+      t: snapTime,
+      pos: new THREE.Vector3(st.x, st.y, st.z),
+      yaw: st.yaw,
+      vx: st.vx,
+      vy: st.vy,
+      vz: st.vz,
+    });
+    if (rp.snapshots.length > 14) {
+      rp.snapshots.splice(0, rp.snapshots.length - 14);
+    }
+  }
+
   private upsertRemotePlayer(info: RemotePlayerInfo): void {
     if (!this.multiplayerActive || info.id === this.mpSelfId) return;
     const existing = this.remotePlayers.get(info.id);
@@ -1278,24 +1379,10 @@ export class StarfallGameEngine {
         existing.custom = { ...info.custom };
         this.refreshRemoteNameplate(existing);
       }
-      const receivedAt = performance.now();
-      const gapMs = receivedAt - (existing.targetUpdatedAt || receivedAt);
-      existing.previousTargetPos.copy(existing.targetPos);
-      existing.previousTargetAt = gapMs > 450 ? receivedAt - 110 : existing.targetUpdatedAt || receivedAt;
-      existing.targetPos.set(st.x, st.y, st.z);
-      existing.targetUpdatedAt = receivedAt;
-      existing.targetYaw = st.yaw;
-      existing.vx = st.vx;
-      existing.vy = st.vy;
-      existing.vz = st.vz;
-      existing.speed = st.speed;
-      existing.movementState = st.movementState;
-      existing.isBoosting = st.isBoosting;
-      existing.isSuperForm = st.isSuperForm;
-      existing.abilityActive = Boolean(st.abilityActive);
-      existing.abilityKind = st.abilityKind || '';
-      existing.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : 100;
-      existing.inSkyArena = Boolean(st.inSkyArena);
+      // Do not overwrite an active smooth movement buffer with an older profile echo.
+      if (performance.now() - existing.targetUpdatedAt > 450 || existing.snapshots.length === 0) {
+        this.pushRemoteSnapshot(existing, st);
+      }
       return;
     }
 
@@ -1317,6 +1404,7 @@ export class StarfallGameEngine {
     rig.root.add(sprite);
     this.scene.add(rig.root);
 
+    const now = performance.now();
     this.remotePlayers.set(info.id, {
       id: info.id,
       characterId: info.characterId,
@@ -1329,14 +1417,26 @@ export class StarfallGameEngine {
       targetPos: new THREE.Vector3(st.x, st.y, st.z),
       previousTargetPos: new THREE.Vector3(st.x, st.y, st.z),
       currentPos: new THREE.Vector3(st.x, st.y, st.z),
-      previousTargetAt: performance.now(),
-      targetUpdatedAt: performance.now(),
+      previousTargetAt: now,
+      targetUpdatedAt: now,
+      snapshots: [
+        {
+          t: now,
+          pos: new THREE.Vector3(st.x, st.y, st.z),
+          yaw: st.yaw,
+          vx: st.vx,
+          vy: st.vy,
+          vz: st.vz,
+        },
+      ],
+      lastSenderTs: 0,
       targetYaw: st.yaw,
       currentYaw: st.yaw,
       vx: st.vx,
       vy: st.vy,
       vz: st.vz,
       speed: st.speed,
+      smoothSpeed: st.speed,
       movementState: st.movementState,
       isBoosting: st.isBoosting,
       isSuperForm: st.isSuperForm,
@@ -1396,27 +1496,10 @@ export class StarfallGameEngine {
       onPlayerUpdated: (player) => {
         this.upsertRemotePlayer(player);
       },
-      onPlayerState: (id, st) => {
+      onPlayerState: (id, st, senderTs) => {
         const rp = this.remotePlayers.get(id);
         if (!rp) return;
-        const receivedAt = performance.now();
-        const gapMs = receivedAt - (rp.targetUpdatedAt || receivedAt);
-        rp.previousTargetPos.copy(rp.targetPos);
-        rp.previousTargetAt = gapMs > 550 ? receivedAt - 180 : rp.targetUpdatedAt || receivedAt;
-        rp.targetPos.set(st.x, st.y, st.z);
-        rp.targetUpdatedAt = receivedAt;
-        rp.targetYaw = st.yaw;
-        rp.vx = st.vx;
-        rp.vy = st.vy;
-        rp.vz = st.vz;
-        rp.speed = st.speed;
-        rp.movementState = st.movementState;
-        rp.isBoosting = st.isBoosting;
-        rp.isSuperForm = st.isSuperForm;
-        rp.abilityActive = Boolean(st.abilityActive);
-        rp.abilityKind = st.abilityKind || '';
-        rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
-        rp.inSkyArena = Boolean(st.inSkyArena);
+        this.pushRemoteSnapshot(rp, st, senderTs);
       },
       onPlayerLeft: (id) => {
         this.removeRemotePlayer(id);
@@ -1895,10 +1978,10 @@ export class StarfallGameEngine {
   private updateRemotePlayers(dt: number): void {
     if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
     const now = performance.now();
-    const yawBlend = 1 - Math.exp(-18 * dt);
-    // Keep playback slightly behind the latest ~180ms packet so ordinary jitter
-    // interpolates smoothly instead of stuttering or teleporting.
-    const interpolationDelayMs = 210;
+    const yawBlend = 1 - Math.exp(-14 * dt);
+    const speedBlend = 1 - Math.exp(-10 * dt);
+    // Play slightly behind the latest ~140ms packet so jitter is absorbed inside the buffer.
+    const interpolationDelayMs = 230;
 
     for (const rp of this.remotePlayers.values()) {
       if (rp.chatText && rp.chatUntil > 0 && now > rp.chatUntil) {
@@ -1907,46 +1990,76 @@ export class StarfallGameEngine {
         this.refreshRemoteNameplate(rp);
       }
 
-      const distSq = rp.currentPos.distanceToSquared(rp.targetPos);
-      if (distSq > 2025) {
-        // Large discontinuities are intentional teleports / respawns.
-        rp.currentPos.copy(rp.targetPos);
-        rp.previousTargetPos.copy(rp.targetPos);
-        rp.previousTargetAt = now;
-        rp.targetUpdatedAt = now;
+      const renderTime = now - interpolationDelayMs;
+      const snaps = rp.snapshots;
+      let desiredYaw = rp.targetYaw;
+
+      if (snaps.length === 0) {
+        _remotePredictedPos.copy(rp.targetPos);
+      } else if (renderTime <= snaps[0].t) {
+        _remotePredictedPos.copy(snaps[0].pos);
+        desiredYaw = snaps[0].yaw;
       } else {
-        const sampleTime = now - interpolationDelayMs;
-        const packetSpan = Math.max(1, rp.targetUpdatedAt - rp.previousTargetAt);
-        if (sampleTime <= rp.targetUpdatedAt) {
-          const alpha = THREE.MathUtils.clamp(
-            (sampleTime - rp.previousTargetAt) / packetSpan,
-            0,
-            1
-          );
-          rp.currentPos.lerpVectors(rp.previousTargetPos, rp.targetPos, alpha);
+        const lastIdx = snaps.length - 1;
+        if (renderTime >= snaps[lastIdx].t) {
+          const last = snaps[lastIdx];
+          // Gently taper velocity extrapolation so late packets never cause sharp snap-backs.
+          const rawExtra = (renderTime - last.t) / 1000;
+          const clampedExtra = Math.min(0.32, Math.max(0, rawExtra));
+          const dampedExtra = clampedExtra / (1 + clampedExtra * 1.4);
+          _remotePredictedPos
+            .copy(last.pos)
+            .addScaledVector(_remoteVelocity.set(last.vx, last.vy, last.vz), dampedExtra);
+          desiredYaw = last.yaw;
         } else {
-          // If a packet arrives late, briefly extrapolate using velocity rather
-          // than freezing in place.
-          const extrapolation = Math.min(0.24, (sampleTime - rp.targetUpdatedAt) / 1000);
-          const predicted = _remotePredictedPos.copy(rp.targetPos).addScaledVector(
-            _remoteVelocity.set(rp.vx, rp.vy, rp.vz),
-            extrapolation
-          );
-          rp.currentPos.lerp(predicted, 1 - Math.exp(-20 * dt));
+          let found = false;
+          for (let i = 0; i < lastIdx; i++) {
+            const a = snaps[i];
+            const b = snaps[i + 1];
+            if (renderTime >= a.t && renderTime <= b.t) {
+              const span = Math.max(1, b.t - a.t);
+              const alpha = THREE.MathUtils.clamp((renderTime - a.t) / span, 0, 1);
+              _remotePredictedPos.lerpVectors(a.pos, b.pos, alpha);
+              const dYaw = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+              desiredYaw = a.yaw + dYaw * alpha;
+              found = true;
+              break;
+            }
+          }
+          if (!found) {
+            _remotePredictedPos.copy(snaps[lastIdx].pos);
+            desiredYaw = snaps[lastIdx].yaw;
+          }
         }
       }
 
+      // Discard old snapshots no longer needed for interpolation.
+      while (snaps.length > 2 && snaps[1].t < renderTime - 250) {
+        snaps.shift();
+      }
+
+      const distSq = rp.currentPos.distanceToSquared(_remotePredictedPos);
+      if (distSq > 900) {
+        rp.currentPos.copy(_remotePredictedPos);
+        rp.currentYaw = desiredYaw;
+      } else {
+        // Exponentially glide toward the sampled point instead of hard-overwriting on packet arrival.
+        const followRate = distSq > 36 ? 22 : 15;
+        rp.currentPos.lerp(_remotePredictedPos, 1 - Math.exp(-followRate * dt));
+      }
+
       const yawDiff = Math.atan2(
-        Math.sin(rp.targetYaw - rp.currentYaw),
-        Math.cos(rp.targetYaw - rp.currentYaw)
+        Math.sin(desiredYaw - rp.currentYaw),
+        Math.cos(desiredYaw - rp.currentYaw)
       );
       rp.currentYaw += yawDiff * yawBlend;
+      rp.smoothSpeed += (rp.speed - rp.smoothSpeed) * speedBlend;
 
       rp.rig.root.position.copy(rp.currentPos);
       rp.rig.root.rotation.set(0, rp.currentYaw, 0);
       rp.rig.setSuperMode(rp.isSuperForm);
 
-      const speedRatio = THREE.MathUtils.clamp(rp.speed / 48, 0, 1);
+      const speedRatio = THREE.MathUtils.clamp(rp.smoothSpeed / 48, 0, 1);
       const isTailsFlight = rp.characterId === 'tails' && rp.abilityActive && rp.abilityKind === 'flight';
       const isKnucklesGlide = rp.characterId === 'knuckles' && rp.abilityActive && rp.abilityKind === 'glide';
       const isBall =

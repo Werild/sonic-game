@@ -71,7 +71,7 @@ export interface MultiplayerCallbacks {
   ) => void;
   onPlayerJoined: (player: RemotePlayerInfo) => void;
   onPlayerUpdated: (player: RemotePlayerInfo) => void;
-  onPlayerState: (id: string, state: RemotePlayerStatePayload) => void;
+  onPlayerState: (id: string, state: RemotePlayerStatePayload, senderTs?: number) => void;
   onPlayerLeft: (id: string) => void;
   onChat: (msg: MultiplayerChatMessage) => void;
   onRaceState?: (race: CyberRaceLobbyState) => void;
@@ -100,9 +100,9 @@ function createEmptyRaceState(): CyberRaceLobbyState {
 }
 
 function encodeCompactGpState(s: RemotePlayerStatePayload): Record<string, unknown> {
-  const r2 = (n: number) => Math.round(n * 20) / 20;
-  const rYaw = (n: number) => Math.round(n * 50) / 50;
-  const rVel = (n: number) => Math.round(n * 2) / 2;
+  const r2 = (n: number) => Math.round(n * 50) / 50;
+  const rYaw = (n: number) => Math.round(n * 100) / 100;
+  const rVel = (n: number) => Math.round(n * 10) / 10;
   let f = 0;
   if (s.isBoosting) f |= 1;
   if (s.isSuperForm) f |= 2;
@@ -340,7 +340,7 @@ export class MultiplayerClient {
         const nextState = parseRemoteState(data, existing?.state);
         if (existing) {
           existing.state = nextState;
-          this.callbacks.onPlayerState(senderId, nextState);
+          this.callbacks.onPlayerState(senderId, nextState, msgTs > 0 ? msgTs : undefined);
           if (!this.gpProfileLoaded.has(senderId)) {
             this.askGpProfileIfNeeded(senderId);
           }
@@ -601,7 +601,7 @@ export class MultiplayerClient {
 
   private scheduleGpLeaveCheck(id: string, delayMs: number): void {
     this.cancelGpPendingLeave(id);
-    const GRACE_MS = 25000;
+    const GRACE_MS = 45000;
     const timer = window.setTimeout(() => {
       this.gpPendingLeaves.delete(id);
       if (!this.active || this.mode !== 'gamepush') return;
@@ -619,7 +619,7 @@ export class MultiplayerClient {
         return;
       }
 
-      console.info(`[GamePush] Peer left after grace period: ${id}`);
+      console.info(`[GamePush] Peer left after ${GRACE_MS / 1000}s silence: ${id}`);
       this.gpPlayers.delete(id);
       this.gpProfileLoaded.delete(id);
       this.gpLastSeenAt.delete(id);
@@ -638,8 +638,13 @@ export class MultiplayerClient {
     const id = String(obj.playerId);
     if (id === this.selfId || this.gpPendingLeaves.has(id)) return;
 
-    // GamePush SDK drops heartbeats aggressively (1.5s host / 3s peer); wait 25s and trust packets.
-    this.scheduleGpLeaveCheck(id, 25000);
+    // GamePush SDK emits playerLeft after only 1.5s (host) / 3s (peer) without a heartbeat.
+    // Keep the peer in the world for 45s and nudge them once to respond if they are still here.
+    console.info(`[GamePush] Ignoring premature SDK timeout for ${id}; keeping alive for 45s`);
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      this.askGpProfileIfNeeded(id);
+    }
+    this.scheduleGpLeaveCheck(id, 45000);
   };
 
   private gpOnHostChange = () => {
@@ -960,19 +965,27 @@ export class MultiplayerClient {
           return;
         }
 
+        const isSameChannelReconnect = prevChannelId === channel.id && this.gpPlayers.size > 0;
         this.gpChannelId = channel.id;
         this.gpStatePublishingBlocked = false;
         this.reconnectAttempts = 0;
         this.connected = true;
         this.selfId = String(gp.player.id);
         this.clearAllGpPendingLeaves();
-        this.gpPlayers.clear();
-        this.gpProfileLoaded.clear();
-        this.gpLastSeenAt.clear();
-        this.gpLastStateTs.clear();
-        this.gpProfileAskAt.clear();
-        this.gpBrawlKills = {};
-        this.gpRace = createEmptyRaceState();
+        if (!isSameChannelReconnect) {
+          this.gpPlayers.clear();
+          this.gpProfileLoaded.clear();
+          this.gpLastSeenAt.clear();
+          this.gpLastStateTs.clear();
+          this.gpProfileAskAt.clear();
+          this.gpBrawlKills = {};
+          this.gpRace = createEmptyRaceState();
+        } else {
+          // Keep existing peers visible across temporary socket drops; expire them only if truly silent.
+          for (const existingPeerId of this.gpPlayers.keys()) {
+            this.scheduleGpLeaveCheck(existingPeerId, 45000);
+          }
+        }
         this.gpLastSentX = Number.NaN;
         this.gpLastSentY = Number.NaN;
         this.gpLastSentZ = Number.NaN;
@@ -980,11 +993,13 @@ export class MultiplayerClient {
         this.gpLastSentAtEpoch = 0;
 
         console.info(
-          `[GamePush] Connected: room="${this.roomId}", channelId=${channel.id}, selfId=${this.selfId}, isHost=${gp.multiplayer.isHost}, connectedPlayers=${gp.multiplayer.connectedPlayers?.length ?? 0}`
+          `[GamePush] Connected: room="${this.roomId}", channelId=${channel.id}, selfId=${this.selfId}, isHost=${gp.multiplayer.isHost}, connectedPlayers=${gp.multiplayer.connectedPlayers?.length ?? 0}, preservedPeers=${isSameChannelReconnect ? this.gpPlayers.size : 0}`
         );
 
         this.callbacks.onConnectionChange(true, this.selfId);
-        this.callbacks.onInitPlayers([], this.gpRace, this.gpBrawlKills);
+        if (!isSameChannelReconnect) {
+          this.callbacks.onInitPlayers([], this.gpRace, this.gpBrawlKills);
+        }
 
         // Profile packet already includes the full compact transform snapshot.
         this.sendGpProfile();
@@ -994,7 +1009,16 @@ export class MultiplayerClient {
         }
         this.gpKeepAliveTimer = window.setInterval(() => {
           if (!this.active || this.mode !== 'gamepush' || !this.gp?.multiplayer.isConnected) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+          const idleMs = Date.now() - this.gpLastSentAtEpoch;
+
+          if (isHidden) {
+            // Send one lightweight keepalive every 10s so backgrounded tabs do not disappear from peers.
+            if (idleMs >= 10000) {
+              this.sendGpState();
+            }
+            return;
+          }
 
           const peers = this.gp.multiplayer.connectedPlayers || [];
           let missingProfilePeer = false;
@@ -1008,7 +1032,6 @@ export class MultiplayerClient {
             }
           }
 
-          const idleMs = Date.now() - this.gpLastSentAtEpoch;
           // Self-heal discovery if initial profile packets timed out on Centrifugo.
           if ((this.gpPlayers.size === 0 || missingProfilePeer) && idleMs >= 5000) {
             this.sendGpProfile();
@@ -1195,15 +1218,15 @@ export class MultiplayerClient {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const moved =
         !Number.isFinite(this.gpLastSentX) ||
-        Math.abs(state.x - this.gpLastSentX) > 0.12 ||
-        Math.abs(state.y - this.gpLastSentY) > 0.12 ||
-        Math.abs(state.z - this.gpLastSentZ) > 0.12 ||
-        Math.abs(state.yaw - this.gpLastSentYaw) > 0.05;
-      // Keep GamePush Centrifugo load gentle (~5.5 Hz moving, 3s idle) so RPC publishes do not pile up.
+        Math.abs(state.x - this.gpLastSentX) > 0.06 ||
+        Math.abs(state.y - this.gpLastSentY) > 0.06 ||
+        Math.abs(state.z - this.gpLastSentZ) > 0.06 ||
+        Math.abs(state.yaw - this.gpLastSentYaw) > 0.03;
+      // ~7 Hz while moving balances smooth interpolation with low Centrifugo RPC load.
       if (!importantChange) {
         if (!moved && now - this.lastSentAt < 3000) return;
-        if (moved && now - this.lastSentAt < 180) return;
-      } else if (now - this.lastSentAt < 120) {
+        if (moved && now - this.lastSentAt < 140) return;
+      } else if (now - this.lastSentAt < 100) {
         return;
       }
       this.lastSentAt = now;
