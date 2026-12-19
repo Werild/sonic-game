@@ -9,6 +9,7 @@ import {
   GraphicsQuality,
   HudSnapshot,
   PlayableCharacterId,
+  RingShopUpgrades,
   SavedProgress,
   WeatherType,
 } from './game/types';
@@ -23,6 +24,13 @@ import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import {
+  AuraDef,
+  DEFAULT_RING_UPGRADES,
+  RING_UPGRADE_DEFS,
+  RingShopModal,
+  UpgradeDef,
+} from './components/RingShopModal';
 import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut, Tv, BookmarkPlus } from 'lucide-react';
 
 const SAVE_KEY = 'starfall_frontiers_save_v1';
@@ -239,6 +247,17 @@ export default function App() {
     () => initialSave.current?.cyberRecords || {}
   );
   const cyberRecordsRef = useRef<Record<string, CyberStageRecord>>(initialSave.current?.cyberRecords || {});
+  const [upgrades, setUpgrades] = useState<RingShopUpgrades>(() => ({
+    ...DEFAULT_RING_UPGRADES,
+    ...(initialSave.current?.upgrades || {}),
+    unlockedAuras: initialSave.current?.upgrades?.unlockedAuras || [],
+  }));
+  const upgradesRef = useRef<RingShopUpgrades>({
+    ...DEFAULT_RING_UPGRADES,
+    ...(initialSave.current?.upgrades || {}),
+    unlockedAuras: initialSave.current?.upgrades?.unlockedAuras || [],
+  });
+  const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
   const [screen, setScreen] = useState<GameScreen>('title');
   const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
@@ -317,6 +336,7 @@ export default function App() {
       quality: qualityRef.current,
       muted: mutedRef.current,
       cyberRecords: cyberRecordsRef.current,
+      upgrades: upgradesRef.current,
     };
     latestSaveRef.current = data;
     setHasSave(true);
@@ -349,8 +369,22 @@ export default function App() {
       cyberRecordsRef.current = mergedRecs;
       setCyberRecords(mergedRecs);
 
+      const localUp = localSave?.upgrades ?? DEFAULT_RING_UPGRADES;
+      const cloudUp = cloudSave.upgrades ?? DEFAULT_RING_UPGRADES;
+      const mergedUpgrades: RingShopUpgrades = {
+        boostCapLevel: Math.max(localUp.boostCapLevel || 0, cloudUp.boostCapLevel || 0),
+        magnetLevel: Math.max(localUp.magnetLevel || 0, cloudUp.magnetLevel || 0),
+        speedLevel: Math.max(localUp.speedLevel || 0, cloudUp.speedLevel || 0),
+        damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
+        unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
+        activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
+      };
+      upgradesRef.current = mergedUpgrades;
+      setUpgrades(mergedUpgrades);
+      engineRef.current?.applyShopUpgrades(mergedUpgrades);
+
       if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
-        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs };
+        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
         latestSaveRef.current = mergedSave;
         setHasSave(true);
         try {
@@ -767,7 +801,8 @@ export default function App() {
         saved.emeralds,
         saved.memoryTokens,
         saved.chapterIndex,
-        saved.score
+        saved.score,
+        upgradesRef.current
       );
     }
     setScreen('playing');
@@ -794,12 +829,91 @@ export default function App() {
     engineRef.current?.setCharacterPreviewMode(false);
     if (mpLobbyInSession) {
       engineRef.current?.applyPlayableCharacter(mpCharacterId, mpCustom);
+      engineRef.current?.applyShopUpgrades(upgradesRef.current);
       setScreen('playing');
       engineRef.current?.setPaused(false, false);
     } else {
+      const saved = latestSaveRef.current ?? loadSave();
       engineRef.current?.enterMultiplayerMode(mpRoomId, mpCharacterId, mpCustom);
+      if (saved && engineRef.current) {
+        engineRef.current.restoreState(
+          saved.rings,
+          saved.emeralds,
+          saved.memoryTokens,
+          saved.chapterIndex,
+          saved.score,
+          upgradesRef.current
+        );
+      } else {
+        engineRef.current?.applyShopUpgrades(upgradesRef.current);
+      }
       setScreen('playing');
     }
+  };
+
+  const handleBuyUpgrade = (key: UpgradeDef['key']) => {
+    const eng = engineRef.current;
+    const def = RING_UPGRADE_DEFS.find((d) => d.key === key);
+    if (!eng || !def) return;
+    const curLevel = upgradesRef.current[key] || 0;
+    if (curLevel >= 3) return;
+    const cost = def.costs[curLevel];
+    if (!eng.spendRings(cost)) {
+      showToast('Недостаточно колец!');
+      return;
+    }
+    const next: RingShopUpgrades = {
+      ...upgradesRef.current,
+      [key]: curLevel + 1,
+    };
+    upgradesRef.current = next;
+    setUpgrades(next);
+    eng.applyShopUpgrades(next);
+    persistProgress(true);
+    showToast(`${def.title}: уровень ${curLevel + 1}/3!`);
+  };
+
+  const handleRefillShop = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (!eng.spendRings(15)) {
+      showToast('Недостаточно колец (нужно 15)!');
+      return;
+    }
+    eng.refillBoostAndHp();
+    persistProgress(true);
+    showToast('Буст и HP полностью восстановлены!');
+  };
+
+  const handleBuyOrToggleAura = (aura: AuraDef) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const cur = upgradesRef.current;
+    const unlocked = cur.unlockedAuras.includes(aura.id);
+    if (!unlocked) {
+      if (!eng.spendRings(aura.cost)) {
+        showToast('Недостаточно колец!');
+        return;
+      }
+      const next: RingShopUpgrades = {
+        ...cur,
+        unlockedAuras: [...cur.unlockedAuras, aura.id],
+        activeAura: aura.id,
+      };
+      upgradesRef.current = next;
+      setUpgrades(next);
+      eng.applyShopUpgrades(next);
+      persistProgress(true);
+      showToast(`Аура «${aura.name}» открыта и надета!`);
+      return;
+    }
+    const nextActive = cur.activeAura === aura.id ? null : aura.id;
+    const next: RingShopUpgrades = { ...cur, activeAura: nextActive };
+    upgradesRef.current = next;
+    setUpgrades(next);
+    eng.applyShopUpgrades(next);
+    persistProgress(true);
+    showToast(nextActive ? `Аура «${aura.name}» включена` : 'Аура снята');
   };
 
   const handleAdvanceDialogue = () => {
@@ -940,8 +1054,20 @@ export default function App() {
           onStartRace={() => engineRef.current?.startCyberRace()}
           onCancelRace={() => engineRef.current?.cancelCyberRace()}
           onTeleportWorldEvent={(eventId) => engineRef.current?.teleportToWorldEvent(eventId)}
+          onOpenShop={() => setShopOpen(true)}
+          onLaunchAresEvent={(kind) => engineRef.current?.launchAresEvent(kind)}
         />
       )}
+
+      <RingShopModal
+        open={shopOpen}
+        rings={hud.rings}
+        upgrades={upgrades}
+        onClose={() => setShopOpen(false)}
+        onBuyUpgrade={handleBuyUpgrade}
+        onRefill={handleRefillShop}
+        onBuyOrToggleAura={handleBuyOrToggleAura}
+      />
 
       <WorldMapModal
         isOpen={worldMapOpen}

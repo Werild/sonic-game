@@ -23,6 +23,7 @@ import {
   Palette,
   Send,
   Shield,
+  ShoppingBag,
   Swords,
   Trophy,
   Users,
@@ -83,6 +84,8 @@ interface GameHudProps {
   onStartRace?: () => void;
   onCancelRace?: () => void;
   onTeleportWorldEvent?: (eventId: string) => void;
+  onOpenShop?: () => void;
+  onLaunchAresEvent?: (kind: 'ares_capture' | 'drone_surge' | 'ring_blitz') => void;
 }
 
 const PORTRAIT_MAP: Record<string, string> = {
@@ -148,6 +151,8 @@ export function GameHud({
   onStartRace,
   onCancelRace,
   onTeleportWorldEvent,
+  onOpenShop,
+  onLaunchAresEvent,
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [questsExpanded, setQuestsExpanded] = useState(false);
@@ -252,11 +257,25 @@ export function GameHud({
         {/* Top-Left: Counters & Quiet Hub */}
         <div className="space-y-1.5 max-w-[56vw] sm:max-w-[340px] pointer-events-auto">
           <div className={`flex items-center gap-3 sm:gap-4 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl ${GLASS} ${TX}`}>
-            <div>
-              <div className="text-[10px] text-white/60 font-medium leading-none mb-0.5">Кольца</div>
-              <div className="font-display text-lg sm:text-xl font-semibold text-amber-200 tabular-nums leading-none">
-                {hud.rings}
+            <div className="flex items-center gap-2">
+              <div>
+                <div className="text-[10px] text-white/60 font-medium leading-none mb-0.5">Кольца</div>
+                <div className="font-display text-lg sm:text-xl font-semibold text-amber-200 tabular-nums leading-none">
+                  {hud.rings}
+                </div>
               </div>
+              {onOpenShop && (
+                <button
+                  type="button"
+                  onClick={onOpenShop}
+                  title="Магазин колец"
+                  aria-label="Открыть магазин колец"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-300/18 hover:bg-amber-300/30 border border-amber-200/30 text-[10px] font-semibold text-amber-100 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ShoppingBag className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">Магазин</span>
+                </button>
+              )}
             </div>
             <div className="h-5 w-px bg-white/15" />
             <div className="hidden xs:block sm:block">
@@ -332,6 +351,33 @@ export function GameHud({
                   Арена
                 </button>
               </div>
+
+              {/* Ares City Multiplayer Modes */}
+              {onLaunchAresEvent && (
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onLaunchAresEvent('ares_capture')}
+                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-pink-300/14 hover:bg-pink-300/26 border border-pink-200/25 text-[10px] font-medium text-pink-100 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    Захват Ареса
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLaunchAresEvent('drone_surge')}
+                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-orange-300/14 hover:bg-orange-300/26 border border-orange-200/25 text-[10px] font-medium text-orange-100 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    Дроны Ареса
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLaunchAresEvent('ring_blitz')}
+                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-cyan-300/14 hover:bg-cyan-300/26 border border-cyan-200/25 text-[10px] font-medium text-cyan-100 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    Блиц колец
+                  </button>
+                </div>
+              )}
 
               {/* Collapsible Controls: Players / Races / Chat / Customize */}
               <div className="grid grid-cols-4 gap-1">

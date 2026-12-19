@@ -20,6 +20,7 @@ import {
   PlayableCharacterId,
   RemotePlayerInfo,
   RemotePlayerStatePayload,
+  RingShopUpgrades,
   SkyBrawlState,
   StoryChapter,
   WeatherType,
@@ -270,6 +271,9 @@ interface RemotePlayerVisual {
   brawlHp: number;
   inSkyArena: boolean;
   runPhase: number;
+  meleeSwingTimer: number;
+  meleeSwingKind: string;
+  hitFlashTimer: number;
 }
 
 const _projVec = new THREE.Vector3();
@@ -487,6 +491,12 @@ export class StarfallGameEngine {
   private skyBrawlLastKoText: string | null = null;
   private skyBrawlLastKoUntil = 0;
   private skyBrawlHitCooldown = 0;
+  private meleeAnimTimer = 0;
+  private meleeAnimDuration = 0.34;
+  private meleeAnimKind: 'punch_r' | 'punch_l' | 'kick' = 'punch_r';
+  private meleeComboStep = 0;
+  private ringMagnetMult = 1;
+  private attackDamageMult = 1;
   private skyBrawlBots: Array<{
     id: string;
     name: string;
@@ -500,6 +510,7 @@ export class StarfallGameEngine {
     stunTimer: number;
     attackCooldown: number;
     hitFlash: number;
+    swingTimer: number;
     runPhase: number;
   }> = [];
 
@@ -1294,6 +1305,10 @@ export class StarfallGameEngine {
     rp.isSuperForm = st.isSuperForm;
     rp.abilityActive = Boolean(st.abilityActive);
     rp.abilityKind = st.abilityKind || '';
+    if (st.abilityKind === 'punch_r' || st.abilityKind === 'punch_l' || st.abilityKind === 'kick') {
+      rp.meleeSwingKind = st.abilityKind;
+      rp.meleeSwingTimer = 0.34;
+    }
     rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
     rp.inSkyArena = Boolean(st.inSkyArena);
 
@@ -1445,6 +1460,9 @@ export class StarfallGameEngine {
       brawlHp: typeof st.brawlHp === 'number' ? st.brawlHp : 100,
       inSkyArena: Boolean(st.inSkyArena),
       runPhase: 0,
+      meleeSwingTimer: 0,
+      meleeSwingKind: 'punch_r',
+      hitFlashTimer: 0,
     });
   }
 
@@ -1554,6 +1572,11 @@ export class StarfallGameEngine {
           return;
         }
 
+        const attacker = this.remotePlayers.get(hit.fromId);
+        if (attacker) {
+          attacker.meleeSwingKind = this.meleeComboStep % 3 === 2 ? 'kick' : 'punch_r';
+          attacker.meleeSwingTimer = 0.34;
+        }
         this.skyBrawlHp = Math.max(0, this.skyBrawlHp - hit.damage);
         this.skyBrawlLastAttackerId = hit.fromId;
         this.skyBrawlLastAttackerAt = performance.now();
@@ -1675,8 +1698,9 @@ export class StarfallGameEngine {
     this.physics.resetPosition(0, 48, Math.PI);
     this.physics.position.y = startY;
     this.physics.isSuperForm = false;
-    this.physics.boostEnergy = 100;
-    this.rings = 25;
+    this.physics.boostEnergy = this.physics.maxBoostEnergy;
+    this.physics.boostExhausted = false;
+    this.rings = Math.max(this.rings, 25);
     this.hp = 100;
     this.cameraYaw = 0;
     this.cameraPitch = 0.24;
@@ -1847,6 +1871,7 @@ export class StarfallGameEngine {
           maxHp: 100,
           stunTimer: 0.8,
           attackCooldown: 1.5,
+          swingTimer: 0,
           hitFlash: 0,
           runPhase: 0,
         });
@@ -2157,6 +2182,15 @@ export class StarfallGameEngine {
         rp.rig.rightArm.rotation.z = 0.14;
       }
 
+      if (rp.meleeSwingTimer > 0) {
+        rp.meleeSwingTimer = Math.max(0, rp.meleeSwingTimer - dt);
+        this.applyMeleePose(rp.rig, rp.meleeSwingKind, 1 - rp.meleeSwingTimer / 0.34);
+      }
+      if (rp.hitFlashTimer > 0) {
+        rp.hitFlashTimer = Math.max(0, rp.hitFlashTimer - dt);
+        rp.rig.bodyGroup.rotation.x -= Math.sin((rp.hitFlashTimer / 0.25) * Math.PI) * 0.42;
+      }
+
       if (rp.rig.twinTails) {
         if (rp.characterId === 'tails') {
           const wantY = isTailsFlight ? 0.38 : -0.14;
@@ -2318,8 +2352,15 @@ export class StarfallGameEngine {
     this.onToast(this.physics.isSuperForm ? 'ТЕСТОВЫЙ РЕЖИМ: СУПЕР-ФОРМА АКТИВИРОВАНА!' : 'Супер-форма выключена');
   }
 
-  public restoreState(rings: number, emeralds: number, tokens: number, chapterIndex: number, score: number): void {
-    this.rings = Math.max(rings, 10);
+  public restoreState(
+    rings: number,
+    emeralds: number,
+    tokens: number,
+    chapterIndex: number,
+    score: number,
+    upgrades?: RingShopUpgrades
+  ): void {
+    this.rings = Math.max(0, Math.floor(rings));
     this.score = score;
     this.chapterIndex = Math.min(chapterIndex, this.chapters.length - 1);
     for (let i = 0; i < this.chapterIndex; i++) {
@@ -2342,6 +2383,50 @@ export class StarfallGameEngine {
         item.mesh.visible = false;
       }
     }
+    if (upgrades) {
+      this.applyShopUpgrades(upgrades);
+    }
+  }
+
+  public applyShopUpgrades(upgrades: RingShopUpgrades): void {
+    this.physics.maxBoostEnergy = 100 + Math.max(0, Math.min(3, upgrades.boostCapLevel)) * 25;
+    this.physics.boostSpeedMult = 1 + Math.max(0, Math.min(3, upgrades.speedLevel)) * 0.08;
+    this.ringMagnetMult = 1 + Math.max(0, Math.min(3, upgrades.magnetLevel)) * 0.45;
+    this.attackDamageMult = 1 + Math.max(0, Math.min(3, upgrades.damageLevel)) * 0.25;
+    this.physics.boostEnergy = Math.min(this.physics.boostEnergy, this.physics.maxBoostEnergy);
+    const auraColorMap: Record<string, number> = {
+      supernova: 0xfb923c,
+      emerald_storm: 0x34d399,
+      neon_sakura: 0xf472b6,
+    };
+    if (upgrades.activeAura) {
+      const mapped = auraColorMap[upgrades.activeAura];
+      if (mapped !== undefined) {
+        this.hero.customAuraHex = mapped;
+      } else {
+        const hex = parseInt(upgrades.activeAura.replace('#', ''), 16);
+        if (Number.isFinite(hex)) {
+          this.hero.customAuraHex = hex;
+        }
+      }
+    }
+  }
+
+  public spendRings(cost: number): boolean {
+    const safeCost = Math.max(0, Math.floor(cost));
+    if (this.rings < safeCost) return false;
+    this.rings -= safeCost;
+    soundEngine.playRing();
+    return true;
+  }
+
+  public refillBoostAndHp(): void {
+    this.physics.boostEnergy = this.physics.maxBoostEnergy;
+    this.physics.boostExhausted = false;
+    this.hp = this.maxHp;
+    this.skyBrawlHp = this.skyBrawlMaxHp;
+    this.spawnShockwave(this.physics.position, 0x38bdf8, 8);
+    soundEngine.playCyloopSuccess();
   }
 
   public grantBonusRings(amount: number): void {
@@ -3968,8 +4053,9 @@ export class StarfallGameEngine {
     const activeBoostPads = cyber ? cyber.boostPads : this.world.boostPads;
     const activeEnemies = cyber ? cyber.enemies : this.world.enemies;
 
-    // 1. Collect Golden Rings (larger magnet radius when Boosting or Super!)
-    const magnetRad = this.physics.isSuperForm ? 7.5 : this.physics.isBoosting ? 4.4 : 2.3;
+    // 1. Collect Golden Rings (larger magnet radius when Boosting, Super, or upgraded!)
+    const baseMagnetRad = this.physics.isSuperForm ? 7.5 : this.physics.isBoosting ? 4.4 : 2.3;
+    const magnetRad = baseMagnetRad * this.ringMagnetMult;
     for (const r of activeRings) {
       if (r.collected) continue;
       if (r.position.distanceToSquared(pPos) <= magnetRad * magnetRad) {
@@ -3977,7 +4063,7 @@ export class StarfallGameEngine {
         r.respawnTimer = cyber ? 9999 : 45;
         this.rings += 1;
         this.score += 25;
-        this.physics.boostEnergy = Math.min(100, this.physics.boostEnergy + 4.5);
+        this.physics.boostEnergy = Math.min(this.physics.maxBoostEnergy, this.physics.boostEnergy + 4.5);
         soundEngine.playRing();
       }
     }
@@ -4877,11 +4963,51 @@ export class StarfallGameEngine {
       const fwdZ = Math.cos(p.facingYaw);
       p.velocity.x = fwdX * 48;
       p.velocity.z = fwdZ * 48;
-      p.isBoosting = true;
-      pulseEnemies(7.5, 22, 1.5);
+      if (!p.boostExhausted && p.boostEnergy > 4) {
+        p.isBoosting = true;
+      }
+      pulseEnemies(7.5, Math.round(22 * this.attackDamageMult), 1.5);
       this.spawnShockwave(p.position, auraHex, 8.0);
       soundEngine.playBoost(true);
       this.onToast('Звуковая Волна!');
+    }
+  }
+
+  private applyMeleePose(rig: HeroRig, kind: string, progress: number): void {
+    // Crisp strike arc: quick snap out (0..0.28), hold impact (0.28..0.55), smooth return (0.55..1)
+    const swing =
+      progress < 0.28
+        ? progress / 0.28
+        : progress < 0.58
+        ? 1.0
+        : Math.max(0, 1 - (progress - 0.58) / 0.42);
+
+    if (kind === 'punch_r') {
+      rig.bodyGroup.rotation.y -= swing * 0.62;
+      rig.bodyGroup.rotation.x += swing * 0.16;
+      rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, -1.68, swing);
+      rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.12, swing);
+      rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, -0.05, swing);
+      rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.55, swing);
+      rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, -1.2, swing);
+    } else if (kind === 'punch_l') {
+      rig.bodyGroup.rotation.y += swing * 0.62;
+      rig.bodyGroup.rotation.x += swing * 0.16;
+      rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, -1.68, swing);
+      rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.12, swing);
+      rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, -0.05, swing);
+      rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 0.55, swing);
+      rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, -1.2, swing);
+    } else if (kind === 'kick') {
+      // High spinning roundhouse kick!
+      rig.bodyGroup.rotation.y += swing * 0.85;
+      rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, -0.26, swing);
+      rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, 0.28, swing);
+      rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, -1.62, swing);
+      rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, 0.08, swing);
+      rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, 0.35, swing);
+      rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.95, swing);
+      rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.95, swing);
     }
   }
 
@@ -5223,8 +5349,15 @@ export class StarfallGameEngine {
     this.hero.rightArm.rotation.x = THREE.MathUtils.damp(this.hero.rightArm.rotation.x, rArmX, 18, dt);
     this.hero.leftArm.rotation.z = THREE.MathUtils.damp(this.hero.leftArm.rotation.z, lArmZ, 16, dt);
     this.hero.rightArm.rotation.z = THREE.MathUtils.damp(this.hero.rightArm.rotation.z, rArmZ, 16, dt);
+
     this.hero.leftForearm.rotation.x = THREE.MathUtils.damp(this.hero.leftForearm.rotation.x, lForeX, 18, dt);
     this.hero.rightForearm.rotation.x = THREE.MathUtils.damp(this.hero.rightForearm.rotation.x, rForeX, 18, dt);
+
+    // Expressive melee punch / kick override applied AFTER forearm damping so strikes snap crisply!
+    if (this.meleeAnimTimer > 0 && !isBall) {
+      this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
+      this.applyMeleePose(this.hero, this.meleeAnimKind, 1 - this.meleeAnimTimer / this.meleeAnimDuration);
+    }
 
     // Secondary motion: Quills & Ears subtly trail wind speed & stride
     const windTrail = speedRatio * 0.24;
@@ -5480,21 +5613,43 @@ export class StarfallGameEngine {
     this.activeWorldEvents = [];
   }
 
-  private spawnWorldEvent(preferredKind?: WorldEventKind): void {
+  public launchAresEvent(kind: 'ares_capture' | 'drone_surge' | 'ring_blitz'): void {
+    if (this.activeCyberStage) {
+      this.exitCyberStage(false);
+    }
+    const existing = this.activeWorldEvents.find(
+      (ev) => ev.kind === kind && (this.currentWorldZone !== 'combined' || ev.center.z < ARES_COMBINED_OFFSET_Z * 0.5)
+    );
+    if (existing) {
+      this.teleportToWorldEvent(existing.id);
+      return;
+    }
+    this.spawnWorldEvent(kind, true);
+    const created = this.activeWorldEvents[this.activeWorldEvents.length - 1];
+    if (created) {
+      this.teleportToWorldEvent(created.id);
+      this.onToast(`Арес: начато событие «${created.title}»!`);
+    }
+  }
+
+  private spawnWorldEvent(preferredKind?: WorldEventKind, forceAres = false): void {
     const zone = this.currentWorldZone;
     if (this.activeCyberStage || this.cutsceneActive || this.previewLobbyMode) return;
 
     const kinds: WorldEventKind[] =
-      zone === 'ares_city'
-        ? ['meteor_shower', 'ring_blitz', 'drone_surge']
-        : ['meteor_shower', 'ring_blitz', 'drone_surge', 'arena_bounty'];
+      zone === 'ares_city' || forceAres
+        ? ['ares_capture', 'drone_surge', 'ring_blitz', 'meteor_shower']
+        : ['meteor_shower', 'ring_blitz', 'drone_surge', 'arena_bounty', 'ares_capture'];
     const existingKinds = new Set(this.activeWorldEvents.map((e) => e.kind));
     const available = kinds.filter((k) => !existingKinds.has(k));
     const pool = available.length > 0 ? available : kinds;
     const kind: WorldEventKind = preferredKind || pool[Math.floor(Math.random() * pool.length)];
 
     const useAresCoords =
-      zone === 'ares_city' || (zone === 'combined' && kind !== 'arena_bounty' && Math.random() < 0.42);
+      forceAres ||
+      kind === 'ares_capture' ||
+      zone === 'ares_city' ||
+      (zone === 'combined' && kind !== 'arena_bounty' && Math.random() < 0.55);
     const zBase = zone === 'combined' && useAresCoords ? ARES_COMBINED_OFFSET_Z : 0;
 
     let cx = 0;
@@ -5603,7 +5758,7 @@ export class StarfallGameEngine {
         group.add(m);
         nodes.push({ id: `blitz_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: m, collected: false, hp: 1, hitCooldown: 0 });
       }
-    } else {
+    } else if (kind === 'drone_surge') {
       // drone_surge
       const spots: Array<[number, number]> = [
         [52, -28],
@@ -5642,6 +5797,52 @@ export class StarfallGameEngine {
         group.add(drone);
         nodes.push({ id: `drone_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: drone, collected: false, hp: 30, hitCooldown: 0 });
       }
+    } else if (kind === 'ares_capture') {
+      const az = zone === 'combined' ? ARES_COMBINED_OFFSET_Z : 0;
+      const zoneSpots: Array<[number, number]> = [
+        [0, az + 48],
+        [95, az + 58],
+        [-100, az + 62],
+      ];
+      cx = zoneSpots[0][0];
+      cz = zoneSpots[0][1];
+      cy = this.sampleWorldGroundHeight(cx, cz) + 2;
+      title = 'Захват районов Ареса';
+      description = 'Удержи 3 неоновые точки в городе (+40 колец)';
+      target = 3;
+      timeLeft = 140;
+      colorHex = 0xf472b6;
+
+      zoneSpots.forEach(([sx, sz], idx) => {
+        const sy = this.sampleWorldGroundHeight(sx, sz) + 0.35;
+        const zoneGroup = new THREE.Group();
+        const padRing = new THREE.Mesh(
+          new THREE.TorusGeometry(8.5, 0.45, 10, 36),
+          new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.9 })
+        );
+        padRing.rotation.x = Math.PI / 2;
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.9, 18, 12, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.32,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        pillar.position.y = 9;
+        const orb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(1.5, 0),
+          new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xec4899, emissiveIntensity: 1.4 })
+        );
+        orb.position.y = 5.5;
+        zoneGroup.add(padRing, pillar, orb);
+        zoneGroup.position.set(sx, sy, sz);
+        group.add(zoneGroup);
+        nodes.push({ id: `cap_${idx}`, pos: new THREE.Vector3(sx, sy, sz), mesh: zoneGroup, collected: false, hp: 100, hitCooldown: 0 });
+      });
     }
 
     const beaconMat = new THREE.MeshBasicMaterial({
@@ -5677,9 +5878,15 @@ export class StarfallGameEngine {
   private updateWorldEvents(dt: number, attackPressed: boolean): void {
     if (this.activeCyberStage || this.cutsceneActive || this.previewLobbyMode) return;
 
+    const maxEvents = this.currentWorldZone === 'combined' ? 3 : 2;
     this.worldEventSpawnTimer -= dt;
-    if (this.activeWorldEvents.length < 2 && this.worldEventSpawnTimer <= 0) {
-      this.spawnWorldEvent();
+    if (this.activeWorldEvents.length < maxEvents && this.worldEventSpawnTimer <= 0) {
+      const hasAresEvent = this.activeWorldEvents.some((ev) => ev.center.z < ARES_COMBINED_OFFSET_Z * 0.5);
+      if (this.currentWorldZone === 'combined' && !hasAresEvent) {
+        this.spawnWorldEvent('ares_capture', true);
+      } else {
+        this.spawnWorldEvent();
+      }
       this.worldEventSpawnTimer = 5.0;
     }
 
@@ -5727,9 +5934,76 @@ export class StarfallGameEngine {
               ev.progress += 1;
               this.rings += 4;
               this.score += 240;
-              p.boostEnergy = Math.min(100, p.boostEnergy + 22);
+              p.boostEnergy = Math.min(p.maxBoostEnergy, p.boostEnergy + 22);
               soundEngine.playRing();
               this.spawnShockwave(n.pos, 0x22e8ff, 6.2);
+            }
+          } else if (ev.kind === 'ares_capture') {
+            const padRing = n.mesh.children[0] as THREE.Mesh | undefined;
+            const pillar = n.mesh.children[1] as THREE.Mesh | undefined;
+            const orb = n.mesh.children[2] as THREE.Mesh | undefined;
+            if (orb) {
+              orb.rotation.y += dt * 2.2;
+              orb.position.y = 5.5 + Math.sin(this.elapsed * 3.0 + ni) * 0.45;
+            }
+            let capturers = 0;
+            const localDist = Math.hypot(p.position.x - n.pos.x, p.position.z - n.pos.z);
+            if (localDist < 9.4 && Math.abs(p.position.y - n.pos.y) < 12) capturers += 1;
+            if (this.multiplayerActive) {
+              for (const rp of this.remotePlayers.values()) {
+                const rd = Math.hypot(rp.currentPos.x - n.pos.x, rp.currentPos.z - n.pos.z);
+                if (rd < 9.4 && Math.abs(rp.currentPos.y - n.pos.y) < 12) capturers += 1;
+              }
+            }
+            if (capturers > 0) {
+              n.hp = Math.max(0, n.hp - dt * 28 * capturers);
+              const pct = 1 - n.hp / 100;
+              if (padRing) {
+                const mat = padRing.material as THREE.MeshBasicMaterial;
+                mat.color.setHex(0x38bdf8);
+                padRing.scale.setScalar(1 + Math.sin(this.elapsed * 10) * 0.04);
+              }
+              if (orb) {
+                orb.scale.setScalar(1 + pct * 0.45);
+                orb.rotation.y += dt * (4 + pct * 6);
+              }
+              if (pillar) {
+                const mat = pillar.material as THREE.MeshBasicMaterial;
+                mat.opacity = 0.35 + pct * 0.4;
+              }
+              if (n.hp <= 0) {
+                n.collected = true;
+                ev.progress += 1;
+                this.rings += 15;
+                this.score += 400;
+                p.boostEnergy = Math.min(p.maxBoostEnergy, p.boostEnergy + 35);
+                if (padRing) {
+                  (padRing.material as THREE.MeshBasicMaterial).color.setHex(0x10b981);
+                  padRing.scale.setScalar(1.0);
+                }
+                if (pillar) {
+                  const pMat = pillar.material as THREE.MeshBasicMaterial;
+                  pMat.color.setHex(0x10b981);
+                  pMat.opacity = 0.48;
+                }
+                if (orb) {
+                  const oMat = orb.material as THREE.MeshStandardMaterial;
+                  oMat.color.setHex(0x34d399);
+                  oMat.emissive.setHex(0x10b981);
+                  orb.scale.setScalar(1.2);
+                }
+                soundEngine.playCyloopSuccess();
+                this.spawnShockwave(n.pos, 0x10b981, 10.5);
+                this.spawnVfxBurst(n.pos.x, n.pos.y + 4, n.pos.z, 20, 0x34d399, 12, 1.3);
+                this.onToast(`Точка Ареса ${ev.progress}/${ev.target} захвачена! +15 Колец`);
+              }
+            } else {
+              n.hp = Math.min(100, n.hp + dt * 6);
+              if (padRing) {
+                (padRing.material as THREE.MeshBasicMaterial).color.setHex(0xf472b6);
+                padRing.scale.setScalar(1.0);
+              }
+              if (orb) orb.scale.setScalar(1.0);
             }
           } else if (ev.kind === 'drone_surge') {
             const ang = this.elapsed * 1.1 + ni * 1.57;
@@ -5742,7 +6016,7 @@ export class StarfallGameEngine {
 
             if (isAttacking && n.hitCooldown <= 0 && n.pos.distanceTo(p.position) < 4.5) {
               n.hitCooldown = 0.25;
-              n.hp -= 35;
+              n.hp -= 35 * this.attackDamageMult;
               soundEngine.playHomingHit();
               this.spawnShockwave(n.pos, 0xf97316, 6.0);
               this.spawnVfxBurst(n.pos.x, n.pos.y, n.pos.z, 18, 0xf97316, 11, 1.25);
@@ -5760,12 +6034,15 @@ export class StarfallGameEngine {
 
       if (ev.progress >= ev.target && !ev.completed) {
         ev.completed = true;
-        this.rings += 25;
-        this.score += 1500;
-        p.boostEnergy = 100;
+        const ringReward = ev.kind === 'ares_capture' ? 40 : 25;
+        const scoreReward = ev.kind === 'ares_capture' ? 2000 : 1500;
+        this.rings += ringReward;
+        this.score += scoreReward;
+        p.boostEnergy = p.maxBoostEnergy;
+        p.boostExhausted = false;
         soundEngine.playCyloopSuccess();
         this.spawnShockwave(p.position, 0xffd700, 14);
-        this.onToast(`СОБЫТИЕ ЗАВЕРШЕНО: ${ev.title}! +25 Колец и +1500 очков!`);
+        this.onToast(`СОБЫТИЕ ЗАВЕРШЕНО: ${ev.title}! +${ringReward} Колец и +${scoreReward} очков!`);
         this.scene.remove(ev.group);
         this.disposeObject3D(ev.group);
         this.activeWorldEvents.splice(ei, 1);
@@ -5823,7 +6100,8 @@ export class StarfallGameEngine {
           const dz = rp.currentPos.z - p.position.z;
           const len = Math.hypot(dx, dz) || 1;
           const power = abilityBurstPressed ? 34 : p.isBoosting ? 28 : 22;
-          const dmg = abilityBurstPressed ? 24 : p.isBoosting ? 20 : 15;
+          const dmg = Math.round((abilityBurstPressed ? 24 : p.isBoosting ? 20 : 15) * this.attackDamageMult);
+          rp.hitFlashTimer = 0.25;
           this.mpClient.sendBrawlHit(
             rp.id,
             dmg,
@@ -5845,6 +6123,7 @@ export class StarfallGameEngine {
       const bot = this.skyBrawlBots[bi];
       if (bot.stunTimer > 0) bot.stunTimer -= dt;
       if (bot.attackCooldown > 0) bot.attackCooldown -= dt;
+      if (bot.swingTimer > 0) bot.swingTimer = Math.max(0, bot.swingTimer - dt);
       if (bot.hitFlash > 0) bot.hitFlash -= dt;
 
       const dx = p.position.x - bot.pos.x;
@@ -5871,11 +6150,12 @@ export class StarfallGameEngine {
         // Bot attacks player when close
         if (dist < 3.6 && Math.abs(p.position.y - bot.pos.y) < 3.0 && bot.attackCooldown <= 0) {
           bot.attackCooldown = 2.0;
+          bot.swingTimer = 0.34;
           if (p.parryTimer > 0) {
             p.parryTimer = 0;
             p.invulnTimer = 0.5;
             bot.stunTimer = 1.4;
-            bot.hp -= 35;
+            bot.hp -= Math.round(35 * this.attackDamageMult);
             bot.vel.set(dirX * -30, 14, dirZ * -30);
             soundEngine.playHomingHit();
             this.spawnShockwave(p.position, 0xff2a55, 9);
@@ -5911,7 +6191,7 @@ export class StarfallGameEngine {
       if (inArena && activeStrike && this.skyBrawlHitCooldown <= 0 && bot.pos.distanceTo(p.position) <= (abilityBurstPressed ? 8.5 : 4.2)) {
         this.skyBrawlHitCooldown = 0.34;
         const power = abilityBurstPressed ? 34 : p.isBoosting ? 28 : 22;
-        const dmg = abilityBurstPressed ? 35 : p.isBoosting ? 28 : 22;
+        const dmg = Math.round((abilityBurstPressed ? 35 : p.isBoosting ? 28 : 22) * this.attackDamageMult);
         bot.hp -= dmg;
         bot.stunTimer = 0.55;
         bot.hitFlash = 0.25;
@@ -5958,6 +6238,12 @@ export class StarfallGameEngine {
         bot.rig.leftArm.rotation.x = 0.1;
         bot.rig.rightArm.rotation.x = 0.1;
         bot.rig.bodyGroup.rotation.x = 0.03;
+      }
+      if (bot.swingTimer > 0) {
+        this.applyMeleePose(bot.rig, bi % 2 === 0 ? 'punch_r' : 'kick', 1 - bot.swingTimer / 0.34);
+      } else if (bot.hitFlash > 0) {
+        bot.rig.bodyGroup.rotation.x = -0.32;
+        bot.rig.bodyGroup.rotation.z = Math.sin(this.elapsed * 48) * 0.2;
       }
       if (bot.rig.jetFlames) {
         for (const jf of bot.rig.jetFlames) jf.visible = bSpeed > 8;
@@ -6195,6 +6481,12 @@ export class StarfallGameEngine {
       }
 
       const attackThisFrame = this.queuedAttack;
+      if (attackThisFrame) {
+        const comboKinds: Array<'punch_r' | 'punch_l' | 'kick'> = ['punch_r', 'punch_l', 'kick'];
+        this.meleeAnimKind = comboKinds[this.meleeComboStep % comboKinds.length];
+        this.meleeComboStep = (this.meleeComboStep + 1) % 3;
+        this.meleeAnimTimer = this.meleeAnimDuration;
+      }
       const input: InputState = {
         forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
         backward: this.keys.has('KeyS') || this.keys.has('ArrowDown'),
@@ -6257,27 +6549,29 @@ export class StarfallGameEngine {
       this.updateCamera(dt);
 
       if (this.multiplayerActive) {
-        const remoteAbilityActive = p.abilityActive || p.parryTimer > 0 || p.abilityBurstTimer > 0;
-        const remoteAbilityKind =
-          p.parryTimer > 0
-            ? this.activeCharacterId === 'sage'
-              ? 'aegis'
-              : 'parry'
-            : p.abilityBurstTimer > 0
-            ? this.activeCharacterId === 'shadow'
-              ? 'chaos'
-              : this.activeCharacterId === 'silver'
-              ? 'psycho'
-              : this.activeCharacterId === 'blaze'
-              ? 'flame'
-              : 'wave'
-            : p.abilityActive
-            ? this.activeCharacterId === 'tails'
-              ? 'flight'
-              : this.activeCharacterId === 'knuckles'
-              ? 'glide'
-              : 'hover'
-            : '';
+        const meleeActive = this.meleeAnimTimer > 0;
+        const remoteAbilityActive = meleeActive || p.abilityActive || p.parryTimer > 0 || p.abilityBurstTimer > 0;
+        const remoteAbilityKind = meleeActive
+          ? this.meleeAnimKind
+          : p.parryTimer > 0
+          ? this.activeCharacterId === 'sage'
+            ? 'aegis'
+            : 'parry'
+          : p.abilityBurstTimer > 0
+          ? this.activeCharacterId === 'shadow'
+            ? 'chaos'
+            : this.activeCharacterId === 'silver'
+            ? 'psycho'
+            : this.activeCharacterId === 'blaze'
+            ? 'flame'
+            : 'wave'
+          : p.abilityActive
+          ? this.activeCharacterId === 'tails'
+            ? 'flight'
+            : this.activeCharacterId === 'knuckles'
+            ? 'glide'
+            : 'hover'
+          : '';
         this.mpClient.sendState({
           x: p.position.x,
           y: p.position.y,
@@ -6512,7 +6806,7 @@ export class StarfallGameEngine {
       speedKmh: Math.round(p.speed * 5.2),
       maxSpeedKmh: p.isSuperForm ? 320 : 250,
       rings: this.rings,
-      boostEnergy: Math.round(p.boostEnergy),
+      boostEnergy: Math.round((p.boostEnergy / Math.max(1, p.maxBoostEnergy)) * 100),
       hp: this.hp,
       maxHp: this.maxHp,
       emeralds: this.emeralds,

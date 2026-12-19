@@ -142,7 +142,7 @@ export interface MinimapMarker {
   color: string;
 }
 
-export type WorldEventKind = 'meteor_shower' | 'drone_surge' | 'ring_blitz' | 'arena_bounty';
+export type WorldEventKind = 'meteor_shower' | 'drone_surge' | 'ring_blitz' | 'arena_bounty' | 'ares_capture';
 
 export interface WorldEventSnapshot {
   id: string;
@@ -398,6 +398,15 @@ export interface CyberStageRecord {
   redRings: number;
 }
 
+export interface RingShopUpgrades {
+  boostCapLevel: number; // 0..3
+  magnetLevel: number; // 0..3
+  speedLevel: number; // 0..3
+  damageLevel: number; // 0..3
+  unlockedAuras: string[];
+  activeAura: string | null;
+}
+
 export interface SavedProgress {
   rings: number;
   emeralds: number;
@@ -407,6 +416,7 @@ export interface SavedProgress {
   quality: GraphicsQuality;
   muted: boolean;
   cyberRecords?: Record<string, CyberStageRecord>;
+  upgrades?: RingShopUpgrades;
 }
 
 export interface SolidCollider {

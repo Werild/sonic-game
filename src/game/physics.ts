@@ -70,6 +70,9 @@ export class CharacterPhysics {
 
   // Boost & Air Boost
   public boostEnergy = 100;
+  public maxBoostEnergy = 100;
+  public boostSpeedMult = 1;
+  public boostExhausted = false;
   public isBoosting = false;
   public airBoostTimer = 0;
   public canAirBoost = true;
@@ -249,10 +252,15 @@ export class CharacterPhysics {
       this.coyoteTimer -= safeDt;
     }
 
-    // Passive boost recharge
+    // Passive boost recharge (respects upgraded max energy)
     const passiveRegen = this.isSuperForm ? 26 : this.grounded ? 8 : 3;
     if (!this.isBoosting && this.airBoostTimer <= 0) {
-      this.boostEnergy = Math.min(100, this.boostEnergy + passiveRegen * safeDt);
+      // Do not recharge silently while user is stubbornly holding Shift on empty tank
+      const rechargeScale = this.boostExhausted && input.boostHeld ? 0.45 : 1.0;
+      this.boostEnergy = Math.min(this.maxBoostEnergy, this.boostEnergy + passiveRegen * rechargeScale * safeDt);
+    }
+    if (this.boostExhausted && ((!input.boostHeld && !input.boostPressed && this.boostEnergy >= 8) || this.boostEnergy >= 25)) {
+      this.boostExhausted = false;
     }
 
     // Build camera-relative wish direction in XZ (or strict Z track axis in 2D mode)
@@ -349,8 +357,10 @@ export class CharacterPhysics {
       return;
     }
 
-    // 5. Boost & Air Boost Activation
-    const wantBoost = (input.boostHeld || input.boostPressed) && this.boostEnergy > 4;
+    // 5. Boost & Air Boost Activation (with exhaustion lockout so Shift stops cleanly at 0%)
+    const canStartBoost = !this.boostExhausted && this.boostEnergy > 4;
+    const canContinueBoost = this.isBoosting && this.boostEnergy > 0.5;
+    const wantBoost = (input.boostHeld || input.boostPressed) && (canContinueBoost || canStartBoost);
     if (this.grounded) {
       if (wantBoost && (hasMoveInput || this.speed > 4)) {
         if (!this.isBoosting) {
@@ -360,7 +370,11 @@ export class CharacterPhysics {
         this.isBoosting = true;
         const drain = this.isSuperForm ? 4 : 11;
         this.boostEnergy = Math.max(0, this.boostEnergy - drain * safeDt);
-        if (this.boostEnergy <= 0.5) this.isBoosting = false;
+        if (this.boostEnergy <= 0.5) {
+          this.boostEnergy = 0;
+          this.isBoosting = false;
+          this.boostExhausted = true;
+        }
       } else {
         this.isBoosting = false;
       }
@@ -398,22 +412,23 @@ export class CharacterPhysics {
 
       const rawMax = this.isSuperForm
         ? this.isBoosting
-          ? this.SUPER_BOOST_SPEED
+          ? this.SUPER_BOOST_SPEED * this.boostSpeedMult
           : 36
         : this.isBoosting
-        ? this.BOOST_RUN_SPEED
+        ? this.BOOST_RUN_SPEED * this.boostSpeedMult
         : this.BASE_RUN_SPEED;
 
       // Analog joystick tilt scales target run speed naturally when not boosting
       const targetMax = this.isBoosting ? rawMax : rawMax * (0.35 + 0.65 * inputMag);
 
       if (hasMoveInput) {
-        // Progressive acceleration curve: crisp launch, smooth build-up to top speed
-        const accel = this.isBoosting ? 48 : currSpeed < 10 ? 28 : 16;
+        // Progressive acceleration curve: crisp launch, smooth build-up to top speed; crisp drop when boost ends
+        const accel = this.isBoosting ? 48 * this.boostSpeedMult : currSpeed < 10 ? 28 : 16;
+        const decelDamp = !this.isBoosting && currSpeed > targetMax + 1.5 ? 9.5 : 4.5;
         const nextSpeed =
           currSpeed < targetMax
             ? Math.min(targetMax, currSpeed + accel * safeDt)
-            : THREE.MathUtils.damp(currSpeed, targetMax, 4.5, safeDt);
+            : THREE.MathUtils.damp(currSpeed, targetMax, decelDamp, safeDt);
 
         if (currSpeed < 1.8) {
           _horizVel.copy(_wishDir).multiplyScalar(Math.min(accel * safeDt + 2.5, targetMax));
