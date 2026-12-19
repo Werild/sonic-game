@@ -1279,8 +1279,9 @@ export class StarfallGameEngine {
         this.refreshRemoteNameplate(existing);
       }
       const receivedAt = performance.now();
+      const gapMs = receivedAt - (existing.targetUpdatedAt || receivedAt);
       existing.previousTargetPos.copy(existing.targetPos);
-      existing.previousTargetAt = existing.targetUpdatedAt || receivedAt;
+      existing.previousTargetAt = gapMs > 450 ? receivedAt - 110 : existing.targetUpdatedAt || receivedAt;
       existing.targetPos.set(st.x, st.y, st.z);
       existing.targetUpdatedAt = receivedAt;
       existing.targetYaw = st.yaw;
@@ -1399,8 +1400,9 @@ export class StarfallGameEngine {
         const rp = this.remotePlayers.get(id);
         if (!rp) return;
         const receivedAt = performance.now();
+        const gapMs = receivedAt - (rp.targetUpdatedAt || receivedAt);
         rp.previousTargetPos.copy(rp.targetPos);
-        rp.previousTargetAt = rp.targetUpdatedAt || receivedAt;
+        rp.previousTargetAt = gapMs > 450 ? receivedAt - 110 : rp.targetUpdatedAt || receivedAt;
         rp.targetPos.set(st.x, st.y, st.z);
         rp.targetUpdatedAt = receivedAt;
         rp.targetYaw = st.yaw;
@@ -1894,9 +1896,9 @@ export class StarfallGameEngine {
     if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
     const now = performance.now();
     const yawBlend = 1 - Math.exp(-18 * dt);
-    // Render remote movement slightly behind the newest packet so ordinary
-    // packet jitter is absorbed instead of appearing as visible teleporting.
-    const interpolationDelayMs = 90;
+    // Keep playback slightly behind the latest ~110ms packet so ordinary jitter
+    // interpolates smoothly instead of stuttering or teleporting.
+    const interpolationDelayMs = 135;
 
     for (const rp of this.remotePlayers.values()) {
       if (rp.chatText && rp.chatUntil > 0 && now > rp.chatUntil) {
@@ -1923,14 +1925,14 @@ export class StarfallGameEngine {
           );
           rp.currentPos.lerpVectors(rp.previousTargetPos, rp.targetPos, alpha);
         } else {
-          // If a packet is late, briefly extrapolate using its velocity rather
-          // than freezing at the last received position. Keep the horizon short.
-          const extrapolation = Math.min(0.12, (sampleTime - rp.targetUpdatedAt) / 1000);
+          // If a packet arrives late, briefly extrapolate using velocity rather
+          // than freezing in place.
+          const extrapolation = Math.min(0.16, (sampleTime - rp.targetUpdatedAt) / 1000);
           const predicted = _remotePredictedPos.copy(rp.targetPos).addScaledVector(
             _remoteVelocity.set(rp.vx, rp.vy, rp.vz),
             extrapolation
           );
-          rp.currentPos.lerp(predicted, 1 - Math.exp(-22 * dt));
+          rp.currentPos.lerp(predicted, 1 - Math.exp(-20 * dt));
         }
       }
 

@@ -92,16 +92,16 @@ const PORTRAIT_MAP: Record<string, string> = {
 };
 
 const STATE_LABELS: Record<HudSnapshot['movementState'], string> = {
-  idle: 'ПОКОЙ',
-  run: 'БЕГ',
-  boost: 'УСКОРЕНИЕ',
-  air: 'ПОЛЁТ',
-  air_boost: 'ВОЗДУШНЫЙ РЫВОК',
-  wall_run: 'БЕГ ПО СТЕНЕ 90°',
-  rail_grind: 'РЕЛЬС',
-  homing: 'АТАКА',
-  cyloop: 'ЦИКЛОП',
-  super: 'СУПЕР-ФОРМА',
+  idle: 'Покой',
+  run: 'Бег',
+  boost: 'Ускорение',
+  air: 'Полёт',
+  air_boost: 'Воздушный рывок',
+  wall_run: 'Бег по стене',
+  rail_grind: 'Рельс',
+  homing: 'Атака',
+  cyloop: 'Циклоп',
+  super: 'Супер-форма',
 };
 
 const WEATHER_LABELS: Record<WeatherType, string> = {
@@ -110,6 +110,11 @@ const WEATHER_LABELS: Record<WeatherType, string> = {
   rain: 'Гроза',
   starfall: 'Звездопад',
 };
+
+const GLASS = 'bg-slate-900/20 backdrop-blur-md border border-white/15';
+const GLASS_SOFT = 'bg-slate-950/38 backdrop-blur-lg border border-white/18';
+const BTN_MIST = 'bg-white/8 hover:bg-white/16 border border-white/10 hover:border-white/25 text-white/85 hover:text-white transition-colors';
+const TX = '[text-shadow:0_1px_2px_rgba(0,0,0,0.45)]';
 
 export function GameHud({
   hud,
@@ -145,8 +150,8 @@ export function GameHud({
   onTeleportWorldEvent,
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [questsExpanded, setQuestsExpanded] = useState(true);
-  const [mpTab, setMpTab] = useState<'none' | 'players' | 'race' | 'chat'>('players');
+  const [questsExpanded, setQuestsExpanded] = useState(false);
+  const [mpTab, setMpTab] = useState<'none' | 'players' | 'race' | 'chat'>('none');
   const [selectedRaceStage, setSelectedRaceStage] = useState<string>(CYBER_STAGES[0]?.id ?? 'portal_1_1');
   const [chatInput, setChatInput] = useState('');
 
@@ -173,45 +178,42 @@ export function GameHud({
     Math.min(100, Math.round((hud.abilityStamina / Math.max(1, hud.abilityMaxStamina)) * 100))
   );
   const abilityMeta = getCharacterAbilityMeta(hud.characterId);
-  const emeraldColors = ['#10ff68', '#00e5ff', '#ffd700', '#c04dff', '#2955ff', '#f0f4ff', '#ff2a4a'];
+  const emeraldColors = ['#6ee7b7', '#7dd3fc', '#fde68a', '#d8b4fe', '#93c5fd', '#f1f5f9', '#fda4af'];
   const boostLevel = Math.max(0, Math.min(1, hud.boostIntensity));
-  const boostTint = hud.isSuperForm ? 'rgba(251, 191, 36, 0.34)' : 'rgba(34, 211, 238, 0.32)';
-  const boostEdge = hud.isSuperForm ? 'rgba(245, 158, 11, 0.24)' : 'rgba(14, 165, 233, 0.22)';
+  const boostTint = hud.isSuperForm ? 'rgba(253, 230, 138, 0.24)' : 'rgba(186, 230, 253, 0.24)';
+  const boostEdge = hud.isSuperForm ? 'rgba(251, 191, 36, 0.14)' : 'rgba(125, 211, 252, 0.14)';
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none">
-      {/* Hypersonic Speed-Lines & Mach Distortion Vignette */}
+      {/* Airy Speed-Lines & Mach Atmosphere */}
       {boostLevel > 0.08 && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-0 pointer-events-none overflow-hidden transition-opacity duration-100"
-          style={{ opacity: Math.min(1, (boostLevel - 0.08) * 1.15) }}
+          style={{ opacity: Math.min(0.85, (boostLevel - 0.08) * 1.05) }}
         >
           <div
-            className="absolute inset-[-12%] animate-[spin_2.2s_linear_infinite]"
+            className="absolute inset-[-12%] animate-[spin_2.6s_linear_infinite]"
             style={{
-              backgroundImage: `repeating-conic-gradient(from 0deg at 50% 50%, ${boostTint} 0deg 1.1deg, transparent 1.1deg 5.2deg)`,
+              backgroundImage: `repeating-conic-gradient(from 0deg at 50% 50%, ${boostTint} 0deg 1deg, transparent 1deg 5.6deg)`,
               WebkitMaskImage:
-                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 40%, rgba(0,0,0,0.45) 66%, rgba(0,0,0,1) 92%)',
+                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 44%, rgba(0,0,0,0.4) 70%, rgba(0,0,0,0.95) 94%)',
               maskImage:
-                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 40%, rgba(0,0,0,0.45) 66%, rgba(0,0,0,1) 92%)',
+                'radial-gradient(circle at 50% 50%, transparent 0%, transparent 44%, rgba(0,0,0,0.4) 70%, rgba(0,0,0,0.95) 94%)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
-              background: `radial-gradient(circle at 50% 50%, transparent 48%, ${boostEdge} 86%, rgba(4, 10, 24, 0.42) 100%)`,
+              background: `radial-gradient(circle at 50% 50%, transparent 52%, ${boostEdge} 88%, rgba(15, 23, 42, 0.24) 100%)`,
             }}
           />
           <div
             className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform duration-75"
             style={{
-              width: `${56 + boostLevel * 22}vmin`,
-              height: `${56 + boostLevel * 22}vmin`,
-              borderColor: hud.isSuperForm ? 'rgba(253, 224, 71, 0.28)' : 'rgba(103, 232, 249, 0.26)',
-              boxShadow: hud.isSuperForm
-                ? '0 0 36px rgba(251, 191, 36, 0.16), inset 0 0 28px rgba(251, 191, 36, 0.12)'
-                : '0 0 36px rgba(34, 211, 238, 0.16), inset 0 0 28px rgba(34, 211, 238, 0.12)',
+              width: `${58 + boostLevel * 22}vmin`,
+              height: `${58 + boostLevel * 22}vmin`,
+              borderColor: hud.isSuperForm ? 'rgba(254, 240, 138, 0.22)' : 'rgba(224, 242, 254, 0.22)',
             }}
           />
         </div>
@@ -233,46 +235,46 @@ export function GameHud({
           className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center gap-1 z-20"
           style={{ left: hud.homingScreenPos.x, top: hud.homingScreenPos.y }}
         >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-cyan-300 flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.8)]">
-            <div className="w-2.5 h-2.5 bg-amber-400 rotate-45" />
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border-[1.5px] border-sky-200/85 flex items-center justify-center bg-sky-200/8 backdrop-blur-[2px]">
+            <div className="w-2 h-2 bg-amber-200 rotate-45" />
           </div>
-          <span className="px-2 py-0.5 text-[10px] sm:text-[11px] font-bold bg-slate-950/90 text-cyan-200 rounded border border-cyan-400/40 whitespace-nowrap">
+          <span className={`px-2 py-0.5 text-[10px] font-medium bg-slate-900/35 backdrop-blur-sm text-sky-100 rounded-md border border-white/15 whitespace-nowrap ${TX}`}>
             {hud.homingScreenPos.label}
           </span>
         </div>
       )}
 
-      {/* Compact Top HUD Row (Respects 15% mobile height cap) */}
+      {/* Compact Airy Top HUD Row */}
       <div
-        className="relative z-20 flex items-start justify-between p-2.5 sm:p-4 md:p-5 gap-2 sm:gap-4"
+        className="relative z-20 flex items-start justify-between p-2.5 sm:p-4 gap-2 sm:gap-3"
         style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top, 0px))' }}
       >
-        {/* Top-Left: Rings, Emeralds & Compact Quest */}
-        <div className="space-y-1.5 sm:space-y-2.5 max-w-[54vw] sm:max-w-sm pointer-events-auto">
-          <div className="flex items-center gap-2.5 sm:gap-5 px-2.5 sm:px-4 py-1.5 sm:py-2.5 rounded-lg bg-[#080d1a]/88 border border-white/12">
+        {/* Top-Left: Counters & Quiet Hub */}
+        <div className="space-y-1.5 max-w-[56vw] sm:max-w-[340px] pointer-events-auto">
+          <div className={`flex items-center gap-3 sm:gap-4 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl ${GLASS} ${TX}`}>
             <div>
-              <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium">Кольца</div>
-              <div className="font-display text-lg sm:text-2xl font-bold text-amber-400 tabular-nums leading-none">
+              <div className="text-[10px] text-white/60 font-medium leading-none mb-0.5">Кольца</div>
+              <div className="font-display text-lg sm:text-xl font-semibold text-amber-200 tabular-nums leading-none">
                 {hud.rings}
               </div>
             </div>
-            <div className="h-5 sm:h-7 w-px bg-white/10" />
+            <div className="h-5 w-px bg-white/15" />
             <div className="hidden xs:block sm:block">
-              <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium">Токены</div>
-              <div className="font-display text-base sm:text-xl font-bold text-pink-300 tabular-nums leading-none">
+              <div className="text-[10px] text-white/60 font-medium leading-none mb-0.5">Токены</div>
+              <div className="font-display text-base sm:text-lg font-semibold text-sky-100/95 tabular-nums leading-none">
                 {hud.memoryTokens}/{hud.totalTokens}
               </div>
             </div>
-            <div className="hidden sm:block h-7 w-px bg-white/10" />
+            <div className="hidden sm:block h-5 w-px bg-white/15" />
             <div>
-              <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium mb-1">Изумруды</div>
+              <div className="text-[10px] text-white/60 font-medium leading-none mb-1">Изумруды</div>
               <div className="flex items-center gap-1">
                 {emeraldColors.map((col, idx) => (
                   <div
                     key={col}
-                    className="w-2.5 h-2.5 sm:w-3 sm:h-3 rotate-45 border border-white/30"
+                    className="w-2 h-2 sm:w-2.5 sm:h-2.5 rotate-45 border border-white/25 transition-colors"
                     style={{
-                      backgroundColor: idx < hud.emeralds ? col : 'rgba(255,255,255,0.08)',
+                      backgroundColor: idx < hud.emeralds ? col : 'rgba(255,255,255,0.1)',
                     }}
                   />
                 ))}
@@ -282,25 +284,25 @@ export function GameHud({
 
           {/* Story Quest Banner OR Cyber Space Red Star Rings OR Multiplayer Combined Hub */}
           {hud.multiplayer.active ? (
-            <div className="px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-lg bg-[#080d1a]/92 border border-emerald-400/35 space-y-2">
+            <div className={`px-2.5 sm:px-3 py-2 rounded-2xl ${GLASS} space-y-1.5 ${TX}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      hud.multiplayer.connected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      hud.multiplayer.connected ? 'bg-emerald-300' : 'bg-amber-200 animate-pulse'
                     }`}
                   />
-                  <Globe className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span className="text-[11px] sm:text-xs font-bold text-white truncate">
+                  <Globe className="w-3 h-3 text-sky-200/80 shrink-0" />
+                  <span className="text-[11px] font-medium text-white/90 truncate">
                     {hud.multiplayer.roomId}
                   </span>
                 </div>
-                <span className="text-[11px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
+                <span className="text-[10px] font-medium text-emerald-200/90 tabular-nums whitespace-nowrap">
                   {1 + hud.multiplayer.players.length} в мире
                 </span>
               </div>
 
-              {/* Zone Quick-Travel across Combined World */}
+              {/* Zone Quick-Travel */}
               <div className="grid grid-cols-4 gap-1">
                 {(
                   [
@@ -313,7 +315,7 @@ export function GameHud({
                     key={z.id}
                     type="button"
                     onClick={() => onTeleportZone?.(z.id)}
-                    className="min-h-[34px] px-1.5 py-1 rounded bg-slate-900 hover:bg-cyan-500/20 border border-white/12 hover:border-cyan-400/50 text-[10px] sm:text-[11px] font-semibold text-slate-200 hover:text-cyan-200 transition-colors whitespace-nowrap cursor-pointer"
+                    className={`min-h-[30px] px-1.5 py-0.5 rounded-lg text-[10px] font-medium whitespace-nowrap cursor-pointer ${BTN_MIST}`}
                   >
                     {z.label}
                   </button>
@@ -321,25 +323,25 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={() => onTeleportArena?.(false)}
-                  className={`min-h-[34px] px-1.5 py-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[30px] px-1.5 py-0.5 rounded-lg border text-[10px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     hud.skyBrawl.active
-                      ? 'bg-rose-500/25 border-rose-400 text-rose-200'
-                      : 'bg-slate-900 hover:bg-rose-500/20 border-white/12 hover:border-rose-400/50 text-rose-200'
+                      ? 'bg-rose-300/22 border-rose-200/40 text-rose-100'
+                      : 'bg-white/8 hover:bg-rose-300/18 border-white/10 hover:border-rose-200/35 text-rose-100/90'
                   }`}
                 >
                   Арена
                 </button>
               </div>
 
-              {/* Controls: Players / Races / Chat / Customize */}
+              {/* Collapsible Controls: Players / Races / Chat / Customize */}
               <div className="grid grid-cols-4 gap-1">
                 <button
                   type="button"
                   onClick={() => setMpTab((t) => (t === 'players' ? 'none' : 'players'))}
-                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[32px] flex items-center justify-center gap-1 px-1 rounded-lg border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     mpTab === 'players'
-                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                      ? 'bg-sky-200/22 border-sky-200/40 text-sky-100'
+                      : 'bg-white/6 border-white/10 text-white/75 hover:text-white hover:bg-white/14'
                   }`}
                 >
                   <Users className="w-3 h-3 shrink-0" />
@@ -348,10 +350,10 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={() => setMpTab((t) => (t === 'race' ? 'none' : 'race'))}
-                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[32px] flex items-center justify-center gap-1 px-1 rounded-lg border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     mpTab === 'race' || hud.cyberRace.status !== 'idle'
-                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                      ? 'bg-amber-200/22 border-amber-200/40 text-amber-100'
+                      : 'bg-white/6 border-white/10 text-white/75 hover:text-white hover:bg-white/14'
                   }`}
                 >
                   <Trophy className="w-3 h-3 shrink-0" />
@@ -360,10 +362,10 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={() => setMpTab((t) => (t === 'chat' ? 'none' : 'chat'))}
-                  className={`min-h-[36px] flex items-center justify-center gap-1 px-1 rounded border text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[32px] flex items-center justify-center gap-1 px-1 rounded-lg border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     mpTab === 'chat'
-                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                      : 'bg-slate-900 border-white/12 text-slate-300 hover:text-white'
+                      ? 'bg-sky-200/22 border-sky-200/40 text-sky-100'
+                      : 'bg-white/6 border-white/10 text-white/75 hover:text-white hover:bg-white/14'
                   }`}
                 >
                   <MessageSquare className="w-3 h-3 shrink-0" />
@@ -372,7 +374,7 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={() => onOpenCustomize?.()}
-                  className="min-h-[36px] flex items-center justify-center gap-1 px-1 rounded bg-slate-900 hover:bg-emerald-500/20 border border-white/12 hover:border-emerald-400/50 text-[10px] sm:text-[11px] font-semibold text-emerald-200 transition-colors cursor-pointer"
+                  className="min-h-[32px] flex items-center justify-center gap-1 px-1 rounded-lg bg-white/6 hover:bg-emerald-200/18 border border-white/10 hover:border-emerald-200/35 text-[10px] font-medium text-emerald-100/90 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Palette className="w-3 h-3 shrink-0" />
                   <span className="truncate">Стиль</span>
@@ -380,9 +382,9 @@ export function GameHud({
               </div>
 
               {mpTab === 'players' && (
-                <div className="pt-1 border-t border-white/10 space-y-1 max-h-36 overflow-y-auto">
+                <div className="pt-1.5 border-t border-white/12 space-y-1 max-h-36 overflow-y-auto">
                   {hud.multiplayer.players.length === 0 ? (
-                    <div className="text-[11px] text-slate-400 py-1">
+                    <div className="text-[11px] text-white/65 py-0.5 leading-snug">
                       Других игроков пока нет. Поделись кодом «{hud.multiplayer.roomId}» с другом (на Яндекс Играх во второй вкладке нужен режим инкогнито или другой аккаунт).
                     </div>
                   ) : (
@@ -398,23 +400,23 @@ export function GameHud({
                       return (
                         <div
                           key={pl.id}
-                          className="flex items-center justify-between gap-2 text-[11px] bg-slate-950/75 px-2 py-1 rounded border border-white/10"
+                          className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-white/8 last:border-b-0"
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: pl.primaryColor }}
                             />
-                            <span className="font-semibold text-white truncate">{pl.name}</span>
-                            <span className="text-slate-400 truncate">
-                              ({getCharacterPreset(pl.characterId).name} · {zLabel}
-                              {pl.zone === 'sky_arena' && typeof pl.brawlHp === 'number' ? ` · ${pl.brawlHp}HP` : ''})
+                            <span className="font-medium text-white/95 truncate">{pl.name}</span>
+                            <span className="text-white/55 truncate text-[10px]">
+                              {getCharacterPreset(pl.characterId).name} · {zLabel}
+                              {pl.zone === 'sky_arena' && typeof pl.brawlHp === 'number' ? ` · ${pl.brawlHp}HP` : ''}
                             </span>
                           </div>
                           <button
                             type="button"
                             onClick={() => onTeleportPlayer?.(pl.id)}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-[10px] font-semibold text-cyan-200 shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-200/18 hover:bg-sky-200/28 border border-sky-200/30 text-[10px] font-medium text-sky-100 shrink-0 cursor-pointer whitespace-nowrap"
                             title="Телепортироваться к игроку"
                           >
                             <Navigation className="w-2.5 h-2.5" />
@@ -428,20 +430,20 @@ export function GameHud({
               )}
 
               {mpTab === 'race' && (
-                <div className="pt-1 border-t border-white/10 space-y-2">
+                <div className="pt-1.5 border-t border-white/12 space-y-2">
                   {hud.cyberRace.status === 'idle' ? (
                     <>
-                      <div className="text-[11px] text-slate-300">
-                        Выбери классический уровень (старт при <span className="text-amber-300 font-bold">2+ готовых</span>):
+                      <div className="text-[11px] text-white/75">
+                        Выбери уровень (старт при <span className="text-amber-200 font-semibold">2+ готовых</span>):
                       </div>
                       <div className="flex items-center gap-1.5">
                         <select
                           value={selectedRaceStage}
                           onChange={(e) => setSelectedRaceStage(e.target.value)}
-                          className="flex-1 min-w-0 min-h-[38px] px-2 rounded bg-slate-950 border border-white/15 text-[11px] text-white focus:border-amber-400 focus:outline-none"
+                          className="flex-1 min-w-0 min-h-[34px] px-2 rounded-lg bg-slate-950/35 border border-white/15 text-[11px] text-white/95 focus:border-amber-200/60 focus:outline-none"
                         >
                           {CYBER_STAGES.map((st) => (
-                            <option key={st.id} value={st.id}>
+                            <option key={st.id} value={st.id} className="bg-slate-900 text-white">
                               {st.code} · {st.title}
                             </option>
                           ))}
@@ -449,7 +451,7 @@ export function GameHud({
                         <button
                           type="button"
                           onClick={() => onProposeRace?.(selectedRaceStage)}
-                          className="min-h-[38px] px-3 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                          className="min-h-[34px] px-3 rounded-lg bg-amber-200/85 hover:bg-amber-200 text-slate-900 text-[11px] font-semibold whitespace-nowrap cursor-pointer"
                         >
                           Собрать
                         </button>
@@ -465,10 +467,10 @@ export function GameHud({
                       return (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="text-[11px] font-bold text-amber-300 truncate">
+                            <div className="text-[11px] font-medium text-amber-200 truncate">
                               {hud.cyberRace.stageCode} · {hud.cyberRace.stageTitle}
                             </div>
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 whitespace-nowrap">
+                            <span className="text-[10px] font-medium text-amber-100/90 whitespace-nowrap tabular-nums">
                               {hud.cyberRace.status === 'countdown'
                                 ? `Старт: ${hud.cyberRace.countdown}с`
                                 : hud.cyberRace.status === 'racing'
@@ -479,29 +481,29 @@ export function GameHud({
                             </span>
                           </div>
 
-                          <div className="max-h-24 overflow-y-auto space-y-1">
+                          <div className="max-h-24 overflow-y-auto divide-y divide-white/8">
                             {hud.cyberRace.participants.map((p, idx) => (
                               <div
                                 key={p.id}
-                                className="flex items-center justify-between gap-2 text-[11px] bg-slate-950/80 px-2 py-1 rounded border border-white/10"
+                                className="flex items-center justify-between gap-2 text-[11px] py-1"
                               >
-                                <span className="truncate text-white font-medium">
+                                <span className="truncate text-white/90 font-medium">
                                   {idx + 1}. {p.name}{' '}
-                                  <span className="text-slate-400">
-                                    ({getCharacterPreset(p.characterId).name})
+                                  <span className="text-white/50 text-[10px]">
+                                    {getCharacterPreset(p.characterId).name}
                                   </span>
                                 </span>
                                 <span
-                                  className={`text-[10px] font-bold shrink-0 ${
+                                  className={`text-[10px] font-medium shrink-0 tabular-nums ${
                                     p.finishedTime !== null
-                                      ? 'text-cyan-300 tabular-nums'
+                                      ? 'text-sky-200'
                                       : p.ready
-                                      ? 'text-emerald-300'
-                                      : 'text-slate-400'
+                                      ? 'text-emerald-200'
+                                      : 'text-white/50'
                                   }`}
                                 >
                                   {p.finishedTime !== null
-                                    ? `${formatTimer(p.finishedTime)}`
+                                    ? formatTimer(p.finishedTime)
                                     : p.ready
                                     ? 'Готов'
                                     : 'Ждёт'}
@@ -515,10 +517,10 @@ export function GameHud({
                               type="button"
                               disabled={!isLobby}
                               onClick={() => onToggleRaceReady?.()}
-                              className={`min-h-[38px] px-2 rounded border text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-45 ${
+                              className={`min-h-[34px] px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                                 selfParticipant?.ready
-                                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-                                  : 'bg-slate-900 hover:bg-emerald-500/20 border-white/15 text-white'
+                                  ? 'bg-emerald-300/22 border-emerald-200/40 text-emerald-100'
+                                  : 'bg-white/8 hover:bg-emerald-300/18 border-white/12 text-white/90'
                               }`}
                             >
                               {selfParticipant?.ready ? 'Не готов' : 'Готов'}
@@ -527,7 +529,7 @@ export function GameHud({
                               type="button"
                               disabled={!isLobby || readyCount < 2}
                               onClick={() => onStartRace?.()}
-                              className="min-h-[38px] px-2 rounded bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-[11px] font-bold transition-colors cursor-pointer"
+                              className="min-h-[34px] px-2 rounded-lg bg-amber-200/85 hover:bg-amber-200 disabled:bg-white/10 disabled:text-white/35 text-slate-900 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
                               title={readyCount < 2 ? 'Нужно минимум 2 готовых игрока' : 'Запустить гонку'}
                             >
                               Старт ({readyCount}/2)
@@ -535,7 +537,7 @@ export function GameHud({
                             <button
                               type="button"
                               onClick={() => onCancelRace?.()}
-                              className="min-h-[38px] px-2 rounded bg-slate-900 hover:bg-rose-950/70 border border-rose-400/35 text-rose-200 text-[11px] font-semibold cursor-pointer"
+                              className="min-h-[34px] px-2 rounded-lg bg-white/8 hover:bg-rose-300/20 border border-rose-200/25 text-rose-100 text-[11px] font-medium cursor-pointer whitespace-nowrap"
                             >
                               Отмена
                             </button>
@@ -548,15 +550,15 @@ export function GameHud({
               )}
 
               {mpTab === 'chat' && (
-                <div className="pt-1 border-t border-white/10 space-y-1.5">
+                <div className="pt-1.5 border-t border-white/12 space-y-1.5">
                   <div className="max-h-28 overflow-y-auto space-y-1 text-[11px]">
                     {hud.multiplayer.chat.length === 0 ? (
-                      <div className="text-slate-400">Чат пуст. Напиши сообщение или выбери фразу!</div>
+                      <div className="text-white/60">Чат пуст. Напиши сообщение или выбери фразу.</div>
                     ) : (
                       hud.multiplayer.chat.slice(-8).map((m) => (
                         <div key={m.id} className="leading-snug break-words">
-                          <span className="font-bold text-cyan-300">{m.playerName}: </span>
-                          <span className="text-slate-100">{m.text}</span>
+                          <span className="font-semibold text-sky-200">{m.playerName}: </span>
+                          <span className="text-white/90">{m.text}</span>
                         </div>
                       ))
                     )}
@@ -568,7 +570,7 @@ export function GameHud({
                         key={phrase}
                         type="button"
                         onClick={() => onSendChat?.(phrase)}
-                        className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/12 text-[10px] text-slate-300 cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg bg-white/8 hover:bg-white/16 border border-white/10 text-[10px] text-white/80 cursor-pointer whitespace-nowrap"
                       >
                         {phrase}
                       </button>
@@ -588,12 +590,12 @@ export function GameHud({
                         }
                       }}
                       placeholder="Сообщение..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-xs text-white"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950/30 border border-white/15 focus:border-sky-200/60 focus:outline-none text-xs text-white placeholder:text-white/45"
                     />
                     <button
                       type="button"
                       onClick={submitChat}
-                      className="min-h-[32px] min-w-[34px] flex items-center justify-center rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer"
+                      className="min-h-[30px] min-w-[32px] flex items-center justify-center rounded-lg bg-sky-200/85 hover:bg-sky-200 text-slate-900 cursor-pointer"
                       aria-label="Отправить"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -603,57 +605,58 @@ export function GameHud({
               )}
             </div>
           ) : hud.cyberStage ? (
-            <div className="px-2.5 sm:px-4 py-1.5 sm:py-2.5 rounded-lg bg-[#080d1a]/92 border border-cyan-400/35 space-y-1">
+            <div className={`px-3 py-2 rounded-2xl ${GLASS} space-y-1 ${TX}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-bold text-cyan-200 shrink-0">
+                  <span className="text-[10px] font-medium text-sky-200 shrink-0">
                     {hud.cyberStage.in2DMode ? '2D' : hud.cyberStage.projection === 'hybrid' ? '3D+2D' : '3D'}
                   </span>
-                  <span className="text-[11px] sm:text-xs font-bold text-cyan-300 truncate">
+                  <span className="text-white/35 text-[10px]">·</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-white/95 truncate">
                     {hud.cyberStage.code}: {hud.cyberStage.title}
                   </span>
                 </div>
-                <span className="text-[10px] sm:text-xs font-bold text-rose-300 tabular-nums whitespace-nowrap">
+                <span className="text-[11px] font-medium text-rose-200 tabular-nums whitespace-nowrap">
                   {hud.cyberStage.redRings}/{hud.cyberStage.totalRedRings}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {Array.from({ length: hud.cyberStage.totalRedRings }).map((_, idx) => (
                   <Star
                     key={idx}
                     className={`w-3.5 h-3.5 ${
                       idx < (hud.cyberStage?.redRings ?? 0)
-                        ? 'text-rose-400 fill-rose-500'
-                        : 'text-slate-600'
+                        ? 'text-rose-200 fill-rose-300/85'
+                        : 'text-white/25'
                     }`}
                   />
                 ))}
-                <span className="hidden sm:inline text-[11px] text-slate-400 ml-1 whitespace-nowrap">
+                <span className="hidden sm:inline text-[10px] text-white/60 ml-1 whitespace-nowrap">
                   S: &ge;{hud.cyberStage.sRankMinRedRings} · [R] Рестарт
                 </span>
               </div>
             </div>
           ) : (
             <>
-              <div className="hidden sm:block px-4 py-2.5 rounded-lg bg-[#080d1a]/88 border border-white/12 space-y-1.5">
+              <div className={`hidden sm:block px-3.5 py-2 rounded-2xl ${GLASS} space-y-1.5 ${TX}`}>
                 <div className="space-y-0.5">
-                  <div className="text-xs font-semibold text-cyan-300">{hud.chapterTitle}</div>
-                  <div className="text-xs text-slate-200 leading-snug">{hud.chapterObjective}</div>
+                  <div className="text-[11px] font-medium text-sky-100/95">{hud.chapterTitle}</div>
+                  <div className="text-[11px] text-white/78 leading-snug">{hud.chapterObjective}</div>
                 </div>
                 {(() => {
                   const nextMission = hud.emeraldMissions.find((m) => !m.completed);
                   if (!nextMission) return null;
                   return (
-                    <div className="pt-1.5 border-t border-white/10 flex items-start gap-2">
+                    <div className="pt-1.5 border-t border-white/12 flex items-start gap-2">
                       <span
-                        className="mt-1 w-2.5 h-2.5 rotate-45 border border-white/40 shrink-0"
+                        className="mt-1 w-2 h-2 rotate-45 border border-white/35 shrink-0"
                         style={{ backgroundColor: nextMission.emeraldColor }}
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-amber-200 truncate">
-                          Миссия Изумруда ({hud.emeralds}/7): {nextMission.name}
+                        <div className="text-[10px] font-medium text-amber-100/95 truncate">
+                          Изумруд ({hud.emeralds}/7) · {nextMission.name}
                         </div>
-                        <div className="text-[11px] text-slate-300 leading-snug">
+                        <div className="text-[10px] text-white/65 leading-snug">
                           {nextMission.hint}
                         </div>
                       </div>
@@ -661,55 +664,62 @@ export function GameHud({
                   );
                 })()}
               </div>
-              <div className="sm:hidden px-2.5 py-1 rounded bg-[#080d1a]/88 border border-white/12 text-[10px] text-cyan-200 truncate">
+              <div className={`sm:hidden px-2.5 py-1 rounded-xl ${GLASS} text-[10px] text-sky-100 truncate ${TX}`}>
                 {hud.chapterObjective}
               </div>
 
               {hud.worldQuests.length > 0 && (
-                <div className="hidden sm:block rounded-lg bg-[#080d1a]/88 border border-white/12 overflow-hidden">
+                <div className={`hidden sm:block rounded-2xl ${GLASS} overflow-hidden ${TX}`}>
                   <button
                     type="button"
                     onClick={() => setQuestsExpanded((v) => !v)}
-                    className="w-full px-4 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-white/8 transition-colors cursor-pointer"
                   >
-                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 uppercase tracking-wider">
-                      <Flag className="w-3.5 h-3.5" />
+                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-100/90">
+                      <Flag className="w-3 h-3" />
                       <span>Задания мира</span>
                     </span>
-                    <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
-                      {hud.worldQuests.filter((q) => q.completed).length}/{hud.worldQuests.length}
+                    <span className="flex items-center gap-1.5 text-[10px] font-medium text-white/65 tabular-nums">
+                      <span>
+                        {hud.worldQuests.filter((q) => q.completed).length}/{hud.worldQuests.length}
+                      </span>
+                      {questsExpanded ? (
+                        <ChevronUp className="w-3 h-3 opacity-75" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3 opacity-75" />
+                      )}
                     </span>
                   </button>
                   {questsExpanded && (
-                    <div className="px-4 pb-2.5 pt-1 border-t border-white/10 space-y-1.5">
+                    <div className="px-3.5 pb-2 pt-1 border-t border-white/10 space-y-1.5">
                       {hud.worldQuests.map((q) => (
                         <div key={q.id} className="flex items-start justify-between gap-2 text-[11px]">
                           <div className="flex items-start gap-2 min-w-0">
                             <span
-                              className={`mt-0.5 w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 ${
+                              className={`mt-0.5 w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border ${
                                 q.completed
-                                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
-                                  : 'bg-slate-900 border-white/25 text-transparent'
+                                  ? 'bg-emerald-300/25 border-emerald-200/45 text-emerald-100'
+                                  : 'bg-white/6 border-white/25 text-transparent'
                               }`}
                             >
                               <Check className="w-2.5 h-2.5" />
                             </span>
                             <div className="min-w-0">
                               <div
-                                className={`font-semibold truncate ${
-                                  q.completed ? 'text-emerald-300 line-through' : 'text-slate-200'
+                                className={`font-medium truncate ${
+                                  q.completed ? 'text-emerald-100/80 line-through' : 'text-white/90'
                                 }`}
                               >
                                 {q.title}
                               </div>
                               {!q.completed && (
-                                <div className="text-[10px] text-slate-400 leading-tight">{q.description}</div>
+                                <div className="text-[10px] text-white/60 leading-tight">{q.description}</div>
                               )}
                             </div>
                           </div>
                           <span
-                            className={`font-display font-bold tabular-nums shrink-0 ${
-                              q.completed ? 'text-emerald-300' : 'text-cyan-300'
+                            className={`font-display text-[11px] font-medium tabular-nums shrink-0 ${
+                              q.completed ? 'text-emerald-200' : 'text-sky-200'
                             }`}
                           >
                             {q.current}/{q.target}
@@ -725,29 +735,29 @@ export function GameHud({
 
           {/* Live Dynamic World Events Strip */}
           {!hud.cyberStage && hud.worldEvents.length > 0 && (
-            <div className="hidden sm:block px-3 py-2 rounded-lg bg-[#080d1a]/92 border border-amber-400/35 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <div className={`hidden sm:block px-3 py-2 rounded-2xl ${GLASS} space-y-1 ${TX}`}>
+              <div className="flex items-center gap-1.5 text-[10px] font-medium text-amber-100/90">
                 <Sparkles className="w-3 h-3" />
                 <span>События мира</span>
               </div>
-              <div className="space-y-1">
+              <div className="divide-y divide-white/10">
                 {hud.worldEvents.map((ev) => (
                   <button
                     key={ev.id}
                     type="button"
                     onClick={() => onTeleportWorldEvent?.(ev.id)}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-950/85 hover:bg-amber-500/15 border border-white/10 hover:border-amber-400/50 text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 py-1 hover:bg-white/8 rounded-lg px-1 -mx-1 text-left transition-colors cursor-pointer"
                     title={ev.description}
                   >
                     <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-white truncate">{ev.title}</div>
-                      <div className="text-[10px] text-slate-400 truncate">{ev.description}</div>
+                      <div className="text-[11px] font-medium text-white/92 truncate">{ev.title}</div>
+                      <div className="text-[10px] text-white/60 truncate">{ev.description}</div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-[10px] font-bold text-amber-300 tabular-nums">
+                    <div className="text-right shrink-0 tabular-nums">
+                      <div className="text-[10px] font-medium text-amber-200">
                         {ev.progress}/{ev.target}
                       </div>
-                      <div className="text-[9px] text-slate-400 tabular-nums">
+                      <div className="text-[9px] text-white/55">
                         {Math.max(0, Math.ceil(ev.timeLeft))}с
                       </div>
                     </div>
@@ -758,18 +768,18 @@ export function GameHud({
           )}
         </div>
 
-        {/* Top-Center: Cyber Space Speedrun Timer OR Cyber Race Countdown OR Sky Brawl Arena OR Titan Boss Bar */}
+        {/* Top-Center: Cyber Space Timer / Race Countdown / Sky Brawl / Boss Bar / Oxygen */}
         {hud.cyberStage ? (
-          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg bg-[#080d1a]/92 border border-cyan-400/40">
+          <div className={`pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl ${GLASS} ${TX}`}>
             <div className="text-center">
-              <div className="font-display text-lg sm:text-2xl font-bold text-white tabular-nums leading-none">
+              <div className="font-display text-lg sm:text-2xl font-semibold text-white/95 tabular-nums leading-none">
                 {formatTimer(hud.cyberStage.time)}
               </div>
-              <div className="text-[10px] text-amber-300 font-semibold tabular-nums mt-0.5 whitespace-nowrap">
-                Ранг S &lt; {formatTimer(hud.cyberStage.sRankTime)} · ☆&ge;{hud.cyberStage.sRankMinRedRings}
+              <div className="text-[10px] text-amber-100/85 font-medium tabular-nums mt-0.5 whitespace-nowrap">
+                S &lt; {formatTimer(hud.cyberStage.sRankTime)} · ☆&ge;{hud.cyberStage.sRankMinRedRings}
               </div>
               {hud.multiplayer.active && hud.cyberRace.status === 'racing' && (
-                <div className="text-[10px] text-emerald-300 font-bold mt-0.5 whitespace-nowrap">
+                <div className="text-[10px] text-emerald-200 font-medium mt-0.5 whitespace-nowrap tabular-nums">
                   Гонка {hud.cyberRace.stageCode} · Финиш:{' '}
                   {hud.cyberRace.participants.filter((p) => p.finishedTime !== null).length}/
                   {hud.cyberRace.participants.length}
@@ -779,7 +789,7 @@ export function GameHud({
             <button
               type="button"
               onClick={onRestartCyberStage}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/15 cursor-pointer"
+              className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl cursor-pointer ${BTN_MIST}`}
               title="Начать уровень заново [R]"
               aria-label="Заново"
             >
@@ -788,7 +798,7 @@ export function GameHud({
             <button
               type="button"
               onClick={onExitCyberStage}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-rose-900/70 text-slate-200 border border-white/15 cursor-pointer"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/8 hover:bg-rose-300/22 border border-white/10 hover:border-rose-200/35 text-white/85 hover:text-rose-100 transition-colors cursor-pointer"
               title="Вернуться на остров Кронос"
               aria-label="Выйти"
             >
@@ -796,39 +806,39 @@ export function GameHud({
             </button>
           </div>
         ) : hud.multiplayer.active && hud.cyberRace.status === 'countdown' ? (
-          <div className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-xl bg-[#080d1a]/95 border border-amber-400/70 shadow-xl">
-            <Trophy className="w-5 h-5 text-amber-300 shrink-0" />
+          <div className={`pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl ${GLASS_SOFT} ${TX}`}>
+            <Trophy className="w-4 h-4 text-amber-200 shrink-0" />
             <div className="text-center">
-              <div className="text-[11px] font-bold text-amber-200">
-                КИБЕР-ГОНКА {hud.cyberRace.stageCode} · {hud.cyberRace.stageTitle}
+              <div className="text-[11px] font-medium text-amber-100/90">
+                Кибер-гонка {hud.cyberRace.stageCode} · {hud.cyberRace.stageTitle}
               </div>
-              <div className="font-display text-lg sm:text-xl font-bold text-white tabular-nums">
-                СТАРТ ЧЕРЕЗ {hud.cyberRace.countdown}...
+              <div className="font-display text-lg sm:text-xl font-semibold text-white tabular-nums">
+                Старт через {hud.cyberRace.countdown}…
               </div>
             </div>
           </div>
         ) : hud.skyBrawl.active ? (
-          <div className="pointer-events-auto flex flex-col gap-1.5 px-3.5 py-2 rounded-xl bg-[#080d1a]/94 border border-rose-400/55 min-w-[230px] sm:min-w-[300px] shadow-xl">
+          <div className={`pointer-events-auto flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl ${GLASS} min-w-[220px] sm:min-w-[280px] ${TX}`}>
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-bold text-rose-300">
-                <Swords className="w-3.5 h-3.5" />
-                <span>НЕБЕСНЫЙ КОЛИЗЕЙ</span>
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-100">
+                <Swords className="w-3.5 h-3.5 text-rose-200" />
+                <span>Небесный Колизей</span>
               </span>
-              <span className="text-[11px] font-bold text-slate-200 tabular-nums">
+              <span className="text-[10px] font-medium text-white/80 tabular-nums">
                 {formatShortClock(hud.skyBrawl.roundTimeLeft)} · K/D {hud.skyBrawl.kills}/{hud.skyBrawl.deaths}
               </span>
             </div>
 
-            <div className="space-y-0.5">
-              <div className="flex items-center justify-between text-[10px] font-semibold">
-                <span className="text-slate-300">Здоровье бойца</span>
-                <span className="text-rose-200 tabular-nums">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-white/70">Здоровье</span>
+                <span className="text-rose-100 font-medium tabular-nums">
                   {hud.skyBrawl.selfHp}/{hud.skyBrawl.selfMaxHp}
                 </span>
               </div>
-              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-100"
+                  className="h-full bg-gradient-to-r from-rose-300 to-amber-200 transition-all duration-100"
                   style={{
                     width: `${Math.max(0, Math.min(100, (hud.skyBrawl.selfHp / Math.max(1, hud.skyBrawl.selfMaxHp)) * 100))}%`,
                   }}
@@ -837,15 +847,15 @@ export function GameHud({
             </div>
 
             {hud.skyBrawl.lastKoText && (
-              <div className="text-[10px] font-semibold text-amber-300 text-center truncate">
+              <div className="text-[10px] font-medium text-amber-100 text-center truncate">
                 {hud.skyBrawl.lastKoText}
               </div>
             )}
 
             {hud.skyBrawl.leaderboard.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/75 tabular-nums">
                 {hud.skyBrawl.leaderboard.slice(0, 3).map((entry) => (
-                  <span key={entry.id} className="px-1.5 py-0.5 rounded bg-slate-900 border border-white/10">
+                  <span key={entry.id}>
                     {entry.name}: {entry.kills} KO
                   </span>
                 ))}
@@ -856,14 +866,14 @@ export function GameHud({
               <button
                 type="button"
                 onClick={() => onTeleportArena?.(true)}
-                className="min-h-[34px] px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-[10px] sm:text-[11px] font-bold text-rose-200 cursor-pointer"
+                className="min-h-[30px] px-2 py-0.5 rounded-lg bg-rose-300/18 hover:bg-rose-300/28 border border-rose-200/30 text-[10px] font-medium text-rose-100 cursor-pointer whitespace-nowrap"
               >
                 Боты AI ({hud.skyBrawl.botsRemaining})
               </button>
               <button
                 type="button"
                 onClick={() => onExitArena?.()}
-                className="min-h-[34px] flex items-center justify-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 cursor-pointer"
+                className={`min-h-[30px] flex items-center justify-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer whitespace-nowrap ${BTN_MIST}`}
               >
                 <X className="w-3 h-3" />
                 <span>Спуститься</span>
@@ -871,57 +881,57 @@ export function GameHud({
             </div>
           </div>
         ) : hud.bossActive ? (
-          <div className="hidden lg:flex flex-col items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#080d1a]/92 border border-red-500/40 min-w-[380px]">
-            <div className="flex w-full items-center justify-between gap-3 text-xs font-bold text-red-300">
+          <div className={`hidden lg:flex flex-col items-center gap-1.5 px-5 py-2 rounded-2xl ${GLASS} min-w-[360px] ${TX}`}>
+            <div className="flex w-full items-center justify-between gap-3 text-xs font-medium text-rose-100">
               <span>{hud.bossName}</span>
-              <span className="tabular-nums">
+              <span className="tabular-nums text-white/85">
                 {hud.bossHp}/{hud.bossMaxHp}
               </span>
             </div>
-            <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
               <div
-                className={`h-full transition-transform origin-left ${
-                  hud.bossShielded ? 'bg-purple-500' : 'bg-red-500'
+                className={`h-full transition-all origin-left ${
+                  hud.bossShielded ? 'bg-violet-300/90' : 'bg-rose-300/95'
                 }`}
                 style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%` }}
               />
             </div>
-            <div className="w-full flex items-center justify-between text-[11px] font-medium">
-              <span className={hud.bossShielded ? 'text-purple-300' : 'text-amber-300'}>
+            <div className="w-full flex items-center justify-between text-[10px] font-medium">
+              <span className={hud.bossShielded ? 'text-violet-100/90' : 'text-amber-100/90'}>
                 {hud.bossShielded
-                  ? 'Барьер активен: атакуй в Супер-Форме [T]!'
-                  : 'Щит разрушен — уязвим для Супер-ударов!'}
+                  ? 'Барьер активен: атакуй в Супер-Форме [T]'
+                  : 'Щит разрушен — уязвим для Супер-ударов'}
               </span>
-              <span className="text-slate-400">Фаза {hud.bossPhase}</span>
+              <span className="text-white/60">Фаза {hud.bossPhase}</span>
             </div>
           </div>
         ) : hud.activeRace ? (
-          <div className="flex items-center gap-3 px-4 py-2 rounded-lg bg-[#080d1a]/92 border border-amber-400/50">
-            <Flag className="w-4 h-4 text-amber-300 shrink-0" />
+          <div className={`flex items-center gap-3 px-4 py-2 rounded-2xl ${GLASS} ${TX}`}>
+            <Flag className="w-4 h-4 text-amber-200 shrink-0" />
             <div className="text-center">
-              <div className="text-[11px] font-bold text-amber-200 whitespace-nowrap">
+              <div className="text-[10px] font-medium text-amber-100/90 whitespace-nowrap">
                 {hud.activeRace.title} · Врата {hud.activeRace.checkpoint}/{hud.activeRace.total}
               </div>
-              <div className="font-display text-lg sm:text-xl font-bold text-white tabular-nums leading-tight">
+              <div className="font-display text-lg sm:text-xl font-semibold text-white tabular-nums leading-tight">
                 {hud.activeRace.timeLeft.toFixed(1)}с
               </div>
             </div>
           </div>
         ) : (hud.isInWater || hud.waterBreath < hud.maxWaterBreath - 0.15) ? (
-          <div className="flex flex-col items-center gap-1.5 px-4 py-2 rounded-lg bg-[#080d1a]/94 border border-sky-400/50 min-w-[200px] sm:min-w-[250px]">
-            <div className="flex w-full items-center justify-between gap-2 text-xs font-bold">
-              <span className="flex items-center gap-1.5 text-sky-300">
-                <Droplets className="w-3.5 h-3.5" />
-                <span>{hud.waterBreath < 4.5 ? 'ВОЗДУХ КОНЧАЕТСЯ!' : 'Кислород под водой'}</span>
+          <div className={`flex flex-col items-center gap-1.5 px-4 py-2 rounded-2xl ${GLASS} min-w-[190px] sm:min-w-[240px] ${TX}`}>
+            <div className="flex w-full items-center justify-between gap-2 text-[11px] font-medium">
+              <span className="flex items-center gap-1.5 text-sky-100">
+                <Droplets className="w-3.5 h-3.5 text-sky-200" />
+                <span>{hud.waterBreath < 4.5 ? 'Мало воздуха' : 'Кислород'}</span>
               </span>
-              <span className={`tabular-nums ${hud.waterBreath < 4.5 ? 'text-rose-400' : 'text-sky-200'}`}>
+              <span className={`tabular-nums ${hud.waterBreath < 4.5 ? 'text-rose-200' : 'text-sky-100'}`}>
                 {hud.waterBreath.toFixed(1)}с
               </span>
             </div>
-            <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-75 ${
-                  hud.waterBreath < 4.5 ? 'bg-rose-500' : 'bg-sky-400'
+                  hud.waterBreath < 4.5 ? 'bg-rose-300' : 'bg-sky-200'
                 }`}
                 style={{ width: `${Math.max(0, (hud.waterBreath / hud.maxWaterBreath) * 100)}%` }}
               />
@@ -929,31 +939,31 @@ export function GameHud({
           </div>
         ) : null}
 
-        {/* Top-Right: Speedometer, Boost Bar & Pause */}
-        <div className="flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto">
-          <div className="flex items-center gap-2 sm:gap-4 px-2.5 sm:px-4 py-1.5 sm:py-2.5 rounded-lg bg-[#080d1a]/88 border border-white/12">
+        {/* Top-Right: Speedometer, Boost Gauges & Pause */}
+        <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
+          <div className={`flex items-center gap-2.5 sm:gap-3.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl ${GLASS} ${TX}`}>
             <div className="text-right">
-              <div className="hidden sm:block text-[11px] font-medium text-slate-400">
+              <div className="hidden sm:block text-[10px] font-medium text-white/60 whitespace-nowrap">
                 {hud.biomeName} · {!hud.cyberStage ? `${WEATHER_LABELS[hud.weather]} · ` : ''}
                 {hud.fps} FPS
               </div>
               <div className="flex items-baseline justify-end gap-1">
                 <span
-                  className={`font-display text-xl sm:text-3xl font-bold tabular-nums leading-none ${
+                  className={`font-display text-xl sm:text-2xl font-semibold tabular-nums leading-none ${
                     hud.isSuperForm
-                      ? 'text-amber-300'
+                      ? 'text-amber-200'
                       : hud.isWallRunning
-                      ? 'text-emerald-300'
+                      ? 'text-emerald-200'
                       : hud.isBoosting
-                      ? 'text-cyan-300'
-                      : 'text-white'
+                      ? 'text-sky-200'
+                      : 'text-white/95'
                   }`}
                 >
                   {hud.speedKmh}
                 </span>
-                <span className="text-[10px] sm:text-xs text-slate-400 font-semibold">км/ч</span>
+                <span className="text-[10px] text-white/60 font-medium">км/ч</span>
               </div>
-              <div className="text-[10px] font-semibold text-cyan-300 mt-0.5 whitespace-nowrap">
+              <div className="text-[10px] font-medium text-sky-100/80 mt-0.5 whitespace-nowrap leading-none">
                 {STATE_LABELS[hud.movementState]}
               </div>
             </div>
@@ -961,95 +971,95 @@ export function GameHud({
             <button
               type="button"
               onClick={onPause}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white border border-white/15 hover:border-cyan-400/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_12px_rgba(0,0,0,0.45)] active:scale-95 transition-all cursor-pointer"
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition-all cursor-pointer ${BTN_MIST}`}
               aria-label="Пауза"
             >
               <Pause className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Speed, Boost & Character Ability / Stamina Gauges */}
-          <div className="w-40 sm:w-56 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-[#080d1a]/88 border border-white/12 space-y-1.5">
+          {/* Slim Frosted Boost & Ability Gauges */}
+          <div className={`w-36 sm:w-52 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl ${GLASS} space-y-1.5 ${TX}`}>
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-300">
+              <div className="flex items-center justify-between text-[10px] text-white/75">
                 <span className="flex items-center gap-1">
-                  <Zap className="w-3 h-3 text-cyan-300" />
+                  <Zap className="w-3 h-3 text-sky-200/90" />
                   <span className="hidden sm:inline">Энергия рывка</span>
                   <span className="sm:hidden">Рывок</span>
                 </span>
-                <span className="tabular-nums font-semibold">{hud.boostEnergy}%</span>
+                <span className="tabular-nums font-medium text-white/90">{hud.boostEnergy}%</span>
               </div>
-              <div className="w-full h-1.5 sm:h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-75 ${
-                    hud.isSuperForm ? 'bg-amber-400' : 'bg-cyan-400'
+                    hud.isSuperForm ? 'bg-amber-200' : 'bg-sky-200'
                   }`}
                   style={{ width: `${hud.boostEnergy}%` }}
                 />
               </div>
-              <div className="hidden sm:block w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+              <div className="hidden sm:block w-full h-[3px] bg-white/10 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-emerald-400 transition-all duration-75"
+                  className="h-full bg-emerald-200/85 transition-all duration-75"
                   style={{ width: `${speedPct}%` }}
                 />
               </div>
             </div>
 
             <div className="pt-1 border-t border-white/10 space-y-1">
-              <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px]">
-                <span className="flex items-center gap-1 min-w-0 truncate font-semibold text-slate-200">
-                  <Shield className="w-3 h-3 shrink-0" style={{ color: abilityMeta.color }} />
+              <div className="flex items-center justify-between gap-1 text-[10px]">
+                <span className="flex items-center gap-1 min-w-0 truncate font-medium text-white/80">
+                  <Shield className="w-3 h-3 shrink-0 opacity-85" style={{ color: abilityMeta.color }} />
                   <span className="truncate">{hud.abilityLabel}</span>
                 </span>
                 <span
-                  className={`tabular-nums font-bold shrink-0 ${
+                  className={`tabular-nums font-medium shrink-0 ${
                     hud.parryActive
-                      ? 'text-rose-300'
+                      ? 'text-rose-200'
                       : hud.abilityFatigued
-                      ? 'text-rose-400 animate-pulse'
+                      ? 'text-rose-200 animate-pulse'
                       : hud.abilityCooldown > 0.05
-                      ? 'text-amber-300'
-                      : 'text-emerald-300'
+                      ? 'text-amber-200'
+                      : 'text-emerald-200'
                   }`}
                 >
                   {hud.parryActive
-                    ? 'ЩИТ!'
+                    ? 'Щит'
                     : hud.abilityFatigued
-                    ? 'УСТАЛ'
+                    ? 'Устал'
                     : hud.abilityCooldown > 0.05
                     ? `${hud.abilityCooldown.toFixed(1)}с`
                     : `${abilityStaminaPct}%`}
                 </span>
               </div>
-              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-75 ${
                     hud.parryActive
-                      ? 'bg-rose-400'
+                      ? 'bg-rose-200'
                       : hud.abilityFatigued
-                      ? 'bg-rose-500'
+                      ? 'bg-rose-300'
                       : hud.abilityActive
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400'
+                      ? 'bg-amber-200'
+                      : 'bg-emerald-200/90'
                   }`}
                   style={{ width: `${abilityStaminaPct}%` }}
                 />
               </div>
-              <div className="hidden sm:block text-[10px] text-slate-400 truncate">
+              <div className="hidden sm:block text-[9px] text-white/55 truncate">
                 {hud.abilityHint}
               </div>
             </div>
           </div>
 
           {hud.parryActive && (
-            <div className="px-2.5 py-0.5 rounded bg-rose-500/90 text-white font-display text-xs font-bold tracking-wide shadow-[0_0_16px_rgba(244,63,94,0.6)]">
-              ПАРИРОВАНИЕ АКТИВНО
+            <div className={`px-2.5 py-0.5 rounded-lg bg-rose-300/28 backdrop-blur-md border border-rose-200/40 text-rose-50 font-display text-[11px] font-semibold ${TX}`}>
+              Парирование активно
             </div>
           )}
 
           {hud.comboCount > 1 && (
-            <div className="px-2.5 py-0.5 rounded bg-amber-500/90 text-slate-950 font-display text-xs font-bold tabular-nums">
-              КОМБО x{hud.comboCount}
+            <div className={`px-2.5 py-0.5 rounded-lg bg-amber-200/28 backdrop-blur-md border border-amber-100/40 text-amber-50 font-display text-[11px] font-semibold tabular-nums ${TX}`}>
+              Комбо x{hud.comboCount}
             </div>
           )}
 
@@ -1069,26 +1079,26 @@ export function GameHud({
 
       {/* Mobile Boss Bar */}
       {hud.bossActive && (
-        <div className="lg:hidden mx-auto mt-1 w-[86vw] max-w-sm px-3 py-1.5 rounded-lg bg-[#080d1a]/92 border border-red-500/40">
-          <div className="flex items-center justify-between text-[11px] font-bold text-red-300 mb-1">
+        <div className={`lg:hidden mx-auto mt-1 w-[86vw] max-w-sm px-3 py-1.5 rounded-2xl ${GLASS} ${TX}`}>
+          <div className="flex items-center justify-between text-[11px] font-medium text-rose-100 mb-1">
             <span className="truncate">{hud.bossName}</span>
-            <span className="tabular-nums shrink-0 ml-2">{hud.bossHp}/{hud.bossMaxHp}</span>
+            <span className="tabular-nums shrink-0 ml-2 text-white/85">{hud.bossHp}/{hud.bossMaxHp}</span>
           </div>
-          <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+          <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
             <div
-              className={`h-full ${hud.bossShielded ? 'bg-purple-500' : 'bg-red-500'}`}
+              className={`h-full ${hud.bossShielded ? 'bg-violet-300/90' : 'bg-rose-300/95'}`}
               style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%` }}
             />
           </div>
-          <div className="mt-1 text-[10px] font-medium text-amber-200 truncate">
-            {hud.bossShielded ? 'Щит: пробей в Супер-Форме [T]' : `Фаза ${hud.bossPhase} · Щит пробит!`}
+          <div className="mt-1 text-[10px] font-medium text-amber-100/90 truncate">
+            {hud.bossShielded ? 'Щит: пробей в Супер-Форме [T]' : `Фаза ${hud.bossPhase} · Щит пробит`}
           </div>
         </div>
       )}
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-28 sm:top-24 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-4 py-2 rounded-lg bg-[#080d1a]/95 border border-cyan-400/50 text-xs sm:text-sm font-semibold text-cyan-200 shadow-lg text-center">
+        <div className={`fixed top-28 sm:top-20 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-4 py-1.5 rounded-2xl ${GLASS_SOFT} text-xs sm:text-sm font-medium text-sky-100 text-center ${TX}`}>
           {toast}
         </div>
       )}
@@ -1096,14 +1106,14 @@ export function GameHud({
       {/* Live Holographic Sage Story Comm */}
       {hud.sageComm && !dialogue && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 sm:translate-x-0 sm:left-6 z-30 pointer-events-none w-[min(360px,90vw)] rounded-xl p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 backdrop-blur-md shadow-2xl border ${
-            toast ? 'top-40 sm:top-auto sm:bottom-28' : 'top-24 sm:top-auto sm:bottom-28'
+          className={`fixed left-1/2 -translate-x-1/2 sm:translate-x-0 sm:left-5 z-30 pointer-events-none w-[min(340px,90vw)] rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 backdrop-blur-lg border ${TX} ${
+            toast ? 'top-40 sm:top-auto sm:bottom-24' : 'top-24 sm:top-auto sm:bottom-24'
           } ${
             hud.sageComm.tone === 'alert'
-              ? 'bg-[#170914]/90 border-rose-400/60 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+              ? 'bg-rose-950/38 border-rose-200/35'
               : hud.sageComm.tone === 'warn'
-              ? 'bg-[#140d1a]/90 border-amber-400/55 shadow-[0_0_24px_rgba(245,158,11,0.22)]'
-              : 'bg-[#071122]/90 border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.24)]'
+              ? 'bg-amber-950/35 border-amber-200/35'
+              : 'bg-slate-950/35 border-sky-200/30'
           }`}
         >
           <div className="relative shrink-0">
@@ -1111,125 +1121,119 @@ export function GameHud({
               src={PORTRAIT_MAP[hud.sageComm.portrait] ?? PORTRAIT_MAP.sage}
               alt={hud.sageComm.speaker}
               referrerPolicy="no-referrer"
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-lg object-cover border ${
-                hud.sageComm.tone === 'alert'
-                  ? 'border-rose-400/70'
-                  : hud.sageComm.tone === 'warn'
-                  ? 'border-amber-400/70'
-                  : 'border-cyan-400/70'
-              }`}
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-white/25"
             />
             <span
-              className={`absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full border border-slate-950 ${
+              className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-slate-900/60 ${
                 hud.sageComm.tone === 'alert'
-                  ? 'bg-rose-400'
+                  ? 'bg-rose-300'
                   : hud.sageComm.tone === 'warn'
-                  ? 'bg-amber-400'
-                  : 'bg-cyan-400'
+                  ? 'bg-amber-200'
+                  : 'bg-sky-200'
               }`}
             />
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center justify-between gap-2">
               <span
-                className={`font-display text-xs sm:text-sm font-bold tracking-wide ${
+                className={`font-display text-xs sm:text-sm font-semibold ${
                   hud.sageComm.tone === 'alert'
-                    ? 'text-rose-300'
+                    ? 'text-rose-100'
                     : hud.sageComm.tone === 'warn'
-                    ? 'text-amber-300'
-                    : 'text-cyan-300'
+                    ? 'text-amber-100'
+                    : 'text-sky-100'
                 }`}
               >
                 {hud.sageComm.speaker}
               </span>
-              <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="text-[9px] font-medium text-white/55">
                 Голограмма · Связь
               </span>
             </div>
-            <p className="text-[11px] sm:text-xs text-slate-100 leading-snug">
+            <p className="text-[11px] sm:text-xs text-white/90 leading-snug">
               {hud.sageComm.text}
             </p>
           </div>
         </div>
       )}
 
-      {/* Desktop Interaction Prompt (touch mode renders tap button inside MobileControls) */}
+      {/* Desktop Interaction Prompt */}
       {!touchMode && hud.interactPrompt && !dialogue && (
-        <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2 rounded-lg bg-[#080d1a]/92 border border-amber-400/50 text-sm font-semibold text-amber-200">
+        <div className={`fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-2xl ${GLASS_SOFT} text-xs sm:text-sm font-medium text-amber-100 whitespace-nowrap ${TX}`}>
           {hud.interactPrompt}
         </div>
       )}
 
-      {/* Story Dialogue Overlay (Mobile & Desktop Responsive) */}
+      {/* Story Dialogue Overlay */}
       {dialogue && dialogue[dialogueIdx] && (
-        <div className="fixed bottom-4 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(760px,94vw)] pointer-events-auto bg-[#080d1a]/96 border border-cyan-400/40 rounded-xl p-3.5 sm:p-4 flex items-center gap-3 sm:gap-4 shadow-2xl">
+        <div className={`fixed bottom-4 sm:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(720px,94vw)] pointer-events-auto ${GLASS_SOFT} rounded-2xl p-3.5 sm:p-4 flex items-center gap-3 sm:gap-4 ${TX}`}>
           {PORTRAIT_MAP[dialogue[dialogueIdx].portrait] ? (
             <img
               src={PORTRAIT_MAP[dialogue[dialogueIdx].portrait]}
               alt={dialogue[dialogueIdx].speaker}
               referrerPolicy="no-referrer"
-              className="w-14 h-14 sm:w-20 sm:h-20 rounded-lg object-cover border border-white/15 shrink-0"
+              className="w-14 h-14 sm:w-18 sm:h-18 rounded-xl object-cover border border-white/20 shrink-0"
             />
           ) : (
-            <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-lg bg-slate-800 border border-cyan-400/30 flex items-center justify-center shrink-0">
-              <Sparkles className="w-6 h-6 text-cyan-300" />
+            <div className="w-14 h-14 sm:w-18 sm:h-18 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-sky-200" />
             </div>
           )}
           <div className="flex-1 min-w-0 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-display text-sm sm:text-base font-bold text-cyan-300">
+              <span className="font-display text-sm sm:text-base font-semibold text-sky-100">
                 {dialogue[dialogueIdx].speaker}
               </span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
+              <span className="text-[11px] text-white/55 tabular-nums">
                 {dialogueIdx + 1} / {dialogue.length}
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-100 leading-snug sm:leading-relaxed">
+            <p className="text-xs sm:text-sm text-white/92 leading-snug sm:leading-relaxed">
               {dialogue[dialogueIdx].text}
             </p>
           </div>
           <button
             type="button"
             onClick={onAdvanceDialogue}
-            className="min-h-[44px] px-5 py-2 text-xs font-bold text-slate-950 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 border border-cyan-200/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_6px_18px_rgba(6,182,212,0.35)] rounded-xl active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[42px] px-5 py-2 text-xs font-semibold text-slate-900 bg-sky-100/90 hover:bg-white rounded-xl active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             {dialogueIdx + 1 < dialogue.length ? 'Далее' : 'Понятно'}
           </button>
         </div>
       )}
 
-      {/* Desktop Collapsible Bottom Control Dock (hidden when Touch Mode is active) */}
+      {/* Desktop Collapsible Airy Bottom Control Dock */}
       {!touchMode && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-auto max-w-[94vw] z-20">
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-auto max-w-[94vw] z-20">
           <button
             type="button"
             onClick={() => setDockCollapsed((v) => !v)}
-            className="flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-slate-300 bg-[#080d1a]/92 border border-b-0 border-white/15 rounded-t-lg hover:text-white cursor-pointer"
+            className={`flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-medium text-white/70 hover:text-white bg-slate-900/20 backdrop-blur-md border border-b-0 border-white/15 rounded-t-xl cursor-pointer transition-colors ${TX}`}
           >
-            {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            <span>{dockCollapsed ? 'Показать панель [H]' : 'Скрыть панель [H]'}</span>
+            {dockCollapsed ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <span className="whitespace-nowrap">{dockCollapsed ? 'Панель [H]' : 'Скрыть [H]'}</span>
           </button>
 
           {!dockCollapsed && (
-            <div className="flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 bg-[#080d1a]/92 border border-white/15 rounded-xl text-xs text-slate-300">
-              <div className="flex items-center gap-2.5 whitespace-nowrap">
-                <span>{hud.cyberStage?.in2DMode ? 'A/D или ←/→: Бег (2D)' : 'WASD: Бег'}</span>
-                <span aria-hidden="true">·</span>
-                <span>Shift/ПКМ: Рывок</span>
-                <span aria-hidden="true">·</span>
-                <span>Пробел: Прыжок/Полёт</span>
-                <span aria-hidden="true">·</span>
-                <span className="text-cyan-300 font-semibold">Q: {abilityMeta.shortLabel}</span>
-                <span aria-hidden="true">·</span>
+            <div className={`flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-1.5 ${GLASS} rounded-2xl text-[11px] text-white/75 ${TX}`}>
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <span>{hud.cyberStage?.in2DMode ? 'A/D · ←/→' : 'WASD: Бег'}</span>
+                <span aria-hidden="true" className="text-white/30">·</span>
+                <span>Shift: Рывок</span>
+                <span aria-hidden="true" className="text-white/30">·</span>
+                <span>Пробел: Прыжок</span>
+                <span aria-hidden="true" className="text-white/30">·</span>
+                <span className="text-sky-100 font-medium">Q: {abilityMeta.shortLabel}</span>
+                <span aria-hidden="true" className="text-white/30">·</span>
                 <span>E: Циклоп</span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-white/30">·</span>
                 <span>F/ЛКМ: Атака</span>
               </div>
 
-              <div className="h-4 w-px bg-white/15 hidden sm:block" />
+              <div className="h-3.5 w-px bg-white/15 hidden sm:block" />
 
               {/* Graphics Preset Switcher */}
-              <div className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-lg border border-white/10">
+              <div className="flex items-center gap-0.5 bg-white/6 p-0.5 rounded-xl border border-white/10">
                 {(
                   [
                     { id: 'ultra4k', label: '4K RTX' },
@@ -1241,10 +1245,10 @@ export function GameHud({
                     key={q.id}
                     type="button"
                     onClick={() => onChangeQuality(q.id)}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-0.5 text-[10px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                       quality === q.id
-                        ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]'
-                        : 'text-slate-300 hover:text-white hover:bg-white/5'
+                        ? 'bg-sky-100/85 text-slate-900'
+                        : 'text-white/70 hover:text-white hover:bg-white/10'
                     }`}
                   >
                     {q.label}
@@ -1256,7 +1260,7 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={onTriggerSuper}
-                  className="px-3 py-1 bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-bold rounded-lg border border-amber-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_4px_14px_rgba(245,158,11,0.35)] text-[11px] active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                  className="px-2.5 py-1 bg-amber-200/85 hover:bg-amber-200 text-slate-900 font-semibold rounded-xl text-[10px] active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                 >
                   Супер-Форма [T]
                 </button>
@@ -1266,17 +1270,17 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={onCycleWeather}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:text-white rounded-lg bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 border border-white/15 hover:border-cyan-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                  className={`flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded-xl active:scale-95 transition-all cursor-pointer whitespace-nowrap ${BTN_MIST}`}
                   title="Сменить погоду [V]"
                 >
                   {hud.weather === 'rain' ? (
-                    <CloudRain className="w-3.5 h-3.5 text-sky-300" />
+                    <CloudRain className="w-3 h-3 text-sky-200" />
                   ) : hud.weather === 'cloudy' ? (
-                    <Cloud className="w-3.5 h-3.5 text-slate-300" />
+                    <Cloud className="w-3 h-3 text-white/80" />
                   ) : hud.weather === 'starfall' ? (
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                    <Sparkles className="w-3 h-3 text-sky-100" />
                   ) : (
-                    <Sun className="w-3.5 h-3.5 text-amber-300" />
+                    <Sun className="w-3 h-3 text-amber-200" />
                   )}
                   <span>{WEATHER_LABELS[hud.weather]} [V]</span>
                 </button>
@@ -1285,8 +1289,9 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onToggleTouchMode}
-                className="p-2 text-slate-200 hover:text-white rounded-lg bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 border border-white/15 hover:border-cyan-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-95 transition-all cursor-pointer"
+                className={`p-1.5 rounded-xl active:scale-95 cursor-pointer ${BTN_MIST}`}
                 title="Включить сенсорное управление"
+                aria-label="Сенсорное управление"
               >
                 <Gamepad2 className="w-3.5 h-3.5" />
               </button>
@@ -1294,8 +1299,9 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onResetPosition}
-                className="p-2 text-slate-200 hover:text-white rounded-lg bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 border border-white/15 hover:border-cyan-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-95 transition-all cursor-pointer"
+                className={`p-1.5 rounded-xl active:scale-95 cursor-pointer ${BTN_MIST}`}
                 title="Вернуться в лагерь"
+                aria-label="Вернуться в лагерь"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1303,8 +1309,9 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onToggleMute}
-                className="p-2 text-slate-200 hover:text-white rounded-lg bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 border border-white/15 hover:border-cyan-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-95 transition-all cursor-pointer"
+                className={`p-1.5 rounded-xl active:scale-95 cursor-pointer ${BTN_MIST}`}
                 title={muted ? 'Включить звук' : 'Выключить звук'}
+                aria-label={muted ? 'Включить звук' : 'Выключить звук'}
               >
                 {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               </button>
