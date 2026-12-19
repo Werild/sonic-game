@@ -647,7 +647,6 @@ export class MultiplayerClient {
       `[GamePush] Host role update: isHost=${this.gp.multiplayer.isHost}, connected=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
     );
     if (this.gp.multiplayer.isHost) {
-      this.gpInitializerConfigured = false;
       void this.configureGpPlayerInitializer();
     } else {
       this.gpInitializerConfigured = false;
@@ -889,7 +888,7 @@ export class MultiplayerClient {
   };
 
   private gpOnErrorSendState = (err: unknown) => {
-    this.handleGpPublishError(err);
+    console.warn('[GamePush] Player State synchronization error:', err);
   };
 
   private gpOnErrorDisconnect = (err: unknown) => {
@@ -1046,6 +1045,7 @@ export class MultiplayerClient {
         if (isStale()) return;
         this.bindGamePushListeners(gp);
         if (!alreadyInRoom) {
+          this.gpInitializerConfigured = false;
           await gp.multiplayer.connect({ channelId: channel.id });
         }
         if (isStale()) {
@@ -1100,7 +1100,6 @@ export class MultiplayerClient {
           }
         }
         this.gpLastSentAtEpoch = 0;
-        this.gpInitializerConfigured = false;
 
         console.info(
           `[GamePush] Connected: room="${this.roomId}", channelId=${channel.id}, selfId=${this.selfId}, isHost=${gp.multiplayer.isHost}, connectedPlayers=${gp.multiplayer.connectedPlayers?.length ?? 0}, preservedPeers=${isSameChannelReconnect ? this.gpPlayers.size : 0}`
