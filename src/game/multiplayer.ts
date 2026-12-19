@@ -897,7 +897,7 @@ export class MultiplayerClient {
     if (!this.active || this.mode !== 'gamepush' || this.gpRecoveryInFlight) return;
 
     // A connected flag can remain true while the realtime publish path is stalled.
-    // Recover only after several consecutive SDK state-publish errors.
+    // Recover after repeated SDK state-publish errors during the current connection.
     this.gpStateErrorCount += 1;
     if (this.gpStateErrorCount < 3) return;
     void this.recoverGamePushConnection('three consecutive Player State publish errors');
