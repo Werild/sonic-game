@@ -102,7 +102,7 @@ function createEmptyRaceState(): CyberRaceLobbyState {
 function encodeCompactGpState(s: RemotePlayerStatePayload): Record<string, unknown> {
   const r2 = (n: number) => Math.round(n * 50) / 50;
   const rYaw = (n: number) => Math.round(n * 100) / 100;
-  const rVel = (n: number) => Math.round(n * 10) / 10;
+  const rVel = (n: number) => Math.round(n * 20) / 20;
   let f = 0;
   if (s.isBoosting) f |= 1;
   if (s.isSuperForm) f |= 2;
@@ -114,12 +114,16 @@ function encodeCompactGpState(s: RemotePlayerStatePayload): Record<string, unkno
     y: r2(s.y),
     z: r2(s.z),
     yw: rYaw(s.yaw),
-    sp: Math.round(s.speed),
+    // Keep fractional speed: integer quantization makes remote gait cadence visibly step.
+    sp: Math.round(s.speed * 10) / 10,
     m: s.movementState.slice(0, 16),
     f,
   };
   const vx = rVel(s.vx);
-  const vy = rVel(s.vy);
+  // Grounded states must not extrapolate a residual downward velocity on remote clients.
+  const airborne = s.movementState === 'air' || s.movementState === 'air_boost' || s.movementState === 'homing' ||
+    (s.abilityActive && (s.abilityKind === 'flight' || s.abilityKind === 'glide'));
+  const vy = airborne ? rVel(s.vy) : 0;
   const vz = rVel(s.vz);
   if (vx !== 0) out.vx = vx;
   if (vy !== 0) out.vy = vy;
