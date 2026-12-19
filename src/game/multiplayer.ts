@@ -743,7 +743,8 @@ export class MultiplayerClient {
     }
   };
 
-  private gpOnDisconnected = () => {
+  private gpOnDisconnected = (reason?: unknown) => {
+    console.warn('[GamePush] Multiplayer disconnected:', reason ?? 'no reason supplied');
     if (this.mode !== 'gamepush' || this.gpIntentionalDisconnect) return;
     if (this.connected) {
       this.connected = false;
@@ -858,7 +859,7 @@ export class MultiplayerClient {
     // Player transforms belong in the SDK state stream, not custom Centrifugo messages.
     // The SDK batches peer updates on its own tick; the Three.js engine interpolates received snapshots.
     try {
-      // Wait until the host has initialized this player's state (myState is null before that).
+      // Wait until the host has initialized this player's state (myState may be null or undefined).
       if (!gp.multiplayer.myState) return;
       gp.multiplayer.setPlayerState(encodeCompactGpState(this.latestState));
       this.gpLastSentAtEpoch = Date.now();
