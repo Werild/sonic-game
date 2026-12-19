@@ -117,10 +117,10 @@ export function RingShopModal({
   const canRefill = rings >= 15;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/55 backdrop-blur-sm pointer-events-auto">
-      <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl border border-white/20 bg-slate-900/75 backdrop-blur-xl text-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/38 backdrop-blur-md pointer-events-auto">
+      <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-3xl border border-white/22 bg-slate-900/38 backdrop-blur-2xl text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)]">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-white/12 bg-slate-900/80 backdrop-blur-xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-white/14 bg-slate-900/35 backdrop-blur-xl">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-300/15 border border-amber-200/30 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-amber-200" />

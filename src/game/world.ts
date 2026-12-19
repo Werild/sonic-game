@@ -2165,7 +2165,7 @@ export function buildKronosWorld(
   };
 
   // 8. 7 Chaos Emeralds & 8 Memory Tokens
-  addCollectible('emerald_green', 'emerald', 0, groundHeightAt(0, 48) + 2.5, 48, 0x10ff68, 'Зелёный Изумруд Хаоса');
+  addCollectible('emerald_green', 'emerald', 0, groundHeightAt(0, 32) + 2.5, 32, 0x10ff68, 'Зелёный Изумруд Хаоса');
   addCollectible('emerald_cyan', 'emerald', 45, groundHeightAt(45, -25) + 24.0, -25, 0x00e5ff, 'Голубой Изумруд Хаоса');
   addCollectible('emerald_yellow', 'emerald', 56, groundHeightAt(56, -86) + 38.5, -86, 0xffd700, 'Золотой Изумруд Хаоса');
   addCollectible('emerald_purple', 'emerald', -105, groundHeightAt(-105, 16) + 2.4, 16, 0xc04dff, 'Фиолетовый Изумруд Хаоса');

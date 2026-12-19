@@ -127,9 +127,9 @@ export function createInitialEmeraldMissions(): EmeraldMission[] {
       emeraldHex: 0x10ff68,
       emeraldName: 'Зелёный Изумруд Хаоса',
       objective: 'Забери Изумруд в точке пробуждения у Древнего Алтаря',
-      hint: 'Сразу над Алтарём пробуждения (центр лагеря)',
+      hint: 'Прямо на пути перед Алтарём пробуждения',
       completed: false,
-      position: { x: 0, y: groundHeightAt(0, 48) + 2.5, z: 48 },
+      position: { x: 0, y: groundHeightAt(0, 32) + 2.5, z: 32 },
     },
     {
       id: 'emerald_cyan',
@@ -492,9 +492,10 @@ export class StarfallGameEngine {
   private skyBrawlLastKoUntil = 0;
   private skyBrawlHitCooldown = 0;
   private meleeAnimTimer = 0;
-  private meleeAnimDuration = 0.34;
+  private meleeAnimDuration = 0.48;
   private meleeAnimKind: 'punch_r' | 'punch_l' | 'kick' = 'punch_r';
   private meleeComboStep = 0;
+  private meleeAnimSparkFired = false;
   private ringMagnetMult = 1;
   private attackDamageMult = 1;
   private skyBrawlBots: Array<{
@@ -511,6 +512,7 @@ export class StarfallGameEngine {
     attackCooldown: number;
     hitFlash: number;
     swingTimer: number;
+    swingKind: 'punch_r' | 'punch_l' | 'kick';
     runPhase: number;
   }> = [];
 
@@ -698,7 +700,7 @@ export class StarfallGameEngine {
       (x, z, curY, prevY) => this.sampleWorldGroundHeight(x, z, curY, prevY),
       (x, z, t) => this.sampleWorldGroundNormal(x, z, t)
     );
-    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.resetPosition(0, 48, Math.PI - 0.24);
     this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
 
     // Hero Articulated Model + Contact Shadow
@@ -1306,8 +1308,10 @@ export class StarfallGameEngine {
     rp.abilityActive = Boolean(st.abilityActive);
     rp.abilityKind = st.abilityKind || '';
     if (st.abilityKind === 'punch_r' || st.abilityKind === 'punch_l' || st.abilityKind === 'kick') {
-      rp.meleeSwingKind = st.abilityKind;
-      rp.meleeSwingTimer = 0.34;
+      if (rp.meleeSwingKind !== st.abilityKind || rp.meleeSwingTimer <= 0.08) {
+        rp.meleeSwingKind = st.abilityKind;
+        rp.meleeSwingTimer = this.meleeAnimDuration;
+      }
     }
     rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
     rp.inSkyArena = Boolean(st.inSkyArena);
@@ -1574,8 +1578,13 @@ export class StarfallGameEngine {
 
         const attacker = this.remotePlayers.get(hit.fromId);
         if (attacker) {
-          attacker.meleeSwingKind = this.meleeComboStep % 3 === 2 ? 'kick' : 'punch_r';
-          attacker.meleeSwingTimer = 0.34;
+          attacker.meleeSwingKind =
+            attacker.meleeSwingKind === 'punch_r'
+              ? 'punch_l'
+              : attacker.meleeSwingKind === 'punch_l'
+              ? 'kick'
+              : 'punch_r';
+          attacker.meleeSwingTimer = this.meleeAnimDuration;
         }
         this.skyBrawlHp = Math.max(0, this.skyBrawlHp - hit.damage);
         this.skyBrawlLastAttackerId = hit.fromId;
@@ -1842,10 +1851,11 @@ export class StarfallGameEngine {
     this.physics.resetPosition(spawnOffsetX, az + spawnOffsetZ, Math.PI);
     this.physics.position.y = SKY_ARENA_Y + 2.2;
     this.physics.grounded = false;
-    this.physics.boostEnergy = 100;
+    this.physics.boostEnergy = this.physics.maxBoostEnergy;
     this.cameraYaw = 0;
     this.cameraPitch = 0.28;
     this.boostTrailLen = 0;
+    this.snapCameraImmediate();
     this.spawnShockwave(this.physics.position, 0x38bdf8, 12);
     soundEngine.playBoost(true);
 
@@ -1872,6 +1882,7 @@ export class StarfallGameEngine {
           stunTimer: 0.8,
           attackCooldown: 1.5,
           swingTimer: 0,
+          swingKind: 'punch_r',
           hitFlash: 0,
           runPhase: 0,
         });
@@ -1942,9 +1953,25 @@ export class StarfallGameEngine {
     this.physics.position.y = ty;
     this.cameraYaw = 0;
     this.boostTrailLen = 0;
+    this.snapCameraImmediate();
     this.spawnShockwave(this.physics.position, 0x22e8ff, 9);
     soundEngine.playBoost(true);
     this.onToast(`Перемещение: ${label}`);
+  }
+
+  private snapCameraImmediate(): void {
+    const p = this.physics;
+    const tx = p.position.x;
+    const ty = p.position.y + 1.65;
+    const tz = p.position.z;
+    const horizDist = Math.cos(this.cameraPitch) * this.cameraDist;
+    const vertDist = Math.sin(this.cameraPitch) * this.cameraDist;
+    this.camera.position.set(
+      tx + Math.sin(this.cameraYaw) * horizDist,
+      ty + vertDist,
+      tz + Math.cos(this.cameraYaw) * horizDist
+    );
+    this.camera.lookAt(tx, ty, tz);
   }
 
   public sampleGroundHeightAtCoords(x: number, z: number): number {
@@ -1963,6 +1990,7 @@ export class StarfallGameEngine {
     this.physics.position.y = Math.max(0, gy) + 1.2;
     this.cameraYaw = 0;
     this.boostTrailLen = 0;
+    this.snapCameraImmediate();
     this.spawnShockwave(this.physics.position, 0x22e8ff, 9);
     soundEngine.playBoost(true);
     this.onToast(`Телепорт к точке (${Math.round(x)}, ${Math.round(z)})`);
@@ -1976,6 +2004,7 @@ export class StarfallGameEngine {
     this.physics.resetPosition(tx, tz, rp.currentYaw);
     this.physics.position.y = rp.currentPos.y + 0.8;
     this.boostTrailLen = 0;
+    this.snapCameraImmediate();
     this.spawnShockwave(this.physics.position, 0x38bdf8, 8);
     soundEngine.playBoost(true);
     this.onToast(`Телепорт к игроку ${rp.custom.playerName}`);
@@ -2182,9 +2211,27 @@ export class StarfallGameEngine {
         rp.rig.rightArm.rotation.z = 0.14;
       }
 
+      rp.rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.y, 0, 18, dt);
+      rp.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.z, 0, 18, dt);
+      rp.rig.headGroup.rotation.y = THREE.MathUtils.damp(rp.rig.headGroup.rotation.y, 0, 16, dt);
+      rp.rig.headGroup.rotation.z = THREE.MathUtils.damp(rp.rig.headGroup.rotation.z, 0, 16, dt);
+      rp.rig.leftArm.rotation.y = THREE.MathUtils.damp(rp.rig.leftArm.rotation.y, 0, 18, dt);
+      rp.rig.rightArm.rotation.y = THREE.MathUtils.damp(rp.rig.rightArm.rotation.y, 0, 18, dt);
+      rp.rig.leftForearm.rotation.z = THREE.MathUtils.damp(rp.rig.leftForearm.rotation.z, 0, 18, dt);
+      rp.rig.rightForearm.rotation.z = THREE.MathUtils.damp(rp.rig.rightForearm.rotation.z, 0, 18, dt);
+      rp.rig.leftLeg.rotation.y = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.y, 0, 18, dt);
+      rp.rig.rightLeg.rotation.y = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.y, 0, 18, dt);
+      rp.rig.leftLeg.rotation.z = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.z, 0, 18, dt);
+      rp.rig.rightLeg.rotation.z = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.z, 0, 18, dt);
+
       if (rp.meleeSwingTimer > 0) {
         rp.meleeSwingTimer = Math.max(0, rp.meleeSwingTimer - dt);
-        this.applyMeleePose(rp.rig, rp.meleeSwingKind, 1 - rp.meleeSwingTimer / 0.34);
+        this.applyMeleePose(
+          rp.rig,
+          rp.meleeSwingKind,
+          1 - rp.meleeSwingTimer / this.meleeAnimDuration,
+          rp.currentPos.y
+        );
       }
       if (rp.hitFlashTimer > 0) {
         rp.hitFlashTimer = Math.max(0, rp.hitFlashTimer - dt);
@@ -4973,42 +5020,196 @@ export class StarfallGameEngine {
     }
   }
 
-  private applyMeleePose(rig: HeroRig, kind: string, progress: number): void {
-    // Crisp strike arc: quick snap out (0..0.28), hold impact (0.28..0.55), smooth return (0.55..1)
-    const swing =
-      progress < 0.28
-        ? progress / 0.28
-        : progress < 0.58
-        ? 1.0
-        : Math.max(0, 1 - (progress - 0.58) / 0.42);
+  private applyMeleePose(rig: HeroRig, kind: string, rawProgress: number, _groundRefY = 0): void {
+    const p = THREE.MathUtils.clamp(rawProgress, 0, 1);
+    // Smooth entry -> full biomechanical strike & follow-through -> smooth recovery blend back to locomotion
+    const envIn = THREE.MathUtils.smoothstep(p, 0.0, 0.14);
+    const envOut = 1.0 - THREE.MathUtils.smoothstep(p, 0.68, 1.0);
+    const w = envIn * envOut;
+    if (w <= 0.001) return;
+
+    const baseY = rig.bodyGroup.position.y;
+    let bodyY = baseY;
+    let bodyRotX = rig.bodyGroup.rotation.x;
+    let bodyRotY = rig.bodyGroup.rotation.y;
+    let bodyRotZ = rig.bodyGroup.rotation.z;
+    let headRotX = rig.headGroup.rotation.x;
+    let headRotY = rig.headGroup.rotation.y;
+    let headRotZ = rig.headGroup.rotation.z;
+
+    let lArmX = rig.leftArm.rotation.x;
+    let lArmY = rig.leftArm.rotation.y;
+    let lArmZ = rig.leftArm.rotation.z;
+    let rArmX = rig.rightArm.rotation.x;
+    let rArmY = rig.rightArm.rotation.y;
+    let rArmZ = rig.rightArm.rotation.z;
+    let lForeX = rig.leftForearm.rotation.x;
+    let lForeZ = rig.leftForearm.rotation.z;
+    let rForeX = rig.rightForearm.rotation.x;
+    let rForeZ = rig.rightForearm.rotation.z;
+
+    let lLegX = rig.leftLeg.rotation.x;
+    let lLegY = rig.leftLeg.rotation.y;
+    let lLegZ = rig.leftLeg.rotation.z;
+    let rLegX = rig.rightLeg.rotation.x;
+    let rLegY = rig.rightLeg.rotation.y;
+    let rLegZ = rig.rightLeg.rotation.z;
+    let lShinX = rig.leftShin.rotation.x;
+    let rShinX = rig.rightShin.rotation.x;
+    let lShoeX = rig.leftShoe.rotation.x;
+    let rShoeX = rig.rightShoe.rotation.x;
 
     if (kind === 'punch_r') {
-      rig.bodyGroup.rotation.y -= swing * 0.62;
-      rig.bodyGroup.rotation.x += swing * 0.16;
-      rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, -1.68, swing);
-      rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.12, swing);
-      rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, -0.05, swing);
-      rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.55, swing);
-      rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, -1.2, swing);
+      // Phase 1: Wind-up/coil right shoulder back (0..0.22)
+      // Phase 2: Whip hips & punch straight through (0.18..0.38)
+      // Phase 3: Recoil / chamber back toward guard (0.42..0.78)
+      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
+      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.38);
+      const settle = THREE.MathUtils.smoothstep(p, 0.42, 0.78);
+
+      bodyY = baseY - 0.08 * coil + 0.02 * settle;
+      bodyRotY = 0.48 * coil - 1.32 * snap + 0.32 * settle;
+      bodyRotX = 0.08 * coil + 0.22 * snap - 0.08 * settle;
+      bodyRotZ = -0.08 * coil + 0.2 * snap - 0.06 * settle;
+
+      // Eyes & head stay locked forward on target
+      headRotY = -bodyRotY * 0.88;
+      headRotX = -bodyRotX * 0.72;
+      headRotZ = -bodyRotZ * 0.68;
+
+      // Striking right arm: cock behind rib -> explosive forward-outward cross extension
+      rArmX = THREE.MathUtils.lerp(0.68 * coil, -1.66 + 0.22 * settle, snap);
+      rArmZ = THREE.MathUtils.lerp(0.42 * coil, 0.18, snap);
+      rArmY = THREE.MathUtils.lerp(0.2 * coil, -0.22, snap);
+      rForeX = THREE.MathUtils.lerp(-1.78 * coil, -0.06 - 0.45 * settle, snap);
+      rForeZ = 0;
+
+      // Guard left arm: raised tight protecting chin/jaw
+      lArmX = THREE.MathUtils.lerp(-0.98 * coil, -0.84, snap);
+      lArmZ = THREE.MathUtils.lerp(0.28 * coil, 0.36, snap);
+      lArmY = 0.15 * snap;
+      lForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.04, snap);
+      lForeZ = 0.46 * snap;
+
+      // Athletic split-stance lunge: left knee bent forward, right leg braced behind
+      lLegX = THREE.MathUtils.lerp(-0.28 * coil, -0.52, snap);
+      lShinX = THREE.MathUtils.lerp(0.42 * coil, 0.62, snap);
+      lShoeX = -0.12 * snap;
+      rLegX = THREE.MathUtils.lerp(0.24 * coil, 0.52, snap);
+      rShinX = THREE.MathUtils.lerp(0.36 * coil, 0.18, snap);
+      rShoeX = 0.26 * snap;
     } else if (kind === 'punch_l') {
-      rig.bodyGroup.rotation.y += swing * 0.62;
-      rig.bodyGroup.rotation.x += swing * 0.16;
-      rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, -1.68, swing);
-      rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.12, swing);
-      rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, -0.05, swing);
-      rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 0.55, swing);
-      rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, -1.2, swing);
+      // Sweeping Left Boxing Hook with hip whip & right jaw guard
+      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
+      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.42);
+      const settle = THREE.MathUtils.smoothstep(p, 0.44, 0.78);
+
+      bodyY = baseY - 0.08 * coil + 0.02 * settle;
+      bodyRotY = -0.52 * coil + 1.38 * snap - 0.32 * settle;
+      bodyRotX = 0.06 * coil + 0.2 * snap - 0.06 * settle;
+      bodyRotZ = 0.1 * coil - 0.22 * snap + 0.07 * settle;
+
+      headRotY = -bodyRotY * 0.88;
+      headRotX = -bodyRotX * 0.74;
+      headRotZ = -bodyRotZ * 0.68;
+
+      // Left arm opens wide during wind-up then whips horizontally across centerline at chin height
+      lArmX = THREE.MathUtils.lerp(-0.56 * coil, -1.48 + 0.18 * settle, snap);
+      lArmZ = THREE.MathUtils.lerp(-0.92 * coil, -0.18, snap);
+      lArmY = THREE.MathUtils.lerp(-0.24 * coil, 0.3, snap);
+      lForeX = THREE.MathUtils.lerp(-0.85 * coil, -0.22, snap);
+      lForeZ = THREE.MathUtils.lerp(0.22 * coil, 1.38, snap);
+
+      // Right arm tucked tight in high chin guard
+      rArmX = THREE.MathUtils.lerp(-0.92 * coil, -0.84, snap);
+      rArmZ = THREE.MathUtils.lerp(-0.28 * coil, -0.36, snap);
+      rArmY = -0.15 * snap;
+      rForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.04, snap);
+      rForeZ = -0.46 * snap;
+
+      // Split stance mirrored
+      rLegX = THREE.MathUtils.lerp(-0.25 * coil, -0.48, snap);
+      rShinX = THREE.MathUtils.lerp(0.4 * coil, 0.58, snap);
+      rShoeX = -0.12 * snap;
+      lLegX = THREE.MathUtils.lerp(0.22 * coil, 0.46, snap);
+      lShinX = THREE.MathUtils.lerp(0.32 * coil, 0.22, snap);
+      lShoeX = 0.22 * snap;
     } else if (kind === 'kick') {
-      // High spinning roundhouse kick!
-      rig.bodyGroup.rotation.y += swing * 0.85;
-      rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, -0.26, swing);
-      rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, 0.28, swing);
-      rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, -1.62, swing);
-      rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, 0.08, swing);
-      rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, 0.35, swing);
-      rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.95, swing);
-      rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.95, swing);
+      // High Martial-Arts Roundhouse Kick:
+      // 1) Chamber right knee high tightly (0..0.22)
+      // 2) Whip hip & snap shin out wide with strong torso counterbalance lean (0.20..0.42)
+      // 3) Re-chamber knee BEFORE lowering foot (0.46..0.72)
+      const chamber = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
+      const extend = THREE.MathUtils.smoothstep(p, 0.18, 0.4);
+      const rechamber = THREE.MathUtils.smoothstep(p, 0.46, 0.72);
+
+      bodyY = baseY - 0.05 * chamber + 0.04 * extend;
+      bodyRotY = 0.36 * chamber - 1.12 * extend + 0.36 * rechamber;
+      bodyRotZ = 0.22 * chamber + 0.38 * extend - 0.22 * rechamber;
+      bodyRotX = 0.04 * chamber - 0.26 * extend + 0.12 * rechamber;
+
+      // Keep head upright and eyes locked straight forward
+      headRotY = -bodyRotY * 0.86;
+      headRotZ = -bodyRotZ * 0.82;
+      headRotX = -bodyRotX * 0.78;
+
+      // Right kicking leg: high knee chamber -> high wide roundhouse snap -> clean knee re-chamber
+      rLegX = THREE.MathUtils.lerp(-1.12 * chamber, -1.34 + 0.52 * rechamber, extend);
+      rLegZ = THREE.MathUtils.lerp(0.5 * chamber, 0.96 - 0.38 * rechamber, extend);
+      rLegY = THREE.MathUtils.lerp(0.12 * chamber, -0.36 + 0.18 * rechamber, extend);
+      rShinX = THREE.MathUtils.lerp(1.78 * chamber, 0.04 + 1.18 * rechamber, extend);
+      rShoeX = THREE.MathUtils.lerp(0.34 * chamber, 0.52 - 0.28 * rechamber, extend);
+
+      // Planted left support leg with subtle athletic knee flexion
+      lLegX = 0.08 * chamber;
+      lLegZ = -0.18 * extend;
+      lLegY = 0.18 * extend;
+      lShinX = 0.28;
+      lShoeX = -0.2 * extend;
+
+      // Guard arms counterbalance torso rotation
+      lArmX = THREE.MathUtils.lerp(-0.92 * chamber, -0.72, extend);
+      lArmZ = THREE.MathUtils.lerp(-0.22 * chamber, -0.46, extend);
+      lForeX = -1.62;
+      lForeZ = 0.36;
+      rArmX = THREE.MathUtils.lerp(-0.76 * chamber, 0.42, extend);
+      rArmZ = THREE.MathUtils.lerp(0.28 * chamber, 0.64, extend);
+      rForeX = THREE.MathUtils.lerp(-1.58 * chamber, -0.82, extend);
+      rForeZ = 0;
     }
+
+    rig.bodyGroup.position.y = Math.max(0.92, THREE.MathUtils.lerp(rig.bodyGroup.position.y, bodyY, w));
+    rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, bodyRotX, w);
+    rig.bodyGroup.rotation.y = THREE.MathUtils.lerp(rig.bodyGroup.rotation.y, bodyRotY, w);
+    rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, bodyRotZ, w);
+
+    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, headRotX, w);
+    rig.headGroup.rotation.y = THREE.MathUtils.lerp(rig.headGroup.rotation.y, headRotY, w);
+    rig.headGroup.rotation.z = THREE.MathUtils.lerp(rig.headGroup.rotation.z, headRotZ, w);
+
+    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, lArmX, w);
+    rig.leftArm.rotation.y = THREE.MathUtils.lerp(rig.leftArm.rotation.y, lArmY, w);
+    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, lArmZ, w);
+    rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, rArmX, w);
+    rig.rightArm.rotation.y = THREE.MathUtils.lerp(rig.rightArm.rotation.y, rArmY, w);
+    rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, rArmZ, w);
+
+    rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, lForeX, w);
+    rig.leftForearm.rotation.z = THREE.MathUtils.lerp(rig.leftForearm.rotation.z, lForeZ, w);
+    rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, rForeX, w);
+    rig.rightForearm.rotation.z = THREE.MathUtils.lerp(rig.rightForearm.rotation.z, rForeZ, w);
+
+    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, lLegX, w);
+    rig.leftLeg.rotation.y = THREE.MathUtils.lerp(rig.leftLeg.rotation.y, lLegY, w);
+    rig.leftLeg.rotation.z = THREE.MathUtils.lerp(rig.leftLeg.rotation.z, lLegZ, w);
+    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, rLegX, w);
+    rig.rightLeg.rotation.y = THREE.MathUtils.lerp(rig.rightLeg.rotation.y, rLegY, w);
+    rig.rightLeg.rotation.z = THREE.MathUtils.lerp(rig.rightLeg.rotation.z, rLegZ, w);
+
+    rig.leftShin.rotation.x = THREE.MathUtils.lerp(rig.leftShin.rotation.x, lShinX, w);
+    rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, rShinX, w);
+    rig.leftShoe.rotation.x = THREE.MathUtils.lerp(rig.leftShoe.rotation.x, lShoeX, w);
+    rig.rightShoe.rotation.x = THREE.MathUtils.lerp(rig.rightShoe.rotation.x, rShoeX, w);
   }
 
   private updateHeroVisualsAndTrails(dt: number): void {
@@ -5350,13 +5551,64 @@ export class StarfallGameEngine {
     this.hero.leftArm.rotation.z = THREE.MathUtils.damp(this.hero.leftArm.rotation.z, lArmZ, 16, dt);
     this.hero.rightArm.rotation.z = THREE.MathUtils.damp(this.hero.rightArm.rotation.z, rArmZ, 16, dt);
 
+    this.hero.headGroup.rotation.z = THREE.MathUtils.damp(this.hero.headGroup.rotation.z, 0, 14, dt);
+    this.hero.leftArm.rotation.y = THREE.MathUtils.damp(this.hero.leftArm.rotation.y, 0, 16, dt);
+    this.hero.rightArm.rotation.y = THREE.MathUtils.damp(this.hero.rightArm.rotation.y, 0, 16, dt);
     this.hero.leftForearm.rotation.x = THREE.MathUtils.damp(this.hero.leftForearm.rotation.x, lForeX, 18, dt);
     this.hero.rightForearm.rotation.x = THREE.MathUtils.damp(this.hero.rightForearm.rotation.x, rForeX, 18, dt);
+    this.hero.leftForearm.rotation.z = THREE.MathUtils.damp(this.hero.leftForearm.rotation.z, 0, 16, dt);
+    this.hero.rightForearm.rotation.z = THREE.MathUtils.damp(this.hero.rightForearm.rotation.z, 0, 16, dt);
+    this.hero.leftLeg.rotation.y = THREE.MathUtils.damp(this.hero.leftLeg.rotation.y, 0, 16, dt);
+    this.hero.rightLeg.rotation.y = THREE.MathUtils.damp(this.hero.rightLeg.rotation.y, 0, 16, dt);
+    this.hero.leftLeg.rotation.z = THREE.MathUtils.damp(this.hero.leftLeg.rotation.z, 0, 16, dt);
+    this.hero.rightLeg.rotation.z = THREE.MathUtils.damp(this.hero.rightLeg.rotation.z, 0, 16, dt);
 
-    // Expressive melee punch / kick override applied AFTER forearm damping so strikes snap crisply!
+    // Biomechanical melee punch / kick blend applied cleanly over locomotion pose
     if (this.meleeAnimTimer > 0 && !isBall) {
       this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
-      this.applyMeleePose(this.hero, this.meleeAnimKind, 1 - this.meleeAnimTimer / this.meleeAnimDuration);
+      const meleeProgress = 1 - this.meleeAnimTimer / this.meleeAnimDuration;
+      this.applyMeleePose(this.hero, this.meleeAnimKind, meleeProgress, p.position.y);
+      if (meleeProgress >= 0.18 && meleeProgress <= 0.48) {
+        const fwdX = Math.sin(p.facingYaw);
+        const fwdZ = Math.cos(p.facingYaw);
+        const rightX = Math.cos(p.facingYaw);
+        const rightZ = -Math.sin(p.facingYaw);
+        const hitH = this.meleeAnimKind === 'kick' ? 1.24 : 1.08;
+        const arcShift =
+          this.meleeAnimKind === 'kick'
+            ? (0.55 - (meleeProgress - 0.18) * 3.0)
+            : this.meleeAnimKind === 'punch_l'
+            ? (-0.45 + (meleeProgress - 0.18) * 2.8)
+            : 0.18;
+        const auraHex = this.hero.customAuraHex ?? (p.isSuperForm ? 0xfacc15 : 0x7dd3fc);
+        this.spawnVfx(
+          p.position.x + fwdX * 1.15 + rightX * arcShift,
+          p.position.y + hitH,
+          p.position.z + fwdZ * 1.15 + rightZ * arcShift,
+          fwdX * 5.0 + rightX * (this.meleeAnimKind === 'punch_l' ? 3.5 : -2.5),
+          0.6,
+          fwdZ * 5.0 + rightZ * (this.meleeAnimKind === 'punch_l' ? 3.5 : -2.5),
+          auraHex,
+          0.85,
+          0.22
+        );
+      }
+      if (meleeProgress >= 0.28 && !this.meleeAnimSparkFired) {
+        this.meleeAnimSparkFired = true;
+        const fwdX = Math.sin(p.facingYaw);
+        const fwdZ = Math.cos(p.facingYaw);
+        const hitH = this.meleeAnimKind === 'kick' ? 1.28 : 1.12;
+        const auraHex = this.hero.customAuraHex ?? (p.isSuperForm ? 0xfacc15 : 0x7dd3fc);
+        this.spawnVfxBurst(
+          p.position.x + fwdX * 1.15,
+          p.position.y + hitH,
+          p.position.z + fwdZ * 1.15,
+          9,
+          auraHex,
+          8.2,
+          0.82
+        );
+      }
     }
 
     // Secondary motion: Quills & Ears subtly trail wind speed & stride
@@ -6150,7 +6402,13 @@ export class StarfallGameEngine {
         // Bot attacks player when close
         if (dist < 3.6 && Math.abs(p.position.y - bot.pos.y) < 3.0 && bot.attackCooldown <= 0) {
           bot.attackCooldown = 2.0;
-          bot.swingTimer = 0.34;
+          bot.swingTimer = this.meleeAnimDuration;
+          bot.swingKind =
+            bot.swingKind === 'punch_r'
+              ? 'punch_l'
+              : bot.swingKind === 'punch_l'
+              ? 'kick'
+              : 'punch_r';
           if (p.parryTimer > 0) {
             p.parryTimer = 0;
             p.invulnTimer = 0.5;
@@ -6220,27 +6478,46 @@ export class StarfallGameEngine {
         this.spawnShockwave(bot.pos, 0xffd700, 9);
       }
 
-      // Animate bot rig
+      // Animate bot rig cleanly across all joints
       const bSpeed = Math.hypot(bot.vel.x, bot.vel.z);
       bot.rig.root.position.copy(bot.pos);
       bot.rig.root.rotation.set(0, bot.yaw, 0);
+      bot.rig.bodyGroup.position.y = 1.03;
+      bot.rig.bodyGroup.rotation.y = THREE.MathUtils.damp(bot.rig.bodyGroup.rotation.y, 0, 16, dt);
+      bot.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(bot.rig.bodyGroup.rotation.z, 0, 16, dt);
+      bot.rig.headGroup.rotation.set(0, 0, 0);
+      bot.rig.leftArm.rotation.set(0.1, 0, -0.14);
+      bot.rig.rightArm.rotation.set(0.1, 0, 0.14);
+      bot.rig.leftForearm.rotation.set(-0.38, 0, 0);
+      bot.rig.rightForearm.rotation.set(-0.38, 0, 0);
+      bot.rig.leftLeg.rotation.set(0, 0, 0);
+      bot.rig.rightLeg.rotation.set(0, 0, 0);
+      bot.rig.leftShin.rotation.set(0.14, 0, 0);
+      bot.rig.rightShin.rotation.set(0.14, 0, 0);
+      bot.rig.leftShoe.rotation.set(0, 0, 0);
+      bot.rig.rightShoe.rotation.set(0, 0, 0);
       if (bSpeed > 1.2) {
         bot.runPhase += dt * (8 + Math.min(1, bSpeed / 30) * 12);
         const s = Math.sin(bot.runPhase);
-        bot.rig.leftLeg.rotation.x = s * 0.7;
-        bot.rig.rightLeg.rotation.x = -s * 0.7;
+        const c = Math.cos(bot.runPhase);
+        bot.rig.bodyGroup.position.y = 1.03 + Math.abs(c) * 0.04;
+        bot.rig.leftLeg.rotation.x = s * 0.72;
+        bot.rig.rightLeg.rotation.x = -s * 0.72;
+        bot.rig.leftShin.rotation.x = THREE.MathUtils.clamp(-c * 0.8 + 0.35, 0.06, 1.5);
+        bot.rig.rightShin.rotation.x = THREE.MathUtils.clamp(c * 0.8 + 0.35, 0.06, 1.5);
         bot.rig.leftArm.rotation.x = -s * 0.65;
         bot.rig.rightArm.rotation.x = s * 0.65;
         bot.rig.bodyGroup.rotation.x = 0.18;
       } else {
-        bot.rig.leftLeg.rotation.x = 0;
-        bot.rig.rightLeg.rotation.x = 0;
-        bot.rig.leftArm.rotation.x = 0.1;
-        bot.rig.rightArm.rotation.x = 0.1;
         bot.rig.bodyGroup.rotation.x = 0.03;
       }
       if (bot.swingTimer > 0) {
-        this.applyMeleePose(bot.rig, bi % 2 === 0 ? 'punch_r' : 'kick', 1 - bot.swingTimer / 0.34);
+        this.applyMeleePose(
+          bot.rig,
+          bot.swingKind,
+          1 - bot.swingTimer / this.meleeAnimDuration,
+          bot.pos.y
+        );
       } else if (bot.hitFlash > 0) {
         bot.rig.bodyGroup.rotation.x = -0.32;
         bot.rig.bodyGroup.rotation.z = Math.sin(this.elapsed * 48) * 0.2;
@@ -6486,6 +6763,13 @@ export class StarfallGameEngine {
         this.meleeAnimKind = comboKinds[this.meleeComboStep % comboKinds.length];
         this.meleeComboStep = (this.meleeComboStep + 1) % 3;
         this.meleeAnimTimer = this.meleeAnimDuration;
+        this.meleeAnimSparkFired = false;
+        if (this.physics.grounded && this.physics.speed < 14) {
+          const fwdX = Math.sin(this.physics.facingYaw);
+          const fwdZ = Math.cos(this.physics.facingYaw);
+          this.physics.velocity.x += fwdX * 5.2;
+          this.physics.velocity.z += fwdZ * 5.2;
+        }
       }
       const input: InputState = {
         forward: this.keys.has('KeyW') || this.keys.has('ArrowUp'),
@@ -6611,28 +6895,50 @@ export class StarfallGameEngine {
       }
 
       const hp = this.hero.root.position;
-      const dist = 3.55;
+      const dist = 3.65;
       const camAng = Math.PI + this.previewYaw;
       this.camera.position.set(
         hp.x + Math.sin(camAng) * dist,
         hp.y + 1.48,
         hp.z + Math.cos(camAng) * dist
       );
-      // Slight look offset to the right so the hero sits cleanly on the left-center side of the customization screen
-      const rightX = Math.cos(camAng) * 0.55;
-      const rightZ = -Math.sin(camAng) * 0.55;
-      this.camera.lookAt(hp.x + rightX, hp.y + 1.15, hp.z + rightZ);
+      // Offset look target right so hero sits centered in the open left 63% showcase beside the right drawer
+      const rightX = -Math.cos(camAng) * 0.92;
+      const rightZ = Math.sin(camAng) * 0.92;
+      this.camera.lookAt(hp.x + rightX, hp.y + 1.12, hp.z + rightZ);
     } else {
       this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, 0, Math.min(1, dt * 10));
       soundEngine.setHypersonicState(0);
-      // Gentle scenic orbit on Title / Pause screens
-      const angle = this.elapsed * 0.14;
-      this.camera.position.set(
-        this.physics.position.x + Math.sin(angle) * 14,
-        this.physics.position.y + 6.5,
-        this.physics.position.z + Math.cos(angle) * 14
-      );
-      this.camera.lookAt(this.physics.position.x, this.physics.position.y + 2, this.physics.position.z - 12);
+      if (this.isTitleMusic) {
+        // Live scenic hero + Kronos vista framing behind the airy Title Menu
+        this.updateHeroVisualsAndTrails(dt);
+        const angle = 0.36 + Math.sin(this.elapsed * 0.14) * 0.12;
+        const hp = this.physics.position;
+        const isPortrait = this.camera.aspect < 1.0;
+        const dist = isPortrait ? 6.4 : 5.4;
+        const cx = hp.x + Math.sin(angle) * dist;
+        const cz = hp.z - Math.cos(angle) * dist;
+        this.camera.position.set(cx, hp.y + (isPortrait ? 2.15 : 1.92), cz);
+        // Orient Sonic in a confident 3/4 stance facing toward the camera
+        const faceYaw = Math.atan2(cx - hp.x, cz - hp.z) - 0.36;
+        this.hero.root.rotation.set(0, faceYaw, 0);
+        // Camera right vector is roughly (-cos(angle), 0, -sin(angle)); looking in (+cos, 0, +sin) places Sonic cleanly in the right third
+        const sideShift = isPortrait ? 0.12 : 1.55;
+        this.camera.lookAt(
+          hp.x + Math.cos(angle) * sideShift,
+          hp.y + (isPortrait ? 0.32 : 1.18),
+          hp.z + Math.sin(angle) * sideShift + 0.6
+        );
+      } else {
+        // Gentle scenic orbit on Pause screen
+        const angle = this.elapsed * 0.14;
+        this.camera.position.set(
+          this.physics.position.x + Math.sin(angle) * 14,
+          this.physics.position.y + 6.5,
+          this.physics.position.z + Math.cos(angle) * 14
+        );
+        this.camera.lookAt(this.physics.position.x, this.physics.position.y + 2, this.physics.position.z - 12);
+      }
     }
 
     if (this.multiplayerActive) {

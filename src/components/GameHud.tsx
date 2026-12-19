@@ -358,23 +358,26 @@ export function GameHud({
                   <button
                     type="button"
                     onClick={() => onLaunchAresEvent('ares_capture')}
-                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-pink-300/14 hover:bg-pink-300/26 border border-pink-200/25 text-[10px] font-medium text-pink-100 whitespace-nowrap cursor-pointer transition-colors"
+                    className="min-h-[28px] px-1 py-0.5 rounded-lg bg-pink-300/14 hover:bg-pink-300/26 border border-pink-200/25 text-[10px] font-medium text-pink-100 whitespace-nowrap truncate cursor-pointer transition-colors"
                   >
-                    Захват Ареса
+                    <span className="sm:hidden">Захват</span>
+                    <span className="hidden sm:inline">Захват Ареса</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onLaunchAresEvent('drone_surge')}
-                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-orange-300/14 hover:bg-orange-300/26 border border-orange-200/25 text-[10px] font-medium text-orange-100 whitespace-nowrap cursor-pointer transition-colors"
+                    className="min-h-[28px] px-1 py-0.5 rounded-lg bg-orange-300/14 hover:bg-orange-300/26 border border-orange-200/25 text-[10px] font-medium text-orange-100 whitespace-nowrap truncate cursor-pointer transition-colors"
                   >
-                    Дроны Ареса
+                    <span className="sm:hidden">Дроны</span>
+                    <span className="hidden sm:inline">Дроны Ареса</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onLaunchAresEvent('ring_blitz')}
-                    className="min-h-[28px] px-1.5 py-0.5 rounded-lg bg-cyan-300/14 hover:bg-cyan-300/26 border border-cyan-200/25 text-[10px] font-medium text-cyan-100 whitespace-nowrap cursor-pointer transition-colors"
+                    className="min-h-[28px] px-1 py-0.5 rounded-lg bg-cyan-300/14 hover:bg-cyan-300/26 border border-cyan-200/25 text-[10px] font-medium text-cyan-100 whitespace-nowrap truncate cursor-pointer transition-colors"
                   >
-                    Блиц колец
+                    <span className="sm:hidden">Блиц</span>
+                    <span className="hidden sm:inline">Блиц колец</span>
                   </button>
                 </div>
               )}

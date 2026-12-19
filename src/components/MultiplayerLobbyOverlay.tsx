@@ -182,48 +182,48 @@ export function MultiplayerLobbyOverlay({
               e.stopPropagation();
               onBack();
             }}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 text-slate-100 border border-white/15 text-xs sm:text-sm font-semibold backdrop-blur-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/28 hover:bg-slate-900/42 text-white border border-white/20 text-xs sm:text-sm font-semibold backdrop-blur-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{inSession ? 'Вернуться в игру' : 'В меню'}</span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-950/80 border border-white/12 text-xs text-slate-300 backdrop-blur-md">
+          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/24 border border-white/18 text-xs text-white/85 backdrop-blur-lg">
             <span>Кронос + Город Арес</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-cyan-300 font-semibold">Перетащи модель для обзора</span>
+            <span className="text-white/40" aria-hidden="true">·</span>
+            <span className="text-sky-100 font-semibold">Перетащи модель для обзора</span>
           </div>
         </div>
 
         {/* Bottom-left Character Bio Banner */}
-        <div className="hidden md:block absolute bottom-6 left-6 max-w-sm bg-slate-950/82 backdrop-blur-md border border-white/12 rounded-2xl p-4 space-y-1.5 pointer-events-none">
+        <div className="hidden md:block absolute bottom-6 left-6 max-w-sm bg-slate-900/28 backdrop-blur-2xl border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_20px_50px_rgba(8,22,44,0.32)] rounded-3xl p-4 sm:p-5 space-y-1.5 pointer-events-none">
           <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: preset.badgeColor }}>
             <span>{preset.tag}</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-slate-300">{preset.title}</span>
+            <span className="text-white/45" aria-hidden="true">·</span>
+            <span className="text-sky-100/85">{preset.title}</span>
           </div>
           <h2 className="font-display text-2xl font-bold text-white leading-tight">
             {custom.playerName || preset.name}
-            <span className="text-slate-400 text-base font-medium ml-2">({preset.name})</span>
+            <span className="text-white/60 text-base font-medium ml-2">({preset.name})</span>
           </h2>
-          <p className="text-xs text-slate-300 leading-relaxed">{preset.description}</p>
-          <div className="pt-1.5 border-t border-white/10 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold">
+          <p className="text-xs text-white/80 leading-relaxed">{preset.description}</p>
+          <div className="pt-1.5 border-t border-white/14 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold">
             <span style={{ color: abilityMeta.color }}>{abilityMeta.skillHint}</span>
-            <span className="text-slate-300">{abilityMeta.airHint}</span>
+            <span className="text-white/75">{abilityMeta.airHint}</span>
           </div>
         </div>
       </div>
 
       {/* Right / Bottom Customization & Lobby Panel */}
-      <aside className="pointer-events-auto w-full md:w-[440px] lg:w-[470px] max-h-[66dvh] md:max-h-full flex flex-col bg-[#070b18]/92 backdrop-blur-xl border-t md:border-t-0 md:border-l border-white/12">
+      <aside className="pointer-events-auto w-full md:w-[440px] lg:w-[470px] max-h-[66dvh] md:max-h-full flex flex-col bg-slate-900/34 backdrop-blur-2xl border-t md:border-t-0 md:border-l border-white/20 shadow-[-16px_0_48px_rgba(8,22,44,0.3)]">
         {/* Panel Header + Tabs */}
-        <div className="p-4 sm:p-5 border-b border-white/10 space-y-3 shrink-0">
+        <div className="p-4 sm:p-5 border-b border-white/14 bg-white/4 space-y-3 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h1 className="font-display text-lg sm:text-xl font-bold text-white">
                 {inSession ? 'Гараж персонализации' : 'Мультиплеер · Объединённый мир'}
               </h1>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-sky-100/75 mt-0.5">
                 {inSession
                   ? 'Изменения сразу видны другим игрокам'
                   : '7 героев · Кастомизация · Кронос + Арес'}
@@ -231,14 +231,14 @@ export function MultiplayerLobbyOverlay({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950/90 rounded-xl border border-white/10">
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-white/8 rounded-2xl border border-white/15">
             <button
               type="button"
               onClick={() => setTab('characters')}
-              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
                 tab === 'characters'
-                  ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -248,10 +248,10 @@ export function MultiplayerLobbyOverlay({
             <button
               type="button"
               onClick={() => setTab('customize')}
-              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
                 tab === 'customize'
-                  ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
               }`}
             >
               <Palette className="w-3.5 h-3.5" />
@@ -262,10 +262,10 @@ export function MultiplayerLobbyOverlay({
               <button
                 type="button"
                 onClick={() => setTab('world')}
-                className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                className={`min-h-[40px] flex items-center justify-center gap-1.5 px-2 text-xs font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
                   tab === 'world'
-                    ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white hover:bg-white/5'
+                    ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <Globe className="w-3.5 h-3.5" />
@@ -287,10 +287,10 @@ export function MultiplayerLobbyOverlay({
                     key={char.id}
                     type="button"
                     onClick={() => handleSelectCharacter(char.id)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                    className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
                       selected
-                        ? 'bg-cyan-500/12 border-cyan-400/70 shadow-[0_0_20px_rgba(34,211,238,0.16)]'
-                        : 'bg-slate-950/75 border-white/10 hover:border-white/25 hover:bg-slate-900/80'
+                        ? 'bg-sky-200/20 border-sky-100/55 shadow-[0_8px_24px_rgba(186,230,253,0.16)]'
+                        : 'bg-white/8 border-white/14 hover:border-white/28 hover:bg-white/12'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -339,7 +339,7 @@ export function MultiplayerLobbyOverlay({
                   value={custom.playerName}
                   onChange={(e) => updateCustomField('playerName', e.target.value)}
                   placeholder="Введите никнейм..."
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm text-white"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 border border-white/18 focus:border-sky-200 focus:outline-none text-sm text-white placeholder:text-white/45"
                 />
               </div>
 
@@ -402,8 +402,8 @@ export function MultiplayerLobbyOverlay({
                       onClick={() => updateCustomField('hat', opt.id)}
                       className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left cursor-pointer ${
                         custom.hat === opt.id
-                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                          : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25'
+                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
+                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12'
                       }`}
                     >
                       {opt.label}
@@ -414,7 +414,7 @@ export function MultiplayerLobbyOverlay({
 
               {/* Back Gear */}
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-slate-300">Экипировка на спину</div>
+                <div className="text-xs font-semibold text-sky-100/85">Экипировка на спину</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {GEAR_OPTIONS.map((opt) => (
                     <button
@@ -423,8 +423,8 @@ export function MultiplayerLobbyOverlay({
                       onClick={() => updateCustomField('backGear', opt.id)}
                       className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left cursor-pointer ${
                         custom.backGear === opt.id
-                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                          : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25'
+                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
+                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12'
                       }`}
                     >
                       {opt.label}
@@ -436,8 +436,8 @@ export function MultiplayerLobbyOverlay({
               {/* Scale Slider */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-300">Рост персонажа</span>
-                  <span className="font-display font-bold text-cyan-300 tabular-nums">
+                  <span className="font-semibold text-sky-100/85">Рост персонажа</span>
+                  <span className="font-display font-bold text-sky-200 tabular-nums">
                     {Math.round((custom.scale || 1) * 100)}%
                   </span>
                 </div>
@@ -448,14 +448,14 @@ export function MultiplayerLobbyOverlay({
                   step={0.02}
                   value={custom.scale}
                   onChange={(e) => updateCustomField('scale', Number(e.target.value))}
-                  className="w-full accent-cyan-400 cursor-pointer"
+                  className="w-full accent-sky-200 cursor-pointer"
                 />
               </div>
 
               <button
                 type="button"
                 onClick={handleResetAppearance}
-                className="min-h-[42px] w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-950 border border-white/12 rounded-xl transition-colors cursor-pointer"
+                className="min-h-[42px] w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white/85 hover:text-white bg-white/10 hover:bg-white/18 border border-white/15 rounded-xl transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Сбросить цвета для {preset.name}</span>
@@ -487,7 +487,7 @@ export function MultiplayerLobbyOverlay({
                   value={roomId}
                   onChange={(e) => onChangeRoomId(e.target.value.toUpperCase())}
                   placeholder="OPEN-WORLD-1"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm font-mono text-white"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 border border-white/18 focus:border-sky-200 focus:outline-none text-sm font-mono text-white placeholder:text-white/45"
                 />
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {SUGGESTED_ROOMS.map((r) => (
@@ -497,8 +497,8 @@ export function MultiplayerLobbyOverlay({
                       onClick={() => onChangeRoomId(r)}
                       className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg border transition-colors cursor-pointer ${
                         roomId === r
-                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                          : 'bg-slate-950 border-white/12 text-slate-300 hover:border-white/30'
+                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
+                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/30'
                       }`}
                     >
                       {r}
@@ -509,15 +509,15 @@ export function MultiplayerLobbyOverlay({
 
               {isYandexGames ? (
                 <div
-                  className={`p-3.5 rounded-xl border space-y-1.5 text-xs leading-relaxed ${
+                  className={`p-3.5 rounded-2xl border space-y-1.5 text-xs leading-relaxed ${
                     gpConfigured
-                      ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
-                      : 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                      ? 'bg-emerald-200/15 border-emerald-100/35 text-emerald-50'
+                      : 'bg-amber-200/15 border-amber-100/35 text-amber-50'
                   }`}
                 >
                   <div
                     className={`font-bold flex items-center gap-1.5 ${
-                      gpConfigured ? 'text-emerald-300' : 'text-amber-300'
+                      gpConfigured ? 'text-emerald-200' : 'text-amber-200'
                     }`}
                   >
                     <Globe className="w-4 h-4 shrink-0" />
@@ -527,7 +527,7 @@ export function MultiplayerLobbyOverlay({
                         : 'Онлайн-комнаты ожидают подключения'}
                     </span>
                   </div>
-                  <p className="text-slate-200">
+                  <p className="text-white/85">
                     {gpConfigured
                       ? 'Живые комнаты работают через GamePush. Забеги в Кибер-Пространстве дополнительно сохраняются как асинхронные рекорды.'
                       : 'Живые комнаты скоро будут доступны. Сейчас уже работают асинхронные гонки-призраки и таблица лидеров Яндекс Игр.'}
@@ -535,7 +535,7 @@ export function MultiplayerLobbyOverlay({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300" htmlFor="radmin-ip-input">
+                  <label className="block text-xs font-semibold text-sky-100/85" htmlFor="radmin-ip-input">
                     IP-адрес друга по Radmin VPN (оставьте пустым, если хост вы)
                   </label>
                   <input
@@ -552,18 +552,18 @@ export function MultiplayerLobbyOverlay({
                       }
                     }}
                     placeholder="Например: 26.54.12.88"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-white/15 focus:border-cyan-400 focus:outline-none text-sm font-mono text-white"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 border border-white/18 focus:border-sky-200 focus:outline-none text-sm font-mono text-white placeholder:text-white/45"
                   />
                 </div>
               )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-300">Активные комнаты онлайн</span>
+                  <span className="text-xs font-semibold text-sky-100/85">Активные комнаты онлайн</span>
                   <button
                     type="button"
                     onClick={fetchRooms}
-                    className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-sky-200 hover:text-white cursor-pointer"
                   >
                     <RefreshCw className={`w-3 h-3 ${loadingRooms ? 'animate-spin' : ''}`} />
                     <span>Обновить</span>
@@ -571,7 +571,7 @@ export function MultiplayerLobbyOverlay({
                 </div>
 
                 {rooms.length === 0 ? (
-                  <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-slate-400">
+                  <div className="p-3 rounded-2xl bg-white/8 border border-white/14 text-xs text-white/75">
                     Сейчас нет активных комнат — создайте комнату, войдя в «{roomId || 'OPEN-WORLD-1'}»!
                   </div>
                 ) : (
@@ -581,19 +581,19 @@ export function MultiplayerLobbyOverlay({
                         key={rm.id}
                         type="button"
                         onClick={() => onChangeRoomId(rm.id)}
-                        className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border text-xs transition-colors cursor-pointer ${
                           roomId === rm.id
-                            ? 'bg-cyan-500/15 border-cyan-400 text-white'
-                            : 'bg-slate-950/80 border-white/10 text-slate-300 hover:border-white/25'
+                            ? 'bg-sky-200/20 border-sky-100/50 text-white'
+                            : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28'
                         }`}
                       >
                         <div className="text-left min-w-0">
                           <div className="font-mono font-bold truncate">{rm.id}</div>
                           {rm.title && (
-                            <div className="text-[10px] text-slate-400 truncate">{rm.title}</div>
+                            <div className="text-[10px] text-white/60 truncate">{rm.title}</div>
                           )}
                         </div>
-                        <span className="text-emerald-300 font-semibold tabular-nums shrink-0">
+                        <span className="text-emerald-200 font-semibold tabular-nums shrink-0">
                           {rm.players} игрок(ов)
                         </span>
                       </button>
@@ -607,13 +607,13 @@ export function MultiplayerLobbyOverlay({
 
         {/* Footer CTA */}
         <div
-          className="p-4 sm:p-5 border-t border-white/10 bg-slate-950/60 shrink-0"
+          className="p-4 sm:p-5 border-t border-white/14 bg-white/5 shrink-0"
           style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))' }}
         >
           <button
             type="button"
             onClick={onLaunchMultiplayer}
-            className="min-h-[48px] w-full flex items-center justify-center gap-2.5 px-5 py-3 text-sm font-bold text-slate-950 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 border border-cyan-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_24px_rgba(6,182,212,0.36)] rounded-xl active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
+            className="min-h-[48px] w-full flex items-center justify-center gap-2.5 px-5 py-3 text-sm font-bold text-slate-900 bg-white/92 hover:bg-white border border-white shadow-[0_10px_28px_rgba(186,230,253,0.34)] rounded-2xl active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
           >
             {inSession ? (
               <>

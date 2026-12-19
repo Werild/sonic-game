@@ -847,6 +847,7 @@ export default function App() {
       } else {
         engineRef.current?.applyShopUpgrades(upgradesRef.current);
       }
+      engineRef.current?.refillBoostAndHp();
       setScreen('playing');
     }
   };
@@ -932,12 +933,12 @@ export default function App() {
       <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
 
       {contextLost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6 text-center">
-          <div className="max-w-md space-y-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/42 backdrop-blur-md p-6 text-center">
+          <div className="max-w-md rounded-3xl bg-slate-900/38 backdrop-blur-2xl border border-white/22 p-6 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)]">
             <h2 className="font-display text-xl font-bold text-white">
               {lang === 'en' ? 'Restoring WebGL' : 'Восстановление WebGL'}
             </h2>
-            <p className="text-sm text-slate-300">
+            <p className="text-sm text-sky-100/85">
               {lang === 'en'
                 ? 'The graphics context was paused by the browser. Please reload the page.'
                 : 'Графический контекст был приостановлен браузером. Пожалуйста, обновите страницу.'}
@@ -1092,18 +1093,18 @@ export default function App() {
       />
 
       {screen === 'paused' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 sm:p-6">
-          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-slate-900 border border-white/15 rounded-2xl p-5 sm:p-6 space-y-4 sm:space-y-5">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/38 backdrop-blur-md p-4 sm:p-6">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-slate-900/38 backdrop-blur-2xl border border-white/22 rounded-3xl p-5 sm:p-6 space-y-4 sm:space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)]">
             <div>
               <h2 className="font-display text-2xl font-bold text-white">Пауза</h2>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-sky-100/75 mt-1">
                 {hud.chapterTitle} · {hud.biomeName}
               </p>
             </div>
 
             <div className="space-y-2">
-              <div className="text-xs font-medium text-slate-400">Графика 4K RTX</div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="text-xs font-medium text-sky-100/75">Графика 4K RTX</div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-white/8 border border-white/15 rounded-2xl">
                 {(
                   [
                     { id: 'ultra4k', label: '4K RTX' },
@@ -1115,10 +1116,10 @@ export default function App() {
                     key={q.id}
                     type="button"
                     onClick={() => handleChangeQuality(q.id)}
-                    className={`min-h-[44px] py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                    className={`min-h-[40px] py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
                       quality === q.id
-                        ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950 border-cyan-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_4px_14px_rgba(6,182,212,0.3)]'
-                        : 'bg-gradient-to-b from-slate-800 to-slate-900 text-slate-300 border-white/12 hover:text-white hover:border-cyan-400/40'
+                        ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                        : 'text-white/80 hover:text-white hover:bg-white/10'
                     }`}
                   >
                     {q.label}
@@ -1134,8 +1135,8 @@ export default function App() {
                 onClick={() => setTouchMode((v) => !v)}
                 className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                   touchMode
-                    ? 'bg-cyan-400/20 text-cyan-200 border-cyan-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]'
-                    : 'bg-gradient-to-b from-slate-800 to-slate-900 text-slate-300 border-white/12 hover:text-white'
+                    ? 'bg-sky-200/24 text-sky-50 border-sky-100/45'
+                    : 'bg-white/10 text-white/85 border-white/15 hover:bg-white/16 hover:text-white'
                 }`}
               >
                 <Gamepad2 className="w-4 h-4" />
@@ -1145,7 +1146,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleMute}
-                className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-slate-200 border-white/12 transition-all cursor-pointer"
+                className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border bg-white/10 hover:bg-white/16 text-white/90 border-white/15 transition-all cursor-pointer"
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 <span>{muted ? 'Звук: Выкл' : 'Звук: Вкл'}</span>
@@ -1155,12 +1156,12 @@ export default function App() {
             {/* Weather Selector on Current Island / City */}
             {!hud.cyberStage && (
               <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-400">
+                <div className="text-xs font-medium text-sky-100/75">
                   {engineRef.current?.currentWorldZone === 'ares_city'
                     ? 'Погода в Городе Арес'
                     : 'Погода на острове Кронос'}
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5 p-1 bg-white/8 border border-white/15 rounded-2xl">
                   {(
                     [
                       { id: 'clear', label: 'Закат' },
@@ -1173,10 +1174,10 @@ export default function App() {
                       key={w.id}
                       type="button"
                       onClick={() => engineRef.current?.setWeather(w.id as WeatherType, true)}
-                      className={`min-h-[40px] py-1.5 text-[11px] font-semibold rounded-xl border transition-all cursor-pointer ${
+                      className={`min-h-[38px] py-1.5 text-[11px] font-semibold rounded-xl transition-all cursor-pointer ${
                         hud.weather === w.id
-                          ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950 border-cyan-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]'
-                          : 'bg-gradient-to-b from-slate-800 to-slate-900 text-slate-300 border-white/12 hover:text-white'
+                          ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                          : 'text-white/80 hover:text-white hover:bg-white/10'
                       }`}
                     >
                       {w.label}
@@ -1193,7 +1194,7 @@ export default function App() {
                   <Zap className="w-3.5 h-3.5" />
                   <span>Классические уровни (3D и 2D проекции)</span>
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 gap-1.5 max-h-36 overflow-y-auto pr-1">
                   {CYBER_STAGES.map((st) => {
                     const rec = cyberRecords[st.id];
                     return (
@@ -1207,7 +1208,7 @@ export default function App() {
                           setScreen('playing');
                           engineRef.current?.setPaused(false, false);
                         }}
-                        className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/12 hover:border-cyan-400/50 text-left transition-all cursor-pointer"
+                        className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/8 hover:bg-white/16 border border-white/14 hover:border-sky-100/40 text-left transition-all cursor-pointer"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-bold text-cyan-200 shrink-0">
@@ -1248,7 +1249,7 @@ export default function App() {
                   setScreen('playing');
                   engineRef.current?.setPaused(false, false);
                 }}
-                className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 text-slate-950 font-bold text-sm rounded-xl border border-cyan-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(6,182,212,0.35)] active:scale-[0.98] transition-all cursor-pointer"
+                className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-white/92 hover:bg-white text-slate-900 font-bold text-sm rounded-2xl border border-white shadow-[0_10px_24px_rgba(186,230,253,0.3)] active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>{lang === 'en' ? 'Resume Game' : 'Продолжить игру'}</span>
@@ -1258,34 +1259,34 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleOpenLeaderboard}
-                  className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-amber-200 font-semibold text-xs rounded-xl border border-amber-400/35 cursor-pointer"
+                  className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/18 text-amber-100 font-semibold text-xs rounded-xl border border-amber-100/25 cursor-pointer transition-colors"
                 >
-                  <Trophy className="w-4 h-4 text-amber-300" />
+                  <Trophy className="w-4 h-4 text-amber-200" />
                   <span>{lang === 'en' ? 'Leaders' : 'Лидеры'}</span>
                 </button>
                 {canReview ? (
                   <button
                     type="button"
                     onClick={handleRequestReview}
-                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-cyan-200 font-semibold text-xs rounded-xl border border-cyan-400/35 cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/18 text-sky-100 font-semibold text-xs rounded-xl border border-sky-100/25 cursor-pointer transition-colors"
                   >
-                    <Star className="w-4 h-4 text-cyan-300" />
+                    <Star className="w-4 h-4 text-sky-200" />
                     <span>{lang === 'en' ? 'Rate game' : 'Оценить'}</span>
                   </button>
                 ) : canShortcut ? (
                   <button
                     type="button"
                     onClick={handleAddShortcut}
-                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-emerald-200 font-semibold text-xs rounded-xl border border-emerald-400/35 cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/18 text-emerald-100 font-semibold text-xs rounded-xl border border-emerald-100/25 cursor-pointer transition-colors"
                   >
-                    <BookmarkPlus className="w-4 h-4 text-emerald-300" />
+                    <BookmarkPlus className="w-4 h-4 text-emerald-200" />
                     <span>{lang === 'en' ? 'Shortcut +25' : 'Ярлык +25'}</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={handleToggleMute}
-                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-slate-200 font-semibold text-xs rounded-xl border border-white/12 cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/18 text-white/90 font-semibold text-xs rounded-xl border border-white/15 cursor-pointer transition-colors"
                   >
                     {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                     <span>{muted ? (lang === 'en' ? 'Muted' : 'Без звука') : lang === 'en' ? 'Sound' : 'Звук'}</span>
@@ -1328,7 +1329,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleOpenMultiplayerLobby(true)}
-                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-emerald-200/18 hover:bg-emerald-200/28 text-emerald-50 font-semibold text-sm rounded-xl border border-emerald-100/35 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <Palette className="w-4 h-4" />
                     <span>Сменить героя и внешность</span>
@@ -1340,7 +1341,7 @@ export default function App() {
                       setScreen('title');
                       engineRef.current?.setPaused(true, true);
                     }}
-                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-rose-950/60 text-rose-200 font-semibold text-sm rounded-xl border border-rose-400/30 active:scale-[0.98] transition-all cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-rose-200/16 hover:bg-rose-200/26 text-rose-50 font-semibold text-sm rounded-xl border border-rose-100/30 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Выйти из мультиплеера</span>
@@ -1357,7 +1358,7 @@ export default function App() {
                       setScreen('cutscene');
                       engineRef.current?.jumpToAresCityCutscene();
                     }}
-                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-emerald-400/25 to-teal-600/25 hover:from-emerald-400/35 hover:to-teal-500/35 text-emerald-200 font-semibold text-sm rounded-xl border border-emerald-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-emerald-200/18 hover:bg-emerald-200/28 text-emerald-50 font-semibold text-sm rounded-xl border border-emerald-100/35 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <Plane className="w-4 h-4" />
                     <span>Акт II: Полёт в Город Арес (4K + Кат-сцена)</span>
@@ -1371,7 +1372,7 @@ export default function App() {
                         setScreen('playing');
                         engineRef.current?.setPaused(false, false);
                       }}
-                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-white/12 hover:bg-white/20 text-white font-semibold text-sm rounded-xl border border-white/18 active:scale-[0.98] transition-all cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4" />
                       <span>
@@ -1388,7 +1389,7 @@ export default function App() {
                         setScreen('playing');
                         engineRef.current?.setPaused(false, false);
                       }}
-                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                      className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-white/12 hover:bg-white/20 text-white font-semibold text-sm rounded-xl border border-white/18 active:scale-[0.98] transition-all cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4" />
                       <span>Вернуться на старт</span>
@@ -1401,7 +1402,7 @@ export default function App() {
                       setScreen('title');
                       engineRef.current?.setPaused(true, true);
                     }}
-                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-white/10 hover:bg-white/18 text-white/90 font-semibold text-sm rounded-xl border border-white/15 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <Home className="w-4 h-4" />
                     <span>Главное меню</span>
@@ -1415,10 +1416,10 @@ export default function App() {
 
       {/* Cyber Space Stage Clear Results Modal */}
       {cyberClearResult && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-4 sm:p-6">
-          <div className="w-full max-w-md bg-slate-900 border border-cyan-400/45 rounded-2xl p-6 space-y-5 text-center shadow-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/38 backdrop-blur-md p-4 sm:p-6">
+          <div className="w-full max-w-md bg-slate-900/38 backdrop-blur-2xl border border-white/22 rounded-3xl p-6 space-y-5 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)]">
             <div className="space-y-1">
-              <div className="text-xs font-bold text-cyan-300 tracking-wider uppercase">
+              <div className="text-xs font-bold text-sky-200 tracking-wider uppercase">
                 КИБЕР-ПРОСТРАНСТВО {cyberClearResult.code} ПРОЙДЕНО
               </div>
               <h2 className="font-display text-2xl font-bold text-white">
@@ -1474,8 +1475,8 @@ export default function App() {
             </div>
 
             {hud.multiplayer.active && hud.cyberRace.participants.length > 0 && (
-              <div className="rounded-xl bg-slate-950/90 border border-amber-400/35 p-3 text-left space-y-1.5">
-                <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+              <div className="rounded-2xl bg-amber-200/12 border border-amber-100/25 p-3 text-left space-y-1.5">
+                <div className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5" />
                   <span>Зачёт Кибер-Гонки ({hud.cyberRace.stageCode})</span>
                 </div>
@@ -1484,10 +1485,10 @@ export default function App() {
                     .sort((a, b) => (a.finishedTime ?? 99999) - (b.finishedTime ?? 99999))
                     .map((p, idx) => (
                       <div key={p.id} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-100 truncate">
+                        <span className="text-white truncate">
                           {idx + 1}. {p.name}
                         </span>
-                        <span className="font-mono font-bold text-cyan-300 tabular-nums shrink-0">
+                        <span className="font-mono font-bold text-sky-200 tabular-nums shrink-0">
                           {p.finishedTime !== null ? `${p.finishedTime.toFixed(2)}с` : 'В пути...'}
                         </span>
                       </div>
@@ -1497,7 +1498,7 @@ export default function App() {
             )}
 
             {ghostBoard.length > 0 && (
-              <div className="rounded-xl bg-slate-950/90 border border-emerald-400/35 p-3 text-left space-y-1.5">
+              <div className="rounded-2xl bg-emerald-200/12 border border-emerald-100/25 p-3 text-left space-y-1.5">
                 <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
                   <Trophy className="w-3.5 h-3.5" />
                   <span>Забеги соперников (Призраки · {cyberClearResult.code})</span>
@@ -1570,7 +1571,7 @@ export default function App() {
                       proceed
                     );
                   }}
-                  className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-gradient-to-b from-cyan-300 to-cyan-500 hover:from-cyan-200 hover:to-cyan-400 text-slate-950 font-bold text-sm rounded-xl border border-cyan-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(6,182,212,0.35)] active:scale-[0.98] transition-all cursor-pointer"
+                  className="min-h-[48px] flex items-center justify-center gap-2 w-full py-3 bg-white/92 hover:bg-white text-slate-900 font-bold text-sm rounded-2xl border border-white shadow-[0_10px_24px_rgba(186,230,253,0.3)] active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <span>Следующий уровень</span>
                   <ArrowRight className="w-4 h-4" />
@@ -1594,7 +1595,7 @@ export default function App() {
                     proceed
                   );
                 }}
-                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 active:scale-[0.98] transition-all cursor-pointer"
+                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-white/12 hover:bg-white/20 text-white font-semibold text-sm rounded-xl border border-white/18 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Улучшить время</span>
@@ -1617,7 +1618,7 @@ export default function App() {
                     proceed
                   );
                 }}
-                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold text-sm rounded-xl border border-white/12 active:scale-[0.98] transition-all cursor-pointer"
+                className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-white/8 hover:bg-white/15 text-white/85 font-semibold text-sm rounded-xl border border-white/14 active:scale-[0.98] transition-all cursor-pointer"
               >
                 <Home className="w-4 h-4" />
                 <span>
@@ -1632,37 +1633,37 @@ export default function App() {
       )}
 
       {screen === 'victory' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-4 sm:p-6">
-          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-slate-900 border border-amber-400/40 rounded-2xl p-6 sm:p-8 text-center space-y-5">
-            <div className="mx-auto w-14 h-14 rounded-full bg-amber-400/15 border border-amber-400/40 flex items-center justify-center">
-              <Trophy className="w-7 h-7 text-amber-300" />
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/38 backdrop-blur-md p-4 sm:p-6">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-slate-900/38 backdrop-blur-2xl border border-white/22 rounded-3xl p-6 sm:p-8 text-center space-y-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)]">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-200/20 border border-amber-100/35 flex items-center justify-center">
+              <Trophy className="w-7 h-7 text-amber-200" />
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
               {engineRef.current?.currentWorldZone === 'ares_city'
                 ? 'Город Арес освобождён!'
                 : 'Остров Кронос спасён!'}
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <p className="text-sm text-sky-50/85 leading-relaxed">
               {engineRef.current?.currentWorldZone === 'ares_city'
                 ? 'Ты сокрушил крылатого Титана «Виверн», исследовал 4K-небоскрёбы и густые джунгли и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме над мегаполисом открыт.'
                 : 'Ты сокрушил Колосса «Гиганто», раскрыл тайны Древних и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме по всему острову Кронос открыт.'}
             </p>
-            <div className="flex justify-center gap-6 py-3 border-y border-white/10 text-sm">
+            <div className="flex justify-center gap-6 py-3 border-y border-white/14 text-sm">
               <div>
-                <div className="text-xs text-slate-400">Счёт</div>
-                <div className="font-display text-xl font-bold text-cyan-300 tabular-nums">
+                <div className="text-xs text-white/65">Счёт</div>
+                <div className="font-display text-xl font-bold text-sky-200 tabular-nums">
                   {hud.score}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-400">Токены Памяти</div>
-                <div className="font-display text-xl font-bold text-pink-300 tabular-nums">
+                <div className="text-xs text-white/65">Токены Памяти</div>
+                <div className="font-display text-xl font-bold text-pink-200 tabular-nums">
                   {hud.memoryTokens}/{hud.totalTokens}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-400">Кольца</div>
-                <div className="font-display text-xl font-bold text-amber-300 tabular-nums">
+                <div className="text-xs text-white/65">Кольца</div>
+                <div className="font-display text-xl font-bold text-amber-200 tabular-nums">
                   {hud.rings}
                 </div>
               </div>
@@ -1675,7 +1676,7 @@ export default function App() {
                   setScreen('playing');
                   engineRef.current?.setPaused(false);
                 }}
-                className="min-h-[48px] px-5 py-3 bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-bold text-sm rounded-xl border border-amber-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_22px_rgba(245,158,11,0.35)] active:scale-[0.98] transition-all cursor-pointer"
+                className="min-h-[48px] px-5 py-3 bg-white/92 hover:bg-white text-slate-900 font-bold text-sm rounded-2xl border border-white shadow-[0_10px_24px_rgba(253,230,138,0.3)] active:scale-[0.98] transition-all cursor-pointer"
               >
                 {lang === 'en' ? 'Free Flight (Super Form)' : 'Свободный полёт (Супер-Форма)'}
               </button>
@@ -1683,7 +1684,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleRequestReview}
-                  className="min-h-[48px] px-5 py-3 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-semibold text-sm rounded-xl border border-cyan-400/50 flex items-center gap-2 cursor-pointer"
+                  className="min-h-[48px] px-5 py-3 bg-sky-200/20 hover:bg-sky-200/30 text-sky-50 font-semibold text-sm rounded-2xl border border-sky-100/35 flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <Star className="w-4 h-4" />
                   <span>{lang === 'en' ? 'Rate game' : 'Оценить игру'}</span>
@@ -1692,15 +1693,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleOpenLeaderboard}
-                className="min-h-[48px] px-5 py-3 bg-slate-800 hover:bg-slate-700 text-amber-200 font-semibold text-sm rounded-xl border border-amber-400/40 flex items-center gap-2 cursor-pointer"
+                className="min-h-[48px] px-5 py-3 bg-amber-200/20 hover:bg-amber-200/30 text-amber-50 font-semibold text-sm rounded-2xl border border-amber-100/35 flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <Trophy className="w-4 h-4 text-amber-300" />
+                <Trophy className="w-4 h-4 text-amber-200" />
                 <span>{lang === 'en' ? 'Leaderboard' : 'Таблица лидеров'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setScreen('title')}
-                className="min-h-[48px] px-5 py-3 bg-gradient-to-b from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 text-white font-semibold text-sm rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.98] transition-all cursor-pointer"
+                className="min-h-[48px] px-5 py-3 bg-white/10 hover:bg-white/18 text-white font-semibold text-sm rounded-2xl border border-white/16 active:scale-[0.98] transition-all cursor-pointer"
               >
                 {lang === 'en' ? 'Main Menu' : 'В главное меню'}
               </button>

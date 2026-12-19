@@ -156,17 +156,17 @@ export function MobileControls({
           onTouchMove={handleJoyMove}
           onTouchEnd={handleJoyEnd}
           onTouchCancel={handleJoyEnd}
-          className="relative w-32 h-32 rounded-full bg-gradient-to-b from-slate-900/90 to-slate-950/95 border border-cyan-400/35 shadow-[inset_0_2px_10px_rgba(0,0,0,0.85),0_8px_24px_rgba(0,0,0,0.6)] flex items-center justify-center touch-none-canvas"
+          className="relative w-32 h-32 rounded-full bg-slate-900/24 backdrop-blur-md border border-white/24 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(8,22,44,0.28)] flex items-center justify-center touch-none-canvas"
         >
           {/* Inner precision ring & cardinal guides */}
-          <div className="absolute w-18 h-18 rounded-full border border-cyan-400/20 pointer-events-none" />
-          <div className="absolute top-2 w-1.5 h-1.5 rounded-full bg-cyan-400/45 pointer-events-none" />
-          <div className="absolute bottom-2 w-1.5 h-1.5 rounded-full bg-cyan-400/45 pointer-events-none" />
-          <div className="absolute left-2 w-1.5 h-1.5 rounded-full bg-cyan-400/45 pointer-events-none" />
-          <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-cyan-400/45 pointer-events-none" />
-          {/* Ergonomic Luminous Thumb Knob */}
+          <div className="absolute w-18 h-18 rounded-full border border-white/18 pointer-events-none" />
+          <div className="absolute top-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
+          <div className="absolute bottom-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
+          <div className="absolute left-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
+          <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
+          {/* Ergonomic Airy Thumb Knob */}
           <div
-            className="w-13 h-13 rounded-full bg-gradient-to-b from-cyan-300 via-cyan-400 to-sky-500 border-2 border-white/90 shadow-[inset_0_2px_3px_rgba(255,255,255,0.7),0_4px_16px_rgba(34,211,238,0.55)] pointer-events-none"
+            className="w-13 h-13 rounded-full bg-white/88 border-2 border-white shadow-[0_6px_18px_rgba(186,230,253,0.45)] pointer-events-none"
             style={{
               transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
             }}
@@ -184,7 +184,7 @@ export function MobileControls({
           <button
             type="button"
             {...bindActionTouch('interact')}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 font-bold text-xs border border-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_6px_18px_rgba(245,158,11,0.4)] active:scale-95 transition-transform"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-200/88 text-slate-900 font-bold text-xs border border-amber-100 shadow-[0_6px_18px_rgba(251,191,36,0.32)] active:scale-95 transition-transform"
           >
             {hud.interactPrompt.replace('[G] ', '')}
           </button>
@@ -194,24 +194,24 @@ export function MobileControls({
           <button
             type="button"
             {...bindActionTouch('super')}
-            className="min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 border border-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_6px_18px_rgba(245,158,11,0.45)] active:scale-95 transition-transform"
+            className="min-h-[46px] px-4 py-2 rounded-xl bg-amber-200/90 text-slate-900 font-bold text-xs flex items-center gap-1.5 border border-amber-100 shadow-[0_6px_18px_rgba(251,191,36,0.36)] active:scale-95 transition-transform"
           >
             <Sparkles className="w-4 h-4" />
             <span>Супер-Форма</span>
           </button>
         )}
 
-        {/* Arc Layout of Core Cyber-Medallion Action Buttons (>= 48px hitboxes) */}
+        {/* Arc Layout of Core Airy Sky-Glass Action Medallions (>= 48px hitboxes) */}
         <div className="relative w-56 h-48">
           {/* Cyloop (Top-Center-Right) */}
           <button
             type="button"
             {...bindActionTouch('cyloop')}
             aria-label="Циклоп"
-            className={`absolute top-0 right-16 w-13 h-13 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute top-0 right-16 w-13 h-13 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
               activeBtns.cyloop
-                ? 'bg-gradient-to-b from-cyan-300 to-cyan-500 text-slate-950 border-white scale-90 shadow-[0_0_20px_rgba(34,211,238,0.75)]'
-                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-cyan-300 border-cyan-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_16px_rgba(0,0,0,0.6)]'
+                ? 'bg-sky-200/85 text-slate-900 border-white scale-90 shadow-[0_0_20px_rgba(186,230,253,0.65)]'
+                : 'bg-slate-900/26 text-sky-100 border-sky-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
             }`}
           >
             <Disc className="w-4 h-4" />
@@ -223,12 +223,12 @@ export function MobileControls({
             type="button"
             {...bindActionTouch('attack')}
             aria-label="Атака"
-            className={`absolute top-9 left-2 w-14 h-14 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute top-9 left-2 w-14 h-14 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
               hud.hasHomingTarget
-                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-white shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_0_20px_rgba(251,191,36,0.75)] scale-105'
+                ? 'bg-amber-200/90 text-slate-900 border-white shadow-[0_0_20px_rgba(253,230,138,0.65)] scale-105'
                 : activeBtns.attack
-                ? 'bg-gradient-to-b from-rose-400 to-rose-600 text-white border-white scale-90'
-                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-rose-300 border-rose-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_16px_rgba(0,0,0,0.6)]'
+                ? 'bg-rose-200/85 text-slate-900 border-white scale-90'
+                : 'bg-slate-900/26 text-rose-100 border-rose-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
             }`}
           >
             <Crosshair className="w-4 h-4" />
@@ -240,14 +240,14 @@ export function MobileControls({
             type="button"
             {...bindActionTouch('ability')}
             aria-label={hud.abilityLabel}
-            className={`absolute bottom-2 left-2 w-13 h-13 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-2 left-2 w-13 h-13 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
               hud.parryActive || hud.abilityActive
-                ? 'bg-gradient-to-b from-rose-400 to-rose-600 text-white border-white scale-95 shadow-[0_0_22px_rgba(244,63,94,0.8)]'
+                ? 'bg-rose-200/85 text-slate-900 border-white scale-95 shadow-[0_0_22px_rgba(254,205,211,0.7)]'
                 : hud.abilityCooldown > 0.05
-                ? 'bg-slate-900/90 text-slate-400 border-white/20 opacity-80'
+                ? 'bg-slate-900/20 text-white/55 border-white/18 opacity-80'
                 : activeBtns.ability
-                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-white scale-90'
-                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-amber-200 border-amber-400/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_16px_rgba(0,0,0,0.6)]'
+                ? 'bg-amber-200/85 text-slate-900 border-white scale-90'
+                : 'bg-slate-900/26 text-amber-100 border-amber-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
             }`}
           >
             <Shield className="w-4 h-4" />
@@ -262,7 +262,7 @@ export function MobileControls({
               type="button"
               {...bindActionTouch('stomp')}
               aria-label="Пике вниз"
-              className="absolute top-0 right-0 w-12 h-12 rounded-full border bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-slate-200 border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_6px_14px_rgba(0,0,0,0.6)] flex flex-col items-center justify-center active:scale-90 transition-transform"
+              className="absolute top-0 right-0 w-12 h-12 rounded-full backdrop-blur-md border bg-slate-900/26 text-white/90 border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_16px_rgba(8,22,44,0.28)] flex flex-col items-center justify-center active:scale-90 transition-transform"
             >
               <ArrowDown className="w-4 h-4" />
               <span className="text-[8px] font-bold tracking-wider">ПИКЕ</span>
@@ -274,10 +274,10 @@ export function MobileControls({
             type="button"
             {...bindActionTouch('boost')}
             aria-label="Рывок"
-            className={`absolute bottom-1 right-18 w-15 h-15 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-1 right-18 w-15 h-15 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
               activeBtns.boost || hud.isBoosting
-                ? 'bg-gradient-to-b from-cyan-300 to-sky-500 text-slate-950 border-white scale-90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_0_22px_rgba(34,211,238,0.8)]'
-                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-cyan-300 border-cyan-400/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_18px_rgba(0,0,0,0.65)]'
+                ? 'bg-sky-200/90 text-slate-900 border-white scale-90 shadow-[0_0_22px_rgba(186,230,253,0.75)]'
+                : 'bg-slate-900/26 text-sky-100 border-sky-100/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_20px_rgba(8,22,44,0.3)]'
             }`}
           >
             <Zap className="w-5 h-5" />
@@ -289,10 +289,10 @@ export function MobileControls({
             type="button"
             {...bindActionTouch('jump')}
             aria-label="Прыжок"
-            className={`absolute bottom-0 right-0 w-16 h-16 rounded-full border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-0 right-0 w-16 h-16 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
               activeBtns.jump
-                ? 'bg-gradient-to-b from-emerald-300 to-emerald-500 text-slate-950 border-white scale-90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_0_22px_rgba(52,211,153,0.75)]'
-                : 'bg-gradient-to-b from-slate-800/95 to-slate-950/95 text-emerald-300 border-emerald-400/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_20px_rgba(0,0,0,0.65)]'
+                ? 'bg-emerald-200/90 text-slate-900 border-white scale-90 shadow-[0_0_22px_rgba(167,243,208,0.75)]'
+                : 'bg-slate-900/26 text-emerald-100 border-emerald-100/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_22px_rgba(8,22,44,0.3)]'
             }`}
           >
             <ArrowUp className="w-5 h-5" />

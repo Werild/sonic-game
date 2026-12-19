@@ -230,24 +230,24 @@ export function WorldMapModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-3 sm:p-4">
-      <div className="relative w-full max-w-5xl h-[90dvh] max-h-[840px] bg-slate-900/90 border border-sky-200/25 rounded-2xl shadow-2xl flex flex-col overflow-hidden select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 backdrop-blur-md p-3 sm:p-4">
+      <div className="relative w-full max-w-5xl h-[90dvh] max-h-[840px] bg-slate-900/38 backdrop-blur-2xl border border-white/22 rounded-3xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_28px_72px_rgba(8,22,44,0.45)] flex flex-col overflow-hidden select-none">
         {/* Header Bar */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3 bg-slate-950/75 border-b border-white/12 gap-3">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 bg-white/6 border-b border-white/14 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Compass className="w-5 h-5 text-sky-300 shrink-0" />
+            <Compass className="w-5 h-5 text-sky-200 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-wide truncate">
                 Спутниковая карта · {biomeName}
               </h2>
-              <p className="text-[11px] text-slate-300/75 truncate">
+              <p className="text-[11px] text-sky-100/75 truncate">
                 Реальный рельеф островов, берегов, руин и дорог · перетаскивай или нажми для телепорта
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:flex items-center gap-1 bg-slate-900/80 p-1 rounded-xl border border-white/12 text-xs">
+            <div className="hidden sm:flex items-center gap-1 bg-white/10 p-1 rounded-xl border border-white/15 text-xs">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(4.2, z * 1.3))}
@@ -402,8 +402,8 @@ export function WorldMapModal({
           </svg>
 
           {/* Top-Left Live Coordinates */}
-          <div className="pointer-events-none absolute top-3 left-3 z-10 px-3 py-2 rounded-xl bg-slate-950/55 backdrop-blur-md border border-white/15 text-xs text-slate-100 space-y-0.5">
-            <div className="font-semibold text-sky-200">
+          <div className="pointer-events-none absolute top-3 left-3 z-10 px-3 py-2 rounded-xl bg-slate-900/32 backdrop-blur-md border border-white/18 text-xs text-white space-y-0.5">
+            <div className="font-semibold text-sky-100">
               Вы: X {Math.round(playerPos.x)} · Y {Math.round(playerPos.y)}м · Z {Math.round(playerPos.z)}
             </div>
             {hoverWorld && (
@@ -414,7 +414,7 @@ export function WorldMapModal({
           </div>
 
           {/* Top-Right Scale Bar */}
-          <div className="pointer-events-none absolute top-3 right-3 z-10 px-2.5 py-1.5 rounded-xl bg-slate-950/55 backdrop-blur-md border border-white/15 flex flex-col items-center gap-1">
+          <div className="pointer-events-none absolute top-3 right-3 z-10 px-2.5 py-1.5 rounded-xl bg-slate-900/32 backdrop-blur-md border border-white/18 flex flex-col items-center gap-1">
             <span className="text-[10px] font-mono text-white/90 leading-none">
               {scaleMeters >= 1000 ? `${scaleMeters / 1000} км` : `${scaleMeters} м`}
             </span>
@@ -426,7 +426,7 @@ export function WorldMapModal({
 
           {/* Bottom Quick-Teleport Bar */}
           <div
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-slate-950/55 backdrop-blur-md border border-white/15 shadow-xl"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-slate-900/36 backdrop-blur-lg border border-white/20 shadow-xl"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="text-[11px] font-medium text-white/70 px-1.5">Телепорт:</span>
