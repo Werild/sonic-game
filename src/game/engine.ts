@@ -1306,13 +1306,21 @@ export class StarfallGameEngine {
     rp.isBoosting = st.isBoosting;
     rp.isSuperForm = st.isSuperForm;
     rp.abilityActive = Boolean(st.abilityActive);
-    rp.abilityKind = st.abilityKind || '';
-    if (st.abilityKind === 'punch_r' || st.abilityKind === 'punch_l' || st.abilityKind === 'kick') {
-      if (rp.meleeSwingKind !== st.abilityKind || rp.meleeSwingTimer <= 0.08) {
-        rp.meleeSwingKind = st.abilityKind;
-        rp.meleeSwingTimer = this.meleeAnimDuration;
-      }
+    const previousAbilityKind = rp.abilityKind;
+    const nextAbilityKind = st.abilityKind || '';
+    const isMeleeAttack =
+      nextAbilityKind === 'punch_r' ||
+      nextAbilityKind === 'punch_l' ||
+      nextAbilityKind === 'kick';
+
+    // Player State is a continuous snapshot stream: the same attack can be present
+    // in several consecutive snapshots. Trigger the animation only on the transition
+    // into a new melee action, never because the previous visual timer is nearly done.
+    if (st.abilityActive && isMeleeAttack && nextAbilityKind !== previousAbilityKind) {
+      rp.meleeSwingKind = nextAbilityKind;
+      rp.meleeSwingTimer = this.meleeAnimDuration;
     }
+    rp.abilityKind = nextAbilityKind;
     rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
     rp.inSkyArena = Boolean(st.inSkyArena);
 
