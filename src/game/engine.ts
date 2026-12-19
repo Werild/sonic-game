@@ -492,7 +492,7 @@ export class StarfallGameEngine {
   private skyBrawlLastKoUntil = 0;
   private skyBrawlHitCooldown = 0;
   private meleeAnimTimer = 0;
-  private meleeAnimDuration = 0.48;
+  private meleeAnimDuration = 0.54;
   private meleeAnimKind: 'punch_r' | 'punch_l' | 'kick' = 'punch_r';
   private meleeComboStep = 0;
   private meleeAnimSparkFired = false;
@@ -5060,121 +5060,129 @@ export class StarfallGameEngine {
     let rShoeX = rig.rightShoe.rotation.x;
 
     if (kind === 'punch_r') {
-      // Phase 1: Wind-up/coil right shoulder back (0..0.22)
-      // Phase 2: Whip hips & punch straight through (0.18..0.38)
-      // Phase 3: Recoil / chamber back toward guard (0.42..0.78)
+      // Phase 1: Coil shoulder & hips back (0..0.22)
+      // Phase 2: Whip torso & drive right-side cross straight at target (0.18..0.40)
+      // Phase 3: Guard recovery (0.48..0.82)
       const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
-      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.38);
-      const settle = THREE.MathUtils.smoothstep(p, 0.42, 0.78);
+      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.40);
+      const settle = THREE.MathUtils.smoothstep(p, 0.48, 0.82);
 
-      bodyY = baseY - 0.08 * coil + 0.02 * settle;
-      bodyRotY = 0.48 * coil - 1.32 * snap + 0.32 * settle;
-      bodyRotX = 0.08 * coil + 0.22 * snap - 0.08 * settle;
-      bodyRotZ = -0.08 * coil + 0.2 * snap - 0.06 * settle;
+      bodyY = baseY - 0.06 * coil + 0.02 * settle;
+      bodyRotY = 0.38 * coil - 0.88 * snap + 0.24 * settle;
+      bodyRotX = 0.06 * coil + 0.18 * snap - 0.06 * settle;
+      bodyRotZ = -0.06 * coil + 0.14 * snap - 0.05 * settle;
 
-      // Eyes & head stay locked forward on target
-      headRotY = -bodyRotY * 0.88;
-      headRotX = -bodyRotX * 0.72;
-      headRotZ = -bodyRotZ * 0.68;
+      // Eyes & head stay locked straight onto opponent
+      headRotY = -bodyRotY * 0.9;
+      headRotX = -bodyRotX * 0.78;
+      headRotZ = -bodyRotZ * 0.75;
 
-      // Striking right arm: cock behind rib -> explosive forward-outward cross extension
-      rArmX = THREE.MathUtils.lerp(0.68 * coil, -1.66 + 0.22 * settle, snap);
-      rArmZ = THREE.MathUtils.lerp(0.42 * coil, 0.18, snap);
-      rArmY = THREE.MathUtils.lerp(0.2 * coil, -0.22, snap);
-      rForeX = THREE.MathUtils.lerp(-1.78 * coil, -0.06 - 0.45 * settle, snap);
+      // Striking arm (+X side): chamber behind rib -> drive straight forward through center-line (+Z)
+      rArmX = THREE.MathUtils.lerp(0.62 * coil, -1.62 + 0.22 * settle, snap);
+      rArmZ = THREE.MathUtils.lerp(0.38 * coil, 0.42 - 0.12 * settle, snap);
+      rArmY = THREE.MathUtils.lerp(0.16 * coil, -0.18, snap);
+      rForeX = THREE.MathUtils.lerp(-1.82 * coil, -0.06 - 0.46 * settle, snap);
       rForeZ = 0;
 
-      // Guard left arm: raised tight protecting chin/jaw
-      lArmX = THREE.MathUtils.lerp(-0.98 * coil, -0.84, snap);
-      lArmZ = THREE.MathUtils.lerp(0.28 * coil, 0.36, snap);
-      lArmY = 0.15 * snap;
-      lForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.04, snap);
-      lForeZ = 0.46 * snap;
+      // Opposite arm (-X side): tight high boxing guard protecting jaw
+      lArmX = THREE.MathUtils.lerp(-0.96 * coil, -0.88, snap);
+      lArmZ = THREE.MathUtils.lerp(0.26 * coil, 0.32, snap);
+      lArmY = 0.14 * snap;
+      lForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.02, snap);
+      lForeZ = 0.44 * snap;
 
-      // Athletic split-stance lunge: left knee bent forward, right leg braced behind
-      lLegX = THREE.MathUtils.lerp(-0.28 * coil, -0.52, snap);
-      lShinX = THREE.MathUtils.lerp(0.42 * coil, 0.62, snap);
-      lShoeX = -0.12 * snap;
-      rLegX = THREE.MathUtils.lerp(0.24 * coil, 0.52, snap);
-      rShinX = THREE.MathUtils.lerp(0.36 * coil, 0.18, snap);
-      rShoeX = 0.26 * snap;
+      // Grounded boxing split-stance: legs counter-yaw torso twist so shoes stay planted forward
+      lLegX = THREE.MathUtils.lerp(-0.24 * coil, -0.46, snap);
+      lLegY = -bodyRotY * 0.72;
+      lLegZ = -bodyRotZ * 0.55;
+      lShinX = THREE.MathUtils.lerp(0.36 * coil, 0.54, snap);
+      lShoeX = -0.08 * snap;
+      rLegX = THREE.MathUtils.lerp(0.20 * coil, 0.44, snap);
+      rLegY = -bodyRotY * 0.72;
+      rLegZ = -bodyRotZ * 0.55;
+      rShinX = THREE.MathUtils.lerp(0.30 * coil, 0.18, snap);
+      rShoeX = 0.22 * snap;
     } else if (kind === 'punch_l') {
-      // Sweeping Left Boxing Hook with hip whip & right jaw guard
+      // Sweeping Horizontal Hook (-X side) with crisp hip whip & jaw guard
       const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
       const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.42);
-      const settle = THREE.MathUtils.smoothstep(p, 0.44, 0.78);
+      const settle = THREE.MathUtils.smoothstep(p, 0.50, 0.84);
 
-      bodyY = baseY - 0.08 * coil + 0.02 * settle;
-      bodyRotY = -0.52 * coil + 1.38 * snap - 0.32 * settle;
-      bodyRotX = 0.06 * coil + 0.2 * snap - 0.06 * settle;
-      bodyRotZ = 0.1 * coil - 0.22 * snap + 0.07 * settle;
+      bodyY = baseY - 0.06 * coil + 0.02 * settle;
+      bodyRotY = -0.38 * coil + 0.90 * snap - 0.24 * settle;
+      bodyRotX = 0.05 * coil + 0.16 * snap - 0.05 * settle;
+      bodyRotZ = 0.08 * coil - 0.16 * snap + 0.05 * settle;
 
-      headRotY = -bodyRotY * 0.88;
-      headRotX = -bodyRotX * 0.74;
-      headRotZ = -bodyRotZ * 0.68;
+      headRotY = -bodyRotY * 0.9;
+      headRotX = -bodyRotX * 0.78;
+      headRotZ = -bodyRotZ * 0.75;
 
-      // Left arm opens wide during wind-up then whips horizontally across centerline at chin height
-      lArmX = THREE.MathUtils.lerp(-0.56 * coil, -1.48 + 0.18 * settle, snap);
-      lArmZ = THREE.MathUtils.lerp(-0.92 * coil, -0.18, snap);
-      lArmY = THREE.MathUtils.lerp(-0.24 * coil, 0.3, snap);
-      lForeX = THREE.MathUtils.lerp(-0.85 * coil, -0.22, snap);
-      lForeZ = THREE.MathUtils.lerp(0.22 * coil, 1.38, snap);
+      // Hook arm (-X side): wide coil out -> horizontal sweep across chin height in front of torso
+      lArmX = THREE.MathUtils.lerp(-0.62 * coil, -1.50 + 0.16 * settle, snap);
+      lArmZ = THREE.MathUtils.lerp(-0.84 * coil, -0.08, snap);
+      lArmY = THREE.MathUtils.lerp(-0.20 * coil, 0.24, snap);
+      lForeX = THREE.MathUtils.lerp(-0.92 * coil, -0.22, snap);
+      lForeZ = THREE.MathUtils.lerp(0.24 * coil, 1.32 - 0.22 * settle, snap);
 
-      // Right arm tucked tight in high chin guard
-      rArmX = THREE.MathUtils.lerp(-0.92 * coil, -0.84, snap);
-      rArmZ = THREE.MathUtils.lerp(-0.28 * coil, -0.36, snap);
-      rArmY = -0.15 * snap;
-      rForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.04, snap);
-      rForeZ = -0.46 * snap;
+      // Guard arm (+X side): tucked tight protecting chin
+      rArmX = THREE.MathUtils.lerp(-0.94 * coil, -0.88, snap);
+      rArmZ = THREE.MathUtils.lerp(-0.26 * coil, -0.32, snap);
+      rArmY = -0.14 * snap;
+      rForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.02, snap);
+      rForeZ = -0.44 * snap;
 
-      // Split stance mirrored
-      rLegX = THREE.MathUtils.lerp(-0.25 * coil, -0.48, snap);
-      rShinX = THREE.MathUtils.lerp(0.4 * coil, 0.58, snap);
-      rShoeX = -0.12 * snap;
-      lLegX = THREE.MathUtils.lerp(0.22 * coil, 0.46, snap);
-      lShinX = THREE.MathUtils.lerp(0.32 * coil, 0.22, snap);
-      lShoeX = 0.22 * snap;
+      // Grounded mirrored split-stance
+      rLegX = THREE.MathUtils.lerp(-0.24 * coil, -0.44, snap);
+      rLegY = -bodyRotY * 0.72;
+      rLegZ = -bodyRotZ * 0.55;
+      rShinX = THREE.MathUtils.lerp(0.36 * coil, 0.52, snap);
+      rShoeX = -0.08 * snap;
+      lLegX = THREE.MathUtils.lerp(0.20 * coil, 0.42, snap);
+      lLegY = -bodyRotY * 0.72;
+      lLegZ = -bodyRotZ * 0.55;
+      lShinX = THREE.MathUtils.lerp(0.30 * coil, 0.20, snap);
+      lShoeX = 0.20 * snap;
     } else if (kind === 'kick') {
       // High Martial-Arts Roundhouse Kick:
-      // 1) Chamber right knee high tightly (0..0.22)
-      // 2) Whip hip & snap shin out wide with strong torso counterbalance lean (0.20..0.42)
-      // 3) Re-chamber knee BEFORE lowering foot (0.46..0.72)
+      // 1) Chamber knee tightly (0..0.22)
+      // 2) Pivot hips & whip high side/roundhouse kick while standing leg stays planted vertically (0.18..0.42)
+      // 3) Clean knee re-chamber before returning foot to floor (0.52..0.78)
       const chamber = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
-      const extend = THREE.MathUtils.smoothstep(p, 0.18, 0.4);
-      const rechamber = THREE.MathUtils.smoothstep(p, 0.46, 0.72);
+      const extend = THREE.MathUtils.smoothstep(p, 0.18, 0.42);
+      const rechamber = THREE.MathUtils.smoothstep(p, 0.52, 0.78);
 
-      bodyY = baseY - 0.05 * chamber + 0.04 * extend;
-      bodyRotY = 0.36 * chamber - 1.12 * extend + 0.36 * rechamber;
-      bodyRotZ = 0.22 * chamber + 0.38 * extend - 0.22 * rechamber;
-      bodyRotX = 0.04 * chamber - 0.26 * extend + 0.12 * rechamber;
+      bodyY = baseY - 0.04 * chamber + 0.03 * extend;
+      bodyRotY = 0.30 * chamber - 0.96 * extend + 0.34 * rechamber;
+      bodyRotZ = 0.18 * chamber + 0.30 * extend - 0.18 * rechamber;
+      bodyRotX = 0.04 * chamber - 0.20 * extend + 0.10 * rechamber;
 
-      // Keep head upright and eyes locked straight forward
-      headRotY = -bodyRotY * 0.86;
-      headRotZ = -bodyRotZ * 0.82;
-      headRotX = -bodyRotX * 0.78;
+      // Upright stabilized head locked onto target
+      headRotY = -bodyRotY * 0.88;
+      headRotZ = -bodyRotZ * 0.86;
+      headRotX = -bodyRotX * 0.82;
 
-      // Right kicking leg: high knee chamber -> high wide roundhouse snap -> clean knee re-chamber
-      rLegX = THREE.MathUtils.lerp(-1.12 * chamber, -1.34 + 0.52 * rechamber, extend);
-      rLegZ = THREE.MathUtils.lerp(0.5 * chamber, 0.96 - 0.38 * rechamber, extend);
-      rLegY = THREE.MathUtils.lerp(0.12 * chamber, -0.36 + 0.18 * rechamber, extend);
-      rShinX = THREE.MathUtils.lerp(1.78 * chamber, 0.04 + 1.18 * rechamber, extend);
-      rShoeX = THREE.MathUtils.lerp(0.34 * chamber, 0.52 - 0.28 * rechamber, extend);
+      // Kicking leg (+X side): high tight chamber -> full high extension -> clean knee re-chamber
+      rLegX = THREE.MathUtils.lerp(-1.10 * chamber, -1.28 + 0.48 * rechamber, extend);
+      rLegZ = THREE.MathUtils.lerp(0.46 * chamber, 0.94 - 0.40 * rechamber, extend);
+      rLegY = THREE.MathUtils.lerp(0.10 * chamber, -0.28 + 0.16 * rechamber, extend);
+      rShinX = THREE.MathUtils.lerp(1.78 * chamber, 0.04 + 1.24 * rechamber, extend);
+      rShoeX = THREE.MathUtils.lerp(0.32 * chamber, 0.48 - 0.26 * rechamber, extend);
 
-      // Planted left support leg with subtle athletic knee flexion
-      lLegX = 0.08 * chamber;
-      lLegZ = -0.18 * extend;
-      lLegY = 0.18 * extend;
-      lShinX = 0.28;
-      lShoeX = -0.2 * extend;
+      // Planted support leg (-X side): fully compensates body tilt & twist so foot stays grounded
+      lLegX = -bodyRotX * 0.82 + 0.06 * chamber;
+      lLegZ = -bodyRotZ * 0.95;
+      lLegY = -bodyRotY * 0.72;
+      lShinX = 0.22;
+      lShoeX = -0.14 * extend;
 
-      // Guard arms counterbalance torso rotation
-      lArmX = THREE.MathUtils.lerp(-0.92 * chamber, -0.72, extend);
-      lArmZ = THREE.MathUtils.lerp(-0.22 * chamber, -0.46, extend);
-      lForeX = -1.62;
-      lForeZ = 0.36;
-      rArmX = THREE.MathUtils.lerp(-0.76 * chamber, 0.42, extend);
-      rArmZ = THREE.MathUtils.lerp(0.28 * chamber, 0.64, extend);
-      rForeX = THREE.MathUtils.lerp(-1.58 * chamber, -0.82, extend);
+      // Athletic guard & rotational counterbalance
+      lArmX = THREE.MathUtils.lerp(-0.92 * chamber, -0.78, extend);
+      lArmZ = THREE.MathUtils.lerp(-0.18 * chamber, -0.44, extend);
+      lForeX = -1.66;
+      lForeZ = 0.38;
+      rArmX = THREE.MathUtils.lerp(-0.76 * chamber, 0.38, extend);
+      rArmZ = THREE.MathUtils.lerp(0.26 * chamber, 0.62, extend);
+      rForeX = THREE.MathUtils.lerp(-1.58 * chamber, -0.84, extend);
       rForeZ = 0;
     }
 
@@ -6764,11 +6772,12 @@ export class StarfallGameEngine {
         this.meleeComboStep = (this.meleeComboStep + 1) % 3;
         this.meleeAnimTimer = this.meleeAnimDuration;
         this.meleeAnimSparkFired = false;
-        if (this.physics.grounded && this.physics.speed < 14) {
+        if (this.physics.grounded && this.physics.speed < 6.5) {
           const fwdX = Math.sin(this.physics.facingYaw);
           const fwdZ = Math.cos(this.physics.facingYaw);
-          this.physics.velocity.x += fwdX * 5.2;
-          this.physics.velocity.z += fwdZ * 5.2;
+          const nextSpeed = Math.min(6.5, this.physics.speed + 3.2);
+          this.physics.velocity.x = fwdX * nextSpeed;
+          this.physics.velocity.z = fwdZ * nextSpeed;
         }
       }
       const input: InputState = {
@@ -6902,10 +6911,12 @@ export class StarfallGameEngine {
         hp.y + 1.48,
         hp.z + Math.cos(camAng) * dist
       );
-      // Offset look target right so hero sits centered in the open left 63% showcase beside the right drawer
-      const rightX = -Math.cos(camAng) * 0.92;
-      const rightZ = Math.sin(camAng) * 0.92;
-      this.camera.lookAt(hp.x + rightX, hp.y + 1.12, hp.z + rightZ);
+      // Offset look target along camera-right on desktop so hero sits centered in the open left showcase beside the right drawer
+      const isNarrow = this.renderer.domElement.clientWidth < 768;
+      const shift = isNarrow ? 0 : 0.86;
+      const rightX = Math.cos(camAng) * shift;
+      const rightZ = -Math.sin(camAng) * shift;
+      this.camera.lookAt(hp.x + rightX, hp.y + (isNarrow ? 0.55 : 1.12), hp.z + rightZ);
     } else {
       this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, 0, Math.min(1, dt * 10));
       soundEngine.setHypersonicState(0);
@@ -6915,10 +6926,10 @@ export class StarfallGameEngine {
         const angle = 0.36 + Math.sin(this.elapsed * 0.14) * 0.12;
         const hp = this.physics.position;
         const isPortrait = this.camera.aspect < 1.0;
-        const dist = isPortrait ? 6.4 : 5.4;
+        const dist = isPortrait ? 6.8 : 5.4;
         const cx = hp.x + Math.sin(angle) * dist;
         const cz = hp.z - Math.cos(angle) * dist;
-        this.camera.position.set(cx, hp.y + (isPortrait ? 2.15 : 1.92), cz);
+        this.camera.position.set(cx, hp.y + (isPortrait ? 2.1 : 1.92), cz);
         // Orient Sonic in a confident 3/4 stance facing toward the camera
         const faceYaw = Math.atan2(cx - hp.x, cz - hp.z) - 0.36;
         this.hero.root.rotation.set(0, faceYaw, 0);
@@ -6926,7 +6937,7 @@ export class StarfallGameEngine {
         const sideShift = isPortrait ? 0.12 : 1.55;
         this.camera.lookAt(
           hp.x + Math.cos(angle) * sideShift,
-          hp.y + (isPortrait ? 0.32 : 1.18),
+          hp.y + (isPortrait ? -0.15 : 1.18),
           hp.z + Math.sin(angle) * sideShift + 0.6
         );
       } else {

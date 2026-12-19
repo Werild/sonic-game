@@ -272,6 +272,11 @@ export class MultiplayerClient {
   private gpStateRetryTimer: number | null = null;
   private gpIntentionalDisconnect = false;
   private lastErrorNotified = '';
+  private gpStateSendInFlight = false;
+  private gpStateInFlightTimer: number | null = null;
+  private gpBackoffUntil = 0;
+  private gpAdaptiveSendInterval = 140;
+  private gpConsecutiveTimeouts = 0;
 
   constructor(callbacks: MultiplayerCallbacks) {
     this.callbacks = callbacks;
@@ -577,7 +582,7 @@ export class MultiplayerClient {
     this.gpProfileAskAt.set(id, now);
     const numId = Number(id);
     const opts = Number.isFinite(numId) ? { target: numId } : undefined;
-    this.gp.multiplayer.sendMessage('profile:ask', {}, opts);
+    this.safeGpSendMessage('profile:ask', {}, opts);
   }
 
   private gpOnPlayerJoined = (payload: unknown) => {
@@ -711,7 +716,7 @@ export class MultiplayerClient {
       countdown: 3,
       participants: this.buildGpParticipants(readyIds, {}),
     };
-    this.gp.multiplayer.sendMessage('race:state', { race: this.gpRace }, { echo: true });
+    this.safeGpSendMessage('race:state', { race: this.gpRace }, { echo: true });
 
     this.gpCountdownTimer = window.setInterval(() => {
       if (!this.active || !this.gp || !this.gp.multiplayer.isConnected) {
@@ -726,7 +731,7 @@ export class MultiplayerClient {
           status: 'racing',
           countdown: 0,
         };
-        this.gp.multiplayer.sendMessage(
+        this.safeGpSendMessage(
           'race:go',
           { stageId: this.gpRace.stageId, readyIds },
           { echo: true }
@@ -737,12 +742,76 @@ export class MultiplayerClient {
           countdown: nextCountdown,
         };
       }
-      this.gp.multiplayer.sendMessage('race:state', { race: this.gpRace }, { echo: true });
+      this.safeGpSendMessage('race:state', { race: this.gpRace }, { echo: true });
     }, 1000);
+  }
+
+  private clearGpSendInFlightWatchdog(): void {
+    if (this.gpStateInFlightTimer !== null) {
+      window.clearTimeout(this.gpStateInFlightTimer);
+      this.gpStateInFlightTimer = null;
+    }
+  }
+
+  private handleGpPublishError(err: unknown): void {
+    const code = (err as { code?: number })?.code;
+    const msg = String((err as { message?: string })?.message || '');
+    const isClosed = code === 11 || msg.includes('connection closed') || msg.includes('closed');
+    const isTimeout = code === 1 || msg.includes('timeout');
+
+    if (isClosed) {
+      this.gpStatePublishingBlocked = true;
+      this.gpStateSendInFlight = false;
+      this.clearGpSendInFlightWatchdog();
+      if (this.gpStateRetryTimer !== null) {
+        window.clearTimeout(this.gpStateRetryTimer);
+        this.gpStateRetryTimer = null;
+      }
+      console.warn('[GamePush] Centrifugo connection closed; pausing state publishing.');
+      return;
+    }
+
+    if (isTimeout) {
+      this.gpConsecutiveTimeouts++;
+      const backoffMs = Math.min(3000, 750 * Math.pow(1.5, Math.min(3, this.gpConsecutiveTimeouts)));
+      this.gpBackoffUntil = Date.now() + backoffMs;
+      this.gpAdaptiveSendInterval = Math.min(320, 140 + this.gpConsecutiveTimeouts * 40);
+      console.warn(
+        `[GamePush] Centrifugo publish timeout #${this.gpConsecutiveTimeouts}. Cooling down for ${backoffMs}ms, adaptive interval ${this.gpAdaptiveSendInterval}ms.`
+      );
+      return;
+    }
+
+    console.warn('[GamePush] Centrifugo publish error:', err);
+  }
+
+  private safeGpSendMessage(
+    eventName: string,
+    data: unknown,
+    opts?: { target?: number; echo?: boolean }
+  ): void {
+    if (!this.gp || !this.gp.multiplayer.isConnected) return;
+    try {
+      const res = this.gp.multiplayer.sendMessage(eventName, data, opts) as unknown;
+      if (res && typeof (res as Promise<unknown>).catch === 'function') {
+        (res as Promise<unknown>).catch((err) => {
+          this.handleGpPublishError(err);
+        });
+      }
+    } catch (err) {
+      this.handleGpPublishError(err);
+    }
   }
 
   private sendGpState(targetId?: string): void {
     if (!this.gp || !this.gp.multiplayer.isConnected || !this.selfId || this.gpStatePublishingBlocked) return;
+    if (Date.now() < this.gpBackoffUntil) return;
+    if (this.gpStateSendInFlight) {
+      // Prior state update is still in flight in Centrifugo.
+      // Drop ephemeral intermediate updates to prevent queue bufferbloat and timeout cascades.
+      return;
+    }
+
     const s = this.latestState;
     const compact = encodeCompactGpState(s);
     this.gpLastSentAtEpoch = Date.now();
@@ -752,8 +821,46 @@ export class MultiplayerClient {
     this.gpLastSentYaw = s.yaw;
     const numTarget = targetId ? Number(targetId) : NaN;
     const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
-    // Use only compact custom messages so GamePush's internal 20Hz host STATE_DELTA loop stays idle.
-    this.gp.multiplayer.sendMessage('s', compact, opts);
+
+    this.gpStateSendInFlight = true;
+    this.clearGpSendInFlightWatchdog();
+    this.gpStateInFlightTimer = window.setTimeout(() => {
+      this.gpStateInFlightTimer = null;
+      if (this.gpStateSendInFlight) {
+        this.gpStateSendInFlight = false;
+        this.handleGpPublishError({ code: 1, message: 'timeout' });
+      }
+    }, 1600);
+
+    let res: unknown;
+    try {
+      res = this.gp.multiplayer.sendMessage('s', compact, opts) as unknown;
+    } catch (err) {
+      this.clearGpSendInFlightWatchdog();
+      this.gpStateSendInFlight = false;
+      this.handleGpPublishError(err);
+      return;
+    }
+
+    if (res && typeof (res as Promise<unknown>).then === 'function') {
+      (res as Promise<unknown>)
+        .then(() => {
+          this.clearGpSendInFlightWatchdog();
+          this.gpStateSendInFlight = false;
+          this.gpConsecutiveTimeouts = 0;
+          if (this.gpAdaptiveSendInterval > 140) {
+            this.gpAdaptiveSendInterval = Math.max(140, this.gpAdaptiveSendInterval - 10);
+          }
+        })
+        .catch((err) => {
+          this.clearGpSendInFlightWatchdog();
+          this.gpStateSendInFlight = false;
+          this.handleGpPublishError(err);
+        });
+    } else {
+      this.clearGpSendInFlightWatchdog();
+      this.gpStateSendInFlight = false;
+    }
   }
 
   private sendGpProfile(targetId?: string): void {
@@ -773,12 +880,17 @@ export class MultiplayerClient {
     this.gpLastSentYaw = s.yaw;
     const numTarget = targetId ? Number(targetId) : NaN;
     const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
-    this.gp.multiplayer.sendMessage('profile', payload, opts);
+    this.safeGpSendMessage('profile', payload, opts);
   }
 
   private gpOnConnect = () => {
     if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
     this.gpStatePublishingBlocked = false;
+    this.gpStateSendInFlight = false;
+    this.gpBackoffUntil = 0;
+    this.gpConsecutiveTimeouts = 0;
+    this.gpAdaptiveSendInterval = 140;
+    this.clearGpSendInFlightWatchdog();
     if (this.gpStateRetryTimer !== null) {
       window.clearTimeout(this.gpStateRetryTimer);
       this.gpStateRetryTimer = null;
@@ -789,31 +901,7 @@ export class MultiplayerClient {
   };
 
   private gpOnErrorSendState = (err: unknown) => {
-    const code = (err as { code?: number })?.code;
-    if (code === 11) {
-      // Transport closed: pause publishing until a fresh connect event.
-      this.gpStatePublishingBlocked = true;
-      if (this.gpStateRetryTimer !== null) {
-        window.clearTimeout(this.gpStateRetryTimer);
-        this.gpStateRetryTimer = null;
-      }
-      console.warn('[GamePush] State publishing paused: Centrifugo connection closed.');
-      return;
-    }
-    if (code === 1) {
-      this.gpStatePublishingBlocked = true;
-      if (this.gpStateRetryTimer !== null) window.clearTimeout(this.gpStateRetryTimer);
-      this.gpStateRetryTimer = window.setTimeout(() => {
-        this.gpStateRetryTimer = null;
-        if (this.active && this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-          this.gpStatePublishingBlocked = false;
-          console.info('[GamePush] Resuming state publishing after timeout cooldown.');
-        }
-      }, 1500);
-      console.warn('[GamePush] State publish timeout; cooling down for 1500ms.', this.gp?.multiplayer.networkStats);
-      return;
-    }
-    console.warn('[GamePush] error:sendState:', err, 'networkStats=', this.gp?.multiplayer.networkStats);
+    this.handleGpPublishError(err);
   };
 
   private gpOnErrorDisconnect = (err: unknown) => {
@@ -837,13 +925,18 @@ export class MultiplayerClient {
       return;
     }
     this.gpStatePublishingBlocked = false;
+    this.gpStateSendInFlight = false;
+    this.gpBackoffUntil = 0;
+    this.clearGpSendInFlightWatchdog();
     this.sendGpProfile();
   };
 
   private gpOnVisibilityChange = () => {
     if (typeof document === 'undefined') return;
     if (document.visibilityState === 'hidden') {
-      console.warn('[GamePush] Tab hidden — multiplayer may time out if left in background');
+      console.warn('[GamePush] Tab hidden — multiplayer state publishing paused');
+      this.gpStateSendInFlight = false;
+      this.clearGpSendInFlightWatchdog();
       return;
     }
     if (
@@ -852,6 +945,10 @@ export class MultiplayerClient {
       this.mode === 'gamepush' &&
       this.gp?.multiplayer.isConnected
     ) {
+      this.gpStatePublishingBlocked = false;
+      this.gpStateSendInFlight = false;
+      this.gpBackoffUntil = 0;
+      this.clearGpSendInFlightWatchdog();
       // Single profile broadcast includes the latest compact transform.
       this.sendGpProfile();
     }
@@ -1216,17 +1313,19 @@ export class MultiplayerClient {
 
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() < this.gpBackoffUntil || this.gpStateSendInFlight) return;
       const moved =
         !Number.isFinite(this.gpLastSentX) ||
         Math.abs(state.x - this.gpLastSentX) > 0.06 ||
         Math.abs(state.y - this.gpLastSentY) > 0.06 ||
         Math.abs(state.z - this.gpLastSentZ) > 0.06 ||
         Math.abs(state.yaw - this.gpLastSentYaw) > 0.03;
-      // ~7 Hz while moving balances smooth interpolation with low Centrifugo RPC load.
+      // Adaptive send interval balances low Centrifugo load with smooth remote dead-reckoning.
+      const interval = this.gpAdaptiveSendInterval;
       if (!importantChange) {
         if (!moved && now - this.lastSentAt < 3000) return;
-        if (moved && now - this.lastSentAt < 140) return;
-      } else if (now - this.lastSentAt < 100) {
+        if (moved && now - this.lastSentAt < interval) return;
+      } else if (now - this.lastSentAt < Math.min(100, interval)) {
         return;
       }
       this.lastSentAt = now;
@@ -1273,7 +1372,7 @@ export class MultiplayerClient {
     const trimmed = text.trim();
     if (!trimmed) return;
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage(
+      this.safeGpSendMessage(
         'chat',
         {
           text: trimmed.slice(0, 120),
@@ -1289,7 +1388,7 @@ export class MultiplayerClient {
 
   public proposeCyberRace(stageId: string, stageCode: string, stageTitle: string): void {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage(
+      this.safeGpSendMessage(
         'race:propose',
         { stageId, stageCode, stageTitle },
         { echo: true }
@@ -1301,7 +1400,7 @@ export class MultiplayerClient {
 
   public setCyberRaceReady(ready: boolean): void {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage('race:ready', { ready }, { echo: true });
+      this.safeGpSendMessage('race:ready', { ready }, { echo: true });
       return;
     }
     this.sendJson({ type: 'race:ready', ready });
@@ -1319,7 +1418,7 @@ export class MultiplayerClient {
         }
         this.startGpRaceCountdown(readyIds);
       } else {
-        this.gp.multiplayer.sendMessage('race:start', {});
+        this.safeGpSendMessage('race:start', {});
       }
       return;
     }
@@ -1328,7 +1427,7 @@ export class MultiplayerClient {
 
   public finishCyberRace(time: number): void {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage('race:finish', { time }, { echo: true });
+      this.safeGpSendMessage('race:finish', { time }, { echo: true });
       return;
     }
     this.sendJson({ type: 'race:finish', time });
@@ -1336,7 +1435,7 @@ export class MultiplayerClient {
 
   public cancelCyberRace(): void {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage('race:cancel', {}, { echo: true });
+      this.safeGpSendMessage('race:cancel', {}, { echo: true });
       return;
     }
     this.sendJson({ type: 'race:cancel' });
@@ -1353,7 +1452,7 @@ export class MultiplayerClient {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
       const targetNum = Number(targetId);
       const opts = Number.isFinite(targetNum) ? { target: targetNum } : undefined;
-      this.gp.multiplayer.sendMessage(
+      this.safeGpSendMessage(
         'brawl:hit',
         {
           fromId: this.selfId,
@@ -1373,7 +1472,7 @@ export class MultiplayerClient {
 
   public sendBrawlKo(attackerId: string): void {
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
-      this.gp.multiplayer.sendMessage('brawl:ko', { attackerId }, { echo: true });
+      this.safeGpSendMessage('brawl:ko', { attackerId }, { echo: true });
       return;
     }
     this.sendJson({ type: 'brawl:ko', attackerId });
@@ -1382,6 +1481,9 @@ export class MultiplayerClient {
   public disconnect(notify = true): void {
     this.active = false;
     this.gpSessionToken++;
+    this.clearGpSendInFlightWatchdog();
+    this.gpStateSendInFlight = false;
+    this.gpBackoffUntil = 0;
     if (this.gpStateRetryTimer !== null) {
       window.clearTimeout(this.gpStateRetryTimer);
       this.gpStateRetryTimer = null;
