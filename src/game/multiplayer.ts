@@ -256,6 +256,9 @@ export class MultiplayerClient {
   private gpProfileAskAt = new Map<string, number>();
   private gpKeepAliveTimer: number | null = null;
   private gpLastSentAtEpoch = 0;
+  private gpLastNetworkStatsLogAt = 0;
+  private gpStateErrorCount = 0;
+  private gpRecoveryInFlight = false;
   private gpInitializerConfigured = false;
   private gpInitializerSetupInFlight = false;
   private gpBrawlKills: Record<string, number> = {};
@@ -856,7 +859,7 @@ export class MultiplayerClient {
     // The SDK batches peer updates on its own tick; the Three.js engine interpolates received snapshots.
     try {
       // Wait until the host has initialized this player's state (myState is null before that).
-      if (gp.multiplayer.myState === null) return;
+      if (!gp.multiplayer.myState) return;
       gp.multiplayer.setPlayerState(encodeCompactGpState(this.latestState));
       this.gpLastSentAtEpoch = Date.now();
     } catch (err) {
@@ -881,6 +884,7 @@ export class MultiplayerClient {
 
   private gpOnConnect = () => {
     if (!this.active || this.mode !== 'gamepush' || !this.gp) return;
+    this.gpStateErrorCount = 0;
     void this.configureGpPlayerInitializer();
     console.info(
       `[GamePush] Connect event: isConnected=${this.gp.multiplayer.isConnected}, isHost=${this.gp.multiplayer.isHost}, players=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
@@ -889,7 +893,48 @@ export class MultiplayerClient {
 
   private gpOnErrorSendState = (err: unknown) => {
     console.warn('[GamePush] Player State synchronization error:', err);
+    if (!this.active || this.mode !== 'gamepush' || this.gpRecoveryInFlight) return;
+
+    // A connected flag can remain true while the realtime publish path is stalled.
+    // Recover only after several consecutive SDK state-publish errors.
+    this.gpStateErrorCount += 1;
+    if (this.gpStateErrorCount < 3) return;
+    void this.recoverGamePushConnection('three consecutive Player State publish errors');
   };
+
+  private async recoverGamePushConnection(reason: string): Promise<void> {
+    const gp = this.gp;
+    if (!gp || !this.active || this.mode !== 'gamepush' || this.gpRecoveryInFlight) return;
+    this.gpRecoveryInFlight = true;
+    console.warn(`[GamePush] Reconnecting stalled transport: ${reason}`);
+    this.gpIntentionalDisconnect = true;
+    const disconnectTask = (async () => {
+      try {
+        if (gp.multiplayer.isConnected) {
+          await gp.multiplayer.disconnect();
+        }
+      } catch (err) {
+        console.warn('[GamePush] Recovery disconnect warning:', err);
+      } finally {
+        this.gpIntentionalDisconnect = false;
+        this.gpRecoveryInFlight = false;
+        if (this.gp === gp && this.active && this.mode === 'gamepush') {
+          if (this.connected) {
+            this.connected = false;
+            this.selfId = null;
+            this.callbacks.onConnectionChange(false, null);
+          }
+          this.gpStateErrorCount = 0;
+          this.scheduleReconnect();
+        }
+        if (this.gpDisconnectPromise === disconnectTask) {
+          this.gpDisconnectPromise = null;
+        }
+      }
+    })();
+    this.gpDisconnectPromise = disconnectTask;
+    await disconnectTask;
+  }
 
   private gpOnErrorDisconnect = (err: unknown) => {
     console.warn('[GamePush] error:disconnect:', err);
@@ -1046,7 +1091,10 @@ export class MultiplayerClient {
         this.bindGamePushListeners(gp);
         if (!alreadyInRoom) {
           this.gpInitializerConfigured = false;
-          await gp.multiplayer.connect({ channelId: channel.id });
+          const connectResult = await gp.multiplayer.connect({ channelId: channel.id });
+          if (connectResult?.success === false) {
+            throw new Error('GamePush multiplayer.connect returned success=false');
+          }
         }
         if (isStale()) {
           if (!alreadyInRoom && gp.multiplayer.isConnected) {
@@ -1132,6 +1180,15 @@ export class MultiplayerClient {
             return;
           }
 
+          const stats = this.gp.multiplayer.networkStats;
+          const statsNow = Date.now();
+          if (stats && statsNow - this.gpLastNetworkStatsLogAt >= 15000) {
+            this.gpLastNetworkStatsLogAt = statsNow;
+            console.info(
+              `[GamePush] Network stats: ping=${stats.ping}ms, bufferSize=${stats.bufferSize}, bufferDelay=${stats.bufferDelay}ms`
+            );
+          }
+
           const peers = this.gp.multiplayer.connectedPlayers || [];
           let missingProfilePeer = false;
           for (const p of peers) {
@@ -1170,7 +1227,36 @@ export class MultiplayerClient {
         }
         if (this.reconnectAttempts >= 2 && !isYandexGamesHost()) {
           console.warn('[Multiplayer] GamePush failed on non-Yandex host; falling back to direct WebSocket transport');
+          const oldGp = this.gp;
           this.mode = 'ws';
+          if (oldGp) {
+            this.unbindGamePushListeners(oldGp);
+            if (this.gpKeepAliveTimer !== null) {
+              window.clearInterval(this.gpKeepAliveTimer);
+              this.gpKeepAliveTimer = null;
+            }
+            this.gpIntentionalDisconnect = true;
+            try {
+              if (oldGp.multiplayer.isConnected) {
+                await oldGp.multiplayer.disconnect();
+              }
+              if (this.gpChannelId) {
+                await oldGp.channels.leave?.({ channelId: this.gpChannelId }).catch(() => {
+                  // Ignore a channel that is already left.
+                });
+              }
+            } catch (cleanupErr) {
+              console.warn('[GamePush] Cleanup before WebSocket fallback failed:', cleanupErr);
+            } finally {
+              this.gpIntentionalDisconnect = false;
+              this.gp = null;
+              this.gpChannelId = null;
+              this.gpInitializerConfigured = false;
+              this.gpStateErrorCount = 0;
+            }
+          }
+          this.connected = false;
+          this.selfId = null;
           this.openSocket();
           return;
         }
