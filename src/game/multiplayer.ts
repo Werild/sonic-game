@@ -256,6 +256,8 @@ export class MultiplayerClient {
   private gpProfileAskAt = new Map<string, number>();
   private gpKeepAliveTimer: number | null = null;
   private gpLastSentAtEpoch = 0;
+  private gpInitializerConfigured = false;
+  private gpInitializerSetupInFlight = false;
   private gpBrawlKills: Record<string, number> = {};
   private gpRace: CyberRaceLobbyState = createEmptyRaceState();
   private gpCountdownTimer: number | null = null;
@@ -370,10 +372,10 @@ export class MultiplayerClient {
           id: senderId,
           characterId: (data.characterId as PlayableCharacterId) || 'sonic',
           custom: (data.custom as CharacterCustomization) || this.custom,
-          state: parseRemoteState(
-            (data.state as Record<string, unknown>) || {},
-            this.gpPlayers.get(senderId)?.state
-          ),
+          // A profile response can arrive after Player State; never rewind a newer transform.
+          state:
+            this.gpPlayers.get(senderId)?.state ||
+            parseRemoteState((data.state as Record<string, unknown>) || {}),
         };
         const existed = this.gpPlayers.has(senderId);
         const hadProfile = this.gpProfileLoaded.has(senderId);
@@ -644,9 +646,18 @@ export class MultiplayerClient {
     console.info(
       `[GamePush] Host role update: isHost=${this.gp.multiplayer.isHost}, connected=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
     );
-    void this.configureGpPlayerInitializer();
-    // Profile messages carry metadata only in the steady state; transforms use Player State.
+    if (this.gp.multiplayer.isHost) {
+      this.gpInitializerConfigured = false;
+      void this.configureGpPlayerInitializer();
+    } else {
+      this.gpInitializerConfigured = false;
+    }
+    // Profile packets bootstrap identity/customization; transforms use Player State.
     this.sendGpProfile();
+  };
+
+  private gpOnPeerChange = () => {
+    this.gpInitializerConfigured = false;
   };
 
   private async configureGpPlayerInitializer(): Promise<void> {
@@ -654,11 +665,14 @@ export class MultiplayerClient {
     if (
       !gp?.multiplayer.isConnected ||
       !gp.multiplayer.isHost ||
-      !gp.multiplayer.setPlayerInitializer
+      !gp.multiplayer.setPlayerInitializer ||
+      this.gpInitializerConfigured ||
+      this.gpInitializerSetupInFlight
     ) {
       return;
     }
 
+    this.gpInitializerSetupInFlight = true;
     try {
       await gp.multiplayer.setPlayerInitializer(() => ({
         x: 0,
@@ -674,9 +688,12 @@ export class MultiplayerClient {
         k: '',
         h: 100,
       }));
+      this.gpInitializerConfigured = true;
       console.info('[GamePush] Host player-state initializer configured.');
     } catch (err) {
       console.warn('[GamePush] Failed to configure player initializer:', err);
+    } finally {
+      this.gpInitializerSetupInFlight = false;
     }
   }
 
@@ -839,6 +856,8 @@ export class MultiplayerClient {
     // Player transforms belong in the SDK state stream, not custom Centrifugo messages.
     // The SDK batches peer updates on its own tick and distributes/interpolates the state map.
     try {
+      // Wait until the host has initialized this player's state (myState is null before that).
+      if (gp.multiplayer.myState === null) return;
       gp.multiplayer.setPlayerState(encodeCompactGpState(this.latestState));
       this.gpLastSentAtEpoch = Date.now();
     } catch (err) {
@@ -928,6 +947,7 @@ export class MultiplayerClient {
     gp.multiplayer.on('playerJoined', this.gpOnPlayerJoined);
     gp.multiplayer.on('playerLeft', this.gpOnPlayerLeft);
     gp.multiplayer.on('becameHost', this.gpOnHostChange);
+    gp.multiplayer.on('becamePeer', this.gpOnPeerChange);
     gp.multiplayer.on('hostMigrated', this.gpOnHostChange);
     gp.multiplayer.on('pageUnfrozen', this.gpOnPageUnfrozen);
     gp.multiplayer.on('connect', this.gpOnConnect);
@@ -949,6 +969,7 @@ export class MultiplayerClient {
     gp.multiplayer.off('playerJoined', this.gpOnPlayerJoined);
     gp.multiplayer.off('playerLeft', this.gpOnPlayerLeft);
     gp.multiplayer.off('becameHost', this.gpOnHostChange);
+    gp.multiplayer.off('becamePeer', this.gpOnPeerChange);
     gp.multiplayer.off('hostMigrated', this.gpOnHostChange);
     gp.multiplayer.off('pageUnfrozen', this.gpOnPageUnfrozen);
     gp.multiplayer.off('connect', this.gpOnConnect);
@@ -984,14 +1005,16 @@ export class MultiplayerClient {
         this.gpModeConfigured = true;
         // Sonic movement and racing need the low-latency 60Hz state stream.
         gp.multiplayer.definePlayerSchema({
-          x: { interpolate: true },
-          y: { interpolate: true },
-          z: { interpolate: true },
-          yw: { interpolate: true },
-          sp: { interpolate: true },
-          vx: { interpolate: true },
-          vy: { interpolate: true },
-          vz: { interpolate: true },
+          // The Three.js engine already buffers/interpolates remote snapshots.
+          // Keep SDK interpolation off to avoid stacking two smoothing buffers.
+          x: { interpolate: false },
+          y: { interpolate: false },
+          z: { interpolate: false },
+          yw: { interpolate: false },
+          sp: { interpolate: false },
+          vx: { interpolate: false },
+          vy: { interpolate: false },
+          vz: { interpolate: false },
           m: { interpolate: false },
           f: { interpolate: false },
           k: { interpolate: false },
@@ -1077,6 +1100,7 @@ export class MultiplayerClient {
           }
         }
         this.gpLastSentAtEpoch = 0;
+        this.gpInitializerConfigured = false;
 
         console.info(
           `[GamePush] Connected: room="${this.roomId}", channelId=${channel.id}, selfId=${this.selfId}, isHost=${gp.multiplayer.isHost}, connectedPlayers=${gp.multiplayer.connectedPlayers?.length ?? 0}, preservedPeers=${isSameChannelReconnect ? this.gpPlayers.size : 0}`
