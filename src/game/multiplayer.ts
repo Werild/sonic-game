@@ -909,7 +909,8 @@ export class MultiplayerClient {
     this.gpRecoveryInFlight = true;
     console.warn(`[GamePush] Reconnecting stalled transport: ${reason}`);
     this.gpIntentionalDisconnect = true;
-    const disconnectTask = (async () => {
+    // Defer execution one microtask so disconnectTask is assigned before finally can inspect it.
+    const disconnectTask = Promise.resolve().then(async () => {
       try {
         if (gp.multiplayer.isConnected) {
           await gp.multiplayer.disconnect();
@@ -932,7 +933,7 @@ export class MultiplayerClient {
           this.gpDisconnectPromise = null;
         }
       }
-    })();
+    });
     this.gpDisconnectPromise = disconnectTask;
     await disconnectTask;
   }
