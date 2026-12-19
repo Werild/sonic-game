@@ -6713,10 +6713,31 @@ export class StarfallGameEngine {
       this.fpsAccum = 0;
       this.fpsFrames = 0;
       if (!this.paused && !this.isSoftwareGl) {
-        if (this.currentFps < 44) {
+        if (this.currentFps < 32) {
+          // Low-end GPU / Chrome software mode emergency throttling
+          if (this.bloomPass && this.bloomPass.enabled) {
+            this.bloomPass.enabled = false;
+          }
+          if (this.renderer.getPixelRatio() > 1) {
+            this.renderer.setPixelRatio(1);
+          }
+          if (this.sunLight.castShadow && this.currentFps < 24) {
+            this.sunLight.castShadow = false;
+          }
+          this.adaptiveScale = Math.max(0.42, this.adaptiveScale - 0.12);
+        } else if (this.currentFps < 44) {
           this.adaptiveScale = Math.max(0.58, this.adaptiveScale - 0.08);
-        } else if (this.currentFps >= 55 && this.adaptiveScale < 1.0) {
+        } else if (this.currentFps >= 56 && this.adaptiveScale < 1.0) {
           this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
+          if (
+            this.adaptiveScale >= 0.95 &&
+            this.quality !== 'performance' &&
+            this.bloomPass &&
+            !this.bloomPass.enabled &&
+            !this.isMobile
+          ) {
+            this.bloomPass.enabled = true;
+          }
         }
       }
     }

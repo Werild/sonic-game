@@ -275,7 +275,7 @@ export class MultiplayerClient {
   private gpStateSendInFlight = false;
   private gpStateInFlightTimer: number | null = null;
   private gpBackoffUntil = 0;
-  private gpAdaptiveSendInterval = 140;
+  private gpAdaptiveSendInterval = 220;
   private gpConsecutiveTimeouts = 0;
 
   constructor(callbacks: MultiplayerCallbacks) {
@@ -775,7 +775,7 @@ export class MultiplayerClient {
       this.gpConsecutiveTimeouts++;
       const backoffMs = Math.min(3000, 750 * Math.pow(1.5, Math.min(3, this.gpConsecutiveTimeouts)));
       this.gpBackoffUntil = Date.now() + backoffMs;
-      this.gpAdaptiveSendInterval = Math.min(320, 140 + this.gpConsecutiveTimeouts * 40);
+      this.gpAdaptiveSendInterval = Math.min(360, 220 + this.gpConsecutiveTimeouts * 40);
       console.warn(
         `[GamePush] Centrifugo publish timeout #${this.gpConsecutiveTimeouts}. Cooling down for ${backoffMs}ms, adaptive interval ${this.gpAdaptiveSendInterval}ms.`
       );
@@ -848,8 +848,8 @@ export class MultiplayerClient {
           this.clearGpSendInFlightWatchdog();
           this.gpStateSendInFlight = false;
           this.gpConsecutiveTimeouts = 0;
-          if (this.gpAdaptiveSendInterval > 140) {
-            this.gpAdaptiveSendInterval = Math.max(140, this.gpAdaptiveSendInterval - 10);
+          if (this.gpAdaptiveSendInterval > 220) {
+            this.gpAdaptiveSendInterval = Math.max(220, this.gpAdaptiveSendInterval - 10);
           }
         })
         .catch((err) => {
@@ -889,7 +889,7 @@ export class MultiplayerClient {
     this.gpStateSendInFlight = false;
     this.gpBackoffUntil = 0;
     this.gpConsecutiveTimeouts = 0;
-    this.gpAdaptiveSendInterval = 140;
+    this.gpAdaptiveSendInterval = 220;
     this.clearGpSendInFlightWatchdog();
     if (this.gpStateRetryTimer !== null) {
       window.clearTimeout(this.gpStateRetryTimer);
@@ -1066,8 +1066,24 @@ export class MultiplayerClient {
         this.gpChannelId = channel.id;
         this.gpStatePublishingBlocked = false;
         this.reconnectAttempts = 0;
+        const rawPlayerId = gp.player?.id;
+        const validId = rawPlayerId != null && rawPlayerId !== 0 && !Number.isNaN(Number(rawPlayerId));
+        if (!validId) {
+          let localUid = '';
+          try {
+            localUid = sessionStorage.getItem('sf_peer_uid') || '';
+            if (!localUid) {
+              localUid = 'guest_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+              sessionStorage.setItem('sf_peer_uid', localUid);
+            }
+          } catch {
+            localUid = 'guest_' + Date.now().toString(36);
+          }
+          this.selfId = localUid;
+        } else {
+          this.selfId = String(rawPlayerId);
+        }
         this.connected = true;
-        this.selfId = String(gp.player.id);
         this.clearAllGpPendingLeaves();
         if (!isSameChannelReconnect) {
           this.gpPlayers.clear();
@@ -1130,9 +1146,9 @@ export class MultiplayerClient {
           }
 
           // Self-heal discovery if initial profile packets timed out on Centrifugo.
-          if ((this.gpPlayers.size === 0 || missingProfilePeer) && idleMs >= 5000) {
+          if ((this.gpPlayers.size === 0 || missingProfilePeer) && idleMs >= 6000) {
             this.sendGpProfile();
-          } else if (idleMs >= 3000) {
+          } else if (idleMs >= 4000) {
             this.sendGpState();
           }
         }, 3000);
@@ -1152,6 +1168,12 @@ export class MultiplayerClient {
           } else {
             this.callbacks.onError?.(`GamePush ошибка подключения: ${msg}`);
           }
+        }
+        if (this.reconnectAttempts >= 2 && !isYandexGamesHost()) {
+          console.warn('[Multiplayer] GamePush failed on non-Yandex host; falling back to direct WebSocket transport');
+          this.mode = 'ws';
+          this.openSocket();
+          return;
         }
         this.scheduleReconnect();
       }
@@ -1323,9 +1345,9 @@ export class MultiplayerClient {
       // Adaptive send interval balances low Centrifugo load with smooth remote dead-reckoning.
       const interval = this.gpAdaptiveSendInterval;
       if (!importantChange) {
-        if (!moved && now - this.lastSentAt < 3000) return;
+        if (!moved && now - this.lastSentAt < 3500) return;
         if (moved && now - this.lastSentAt < interval) return;
-      } else if (now - this.lastSentAt < Math.min(100, interval)) {
+      } else if (now - this.lastSentAt < Math.min(120, interval)) {
         return;
       }
       this.lastSentAt = now;
