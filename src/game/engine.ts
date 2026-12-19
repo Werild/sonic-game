@@ -1306,13 +1306,21 @@ export class StarfallGameEngine {
     rp.isBoosting = st.isBoosting;
     rp.isSuperForm = st.isSuperForm;
     rp.abilityActive = Boolean(st.abilityActive);
-    rp.abilityKind = st.abilityKind || '';
-    if (st.abilityKind === 'punch_r' || st.abilityKind === 'punch_l' || st.abilityKind === 'kick') {
-      if (rp.meleeSwingKind !== st.abilityKind || rp.meleeSwingTimer <= 0.08) {
-        rp.meleeSwingKind = st.abilityKind;
-        rp.meleeSwingTimer = this.meleeAnimDuration;
-      }
+    const previousAbilityKind = rp.abilityKind;
+    const nextAbilityKind = st.abilityKind || '';
+    const isMeleeAttack =
+      nextAbilityKind === 'punch_r' ||
+      nextAbilityKind === 'punch_l' ||
+      nextAbilityKind === 'kick';
+
+    // Player State is a continuous snapshot stream: the same attack can be present
+    // in several consecutive snapshots. Trigger the animation only on the transition
+    // into a new melee action, never because the previous visual timer is nearly done.
+    if (st.abilityActive && isMeleeAttack && nextAbilityKind !== previousAbilityKind) {
+      rp.meleeSwingKind = nextAbilityKind;
+      rp.meleeSwingTimer = this.meleeAnimDuration;
     }
+    rp.abilityKind = nextAbilityKind;
     rp.brawlHp = typeof st.brawlHp === 'number' ? st.brawlHp : rp.brawlHp;
     rp.inSkyArena = Boolean(st.inSkyArena);
 
@@ -2033,9 +2041,8 @@ export class StarfallGameEngine {
     if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
     const now = performance.now();
     const yawBlend = 1 - Math.exp(-14 * dt);
-    const speedBlend = 1 - Math.exp(-10 * dt);
     // Play slightly behind the latest ~140ms packet so jitter is absorbed inside the buffer.
-    const interpolationDelayMs = 230;
+    const interpolationDelayMs = 110; // fast GamePush mode already buffers packets; keep visual latency low.
 
     for (const rp of this.remotePlayers.values()) {
       if (rp.chatText && rp.chatUntil > 0 && now > rp.chatUntil) {
@@ -2061,9 +2068,15 @@ export class StarfallGameEngine {
           const rawExtra = (renderTime - last.t) / 1000;
           const clampedExtra = Math.min(0.32, Math.max(0, rawExtra));
           const dampedExtra = clampedExtra / (1 + clampedExtra * 1.4);
+          const isAirborne =
+            rp.movementState === 'air' ||
+            rp.movementState === 'air_boost' ||
+            rp.movementState === 'homing' ||
+            (rp.characterId === 'tails' && rp.abilityActive && rp.abilityKind === 'flight') ||
+            (rp.characterId === 'knuckles' && rp.abilityActive && rp.abilityKind === 'glide');
           _remotePredictedPos
             .copy(last.pos)
-            .addScaledVector(_remoteVelocity.set(last.vx, last.vy, last.vz), dampedExtra);
+            .addScaledVector(_remoteVelocity.set(last.vx, isAirborne ? last.vy : 0, last.vz), dampedExtra);
           desiredYaw = last.yaw;
         } else {
           let found = false;
@@ -2098,7 +2111,9 @@ export class StarfallGameEngine {
         rp.currentYaw = desiredYaw;
       } else {
         // Exponentially glide toward the sampled point instead of hard-overwriting on packet arrival.
-        const followRate = distSq > 36 ? 22 : 15;
+        // Snapshot interpolation already removes packet jitter. Use a short correction tail
+        // rather than stacking a second slow smoothing filter on top of the playback buffer.
+        const followRate = distSq > 36 ? 34 : 28;
         rp.currentPos.lerp(_remotePredictedPos, 1 - Math.exp(-followRate * dt));
       }
 
@@ -2107,7 +2122,7 @@ export class StarfallGameEngine {
         Math.cos(desiredYaw - rp.currentYaw)
       );
       rp.currentYaw += yawDiff * yawBlend;
-      rp.smoothSpeed += (rp.speed - rp.smoothSpeed) * speedBlend;
+      rp.smoothSpeed += (rp.speed - rp.smoothSpeed) * (1 - Math.exp(-13 * dt));
 
       rp.rig.root.position.copy(rp.currentPos);
       rp.rig.root.rotation.set(0, rp.currentYaw, 0);
@@ -2166,12 +2181,14 @@ export class StarfallGameEngine {
         rp.rig.rightLeg.rotation.x = -0.08;
         rp.rig.leftShin.rotation.x = 0.14;
         rp.rig.rightShin.rotation.x = 0.2;
-      } else if (rp.speed > 1.2 && !isAir) {
-        rp.runPhase += dt * (7.5 + speedRatio * 18.5);
+      } else if (rp.smoothSpeed > 1.35 && !isAir) {
+        // Drive gait from smoothed, sub-frame-precision speed to avoid cadence popping.
+        const gaitSpeed = THREE.MathUtils.clamp(rp.smoothSpeed / 48, 0, 1);
+        rp.runPhase += dt * THREE.MathUtils.lerp(6.5, 25.5, Math.sqrt(gaitSpeed));
         const s = Math.sin(rp.runPhase);
         const c = Math.cos(rp.runPhase);
-        const stride = 0.58 + speedRatio * 0.64;
-        const sprintBlend = THREE.MathUtils.smoothstep(rp.speed, 7.5, 16.5);
+        const stride = 0.42 + speedRatio * 0.78;
+        const sprintBlend = THREE.MathUtils.smoothstep(rp.smoothSpeed, 7.5, 16.5);
         rp.rig.bodyGroup.position.y = 1.03 + Math.abs(c) * 0.06;
         rp.rig.bodyGroup.rotation.x = 0.14 + speedRatio * 0.42;
         rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;

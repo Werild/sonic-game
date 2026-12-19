@@ -27,6 +27,8 @@ export interface GamePushMultiplayerAPI {
   isHost: boolean;
   connectedPlayers?: GamePushConnectedPlayer[];
   playersState?: Map<number, Record<string, unknown>>;
+  /** Null until the host has initialized this player's state. */
+  myState?: Record<string, unknown> | null;
   networkStats?: {
     ping: number;
     bufferSize: number;
@@ -269,21 +271,26 @@ export async function fetchGamePushRooms(): Promise<
 
   const counts = new Map<string, number>();
   const customTitles = new Map<string, string>();
+  // Keep the room directory in the same region the SDK recommends for this player.
+  const location = gp.player.location || 'AUTO';
 
   try {
     const byId = new Map<number, GamePushChannel>();
     const [taggedRes, joinedRes, allRes] = await Promise.allSettled([
       gp.channels.fetchChannels({
         tags: [GAMEPUSH_ROOM_TAG],
+        location,
         limit: 50,
         offset: 0,
       }),
       gp.channels.fetchChannels({
         onlyJoined: true,
+        location,
         limit: 50,
         offset: 0,
       }),
       gp.channels.fetchChannels({
+        location,
         limit: 50,
         offset: 0,
       }),
@@ -349,14 +356,18 @@ export async function resolveOrCreateGamePushChannel(
   const template = readEnv('VITE_GAMEPUSH_CHANNEL_TEMPLATE') || GAMEPUSH_ROOM_TAG;
 
   const byId = new Map<number, GamePushChannel>();
+  // Avoid selecting a same-named room from a distant regional hub.
+  const location = gp.player.location || 'AUTO';
   const [taggedRes, joinedRes] = await Promise.allSettled([
     gp.channels.fetchChannels({
       tags: [GAMEPUSH_ROOM_TAG],
+      location,
       limit: 50,
       offset: 0,
     }),
     gp.channels.fetchChannels({
       onlyJoined: true,
+      location,
       limit: 50,
       offset: 0,
     }),
@@ -374,6 +385,7 @@ export async function resolveOrCreateGamePushChannel(
 
   if (matches.length === 0) {
     const all = await gp.channels.fetchChannels({
+      location,
       limit: 50,
       offset: 0,
     });
