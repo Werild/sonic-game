@@ -332,7 +332,8 @@ export class MultiplayerClient {
         const msgTs = typeof msg.timestamp === 'number' && msg.timestamp > 0 ? msg.timestamp : 0;
         if (msgTs > 0) {
           const prevTs = this.gpLastStateTs.get(senderId) ?? 0;
-          if (msgTs < prevTs) return;
+          // Drop only genuine short out-of-order packets; accept clock skew / session resets.
+          if (prevTs > msgTs && prevTs - msgTs < 5000) return;
           this.gpLastStateTs.set(senderId, msgTs);
         }
         const existing = this.gpPlayers.get(senderId);
@@ -340,6 +341,9 @@ export class MultiplayerClient {
         if (existing) {
           existing.state = nextState;
           this.callbacks.onPlayerState(senderId, nextState);
+          if (!this.gpProfileLoaded.has(senderId)) {
+            this.askGpProfileIfNeeded(senderId);
+          }
         } else {
           const peerMeta = this.gp?.multiplayer.connectedPlayers?.find(
             (p) => String(p.playerId) === senderId
@@ -356,7 +360,7 @@ export class MultiplayerClient {
           this.gpPlayers.set(senderId, placeholder);
           console.info(`[GamePush] Peer discovered via state message: ${senderId}`);
           this.callbacks.onPlayerJoined(placeholder);
-          this.askGpProfileIfNeeded(senderId);
+          // Single profile reply includes full state and prompts the peer to respond with its profile.
           this.sendGpProfile(senderId);
         }
         break;
@@ -586,10 +590,9 @@ export class MultiplayerClient {
         `[GamePush] Event playerJoined: ${joinedId} (name="${obj?.player?.name || ''}")`
       );
       this.gpLastSeenAt.set(joinedId, Date.now());
+      this.gpLastStateTs.delete(joinedId);
       this.cancelGpPendingLeave(joinedId);
-      if (!this.gpPlayers.has(joinedId)) {
-        this.askGpProfileIfNeeded(joinedId);
-      }
+      // Single profile reply avoids firing profile:ask + profile back-to-back in one tick.
       this.sendGpProfile(joinedId);
     } else {
       this.sendGpProfile();
@@ -644,7 +647,8 @@ export class MultiplayerClient {
     console.info(
       `[GamePush] Host role update: isHost=${this.gp.multiplayer.isHost}, connected=${this.gp.multiplayer.connectedPlayers?.length ?? 0}`
     );
-    this.sendGpState();
+    // Re-broadcast full profile (includes compact state) so peers recover after silent reconnects.
+    this.sendGpProfile();
   };
 
   private gpOnDisconnected = () => {
@@ -749,12 +753,19 @@ export class MultiplayerClient {
 
   private sendGpProfile(targetId?: string): void {
     if (!this.gp || !this.gp.multiplayer.isConnected || !this.selfId || this.gpStatePublishingBlocked) return;
+    const s = this.latestState;
     const payload = {
       id: this.selfId,
       characterId: this.characterId,
       custom: this.custom,
-      state: encodeCompactGpState(this.latestState),
+      state: encodeCompactGpState(s),
     };
+    this.gpLastSentAtEpoch = Date.now();
+    this.lastSentAt = performance.now();
+    this.gpLastSentX = s.x;
+    this.gpLastSentY = s.y;
+    this.gpLastSentZ = s.z;
+    this.gpLastSentYaw = s.yaw;
     const numTarget = targetId ? Number(targetId) : NaN;
     const opts = Number.isFinite(numTarget) ? { target: numTarget } : undefined;
     this.gp.multiplayer.sendMessage('profile', payload, opts);
@@ -812,6 +823,18 @@ export class MultiplayerClient {
     }
   };
 
+  private gpOnPageUnfrozen = () => {
+    if (
+      !this.active ||
+      this.mode !== 'gamepush' ||
+      !this.gp?.multiplayer.isConnected
+    ) {
+      return;
+    }
+    this.gpStatePublishingBlocked = false;
+    this.sendGpProfile();
+  };
+
   private gpOnVisibilityChange = () => {
     if (typeof document === 'undefined') return;
     if (document.visibilityState === 'hidden') {
@@ -824,7 +847,7 @@ export class MultiplayerClient {
       this.mode === 'gamepush' &&
       this.gp?.multiplayer.isConnected
     ) {
-      this.sendGpState();
+      // Single profile broadcast includes the latest compact transform.
       this.sendGpProfile();
     }
   };
@@ -841,6 +864,7 @@ export class MultiplayerClient {
     gp.multiplayer.on('playerLeft', this.gpOnPlayerLeft);
     gp.multiplayer.on('becameHost', this.gpOnHostChange);
     gp.multiplayer.on('hostMigrated', this.gpOnHostChange);
+    gp.multiplayer.on('pageUnfrozen', this.gpOnPageUnfrozen);
     gp.multiplayer.on('connect', this.gpOnConnect);
     gp.multiplayer.on('disconnect', this.gpOnDisconnected);
     gp.multiplayer.on('error:connect', this.gpOnErrorConnect);
@@ -860,6 +884,7 @@ export class MultiplayerClient {
     gp.multiplayer.off('playerLeft', this.gpOnPlayerLeft);
     gp.multiplayer.off('becameHost', this.gpOnHostChange);
     gp.multiplayer.off('hostMigrated', this.gpOnHostChange);
+    gp.multiplayer.off('pageUnfrozen', this.gpOnPageUnfrozen);
     gp.multiplayer.off('connect', this.gpOnConnect);
     gp.multiplayer.off('disconnect', this.gpOnDisconnected);
     gp.multiplayer.off('error:connect', this.gpOnErrorConnect);
@@ -963,31 +988,34 @@ export class MultiplayerClient {
 
         // Profile packet already includes the full compact transform snapshot.
         this.sendGpProfile();
-        window.setTimeout(() => {
-          if (!isStale() && this.gp?.multiplayer.isConnected) {
-            this.sendGpProfile();
-          }
-        }, 1500);
 
         if (this.gpKeepAliveTimer !== null) {
           window.clearInterval(this.gpKeepAliveTimer);
         }
         this.gpKeepAliveTimer = window.setInterval(() => {
           if (!this.active || this.mode !== 'gamepush' || !this.gp?.multiplayer.isConnected) return;
-          if (Date.now() - this.gpLastSentAtEpoch >= 4000) {
-            this.sendGpState();
-          }
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
           const peers = this.gp.multiplayer.connectedPlayers || [];
+          let missingProfilePeer = false;
           for (const p of peers) {
             const pid = String(p.playerId);
             if (pid === this.selfId) continue;
             this.gpLastSeenAt.set(pid, Date.now());
             this.cancelGpPendingLeave(pid);
             if (!this.gpProfileLoaded.has(pid)) {
-              this.askGpProfileIfNeeded(pid);
+              missingProfilePeer = true;
             }
           }
-        }, 2000);
+
+          const idleMs = Date.now() - this.gpLastSentAtEpoch;
+          // Self-heal discovery if initial profile packets timed out on Centrifugo.
+          if ((this.gpPlayers.size === 0 || missingProfilePeer) && idleMs >= 5000) {
+            this.sendGpProfile();
+          } else if (idleMs >= 3000) {
+            this.sendGpState();
+          }
+        }, 3000);
       } catch (err) {
         const msg = String((err as { message?: string })?.message || err || 'unknown_error');
         console.error('[GamePush] connect failed:', err);
@@ -1164,16 +1192,18 @@ export class MultiplayerClient {
       nextArena !== this.lastSentArena;
 
     if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const moved =
         !Number.isFinite(this.gpLastSentX) ||
-        Math.abs(state.x - this.gpLastSentX) > 0.05 ||
-        Math.abs(state.y - this.gpLastSentY) > 0.05 ||
-        Math.abs(state.z - this.gpLastSentZ) > 0.05 ||
-        Math.abs(state.yaw - this.gpLastSentYaw) > 0.02;
+        Math.abs(state.x - this.gpLastSentX) > 0.12 ||
+        Math.abs(state.y - this.gpLastSentY) > 0.12 ||
+        Math.abs(state.z - this.gpLastSentZ) > 0.12 ||
+        Math.abs(state.yaw - this.gpLastSentYaw) > 0.05;
+      // Keep GamePush Centrifugo load gentle (~5.5 Hz moving, 3s idle) so RPC publishes do not pile up.
       if (!importantChange) {
-        if (!moved && now - this.lastSentAt < 4000) return;
-        if (moved && now - this.lastSentAt < 110) return;
-      } else if (now - this.lastSentAt < 45) {
+        if (!moved && now - this.lastSentAt < 3000) return;
+        if (moved && now - this.lastSentAt < 180) return;
+      } else if (now - this.lastSentAt < 120) {
         return;
       }
       this.lastSentAt = now;

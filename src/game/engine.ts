@@ -1402,7 +1402,7 @@ export class StarfallGameEngine {
         const receivedAt = performance.now();
         const gapMs = receivedAt - (rp.targetUpdatedAt || receivedAt);
         rp.previousTargetPos.copy(rp.targetPos);
-        rp.previousTargetAt = gapMs > 450 ? receivedAt - 110 : rp.targetUpdatedAt || receivedAt;
+        rp.previousTargetAt = gapMs > 550 ? receivedAt - 180 : rp.targetUpdatedAt || receivedAt;
         rp.targetPos.set(st.x, st.y, st.z);
         rp.targetUpdatedAt = receivedAt;
         rp.targetYaw = st.yaw;
@@ -1896,9 +1896,9 @@ export class StarfallGameEngine {
     if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
     const now = performance.now();
     const yawBlend = 1 - Math.exp(-18 * dt);
-    // Keep playback slightly behind the latest ~110ms packet so ordinary jitter
+    // Keep playback slightly behind the latest ~180ms packet so ordinary jitter
     // interpolates smoothly instead of stuttering or teleporting.
-    const interpolationDelayMs = 135;
+    const interpolationDelayMs = 210;
 
     for (const rp of this.remotePlayers.values()) {
       if (rp.chatText && rp.chatUntil > 0 && now > rp.chatUntil) {
@@ -1927,7 +1927,7 @@ export class StarfallGameEngine {
         } else {
           // If a packet arrives late, briefly extrapolate using velocity rather
           // than freezing in place.
-          const extrapolation = Math.min(0.16, (sampleTime - rp.targetUpdatedAt) / 1000);
+          const extrapolation = Math.min(0.24, (sampleTime - rp.targetUpdatedAt) / 1000);
           const predicted = _remotePredictedPos.copy(rp.targetPos).addScaledVector(
             _remoteVelocity.set(rp.vx, rp.vy, rp.vz),
             extrapolation
