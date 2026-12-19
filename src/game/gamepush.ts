@@ -27,6 +27,8 @@ export interface GamePushMultiplayerAPI {
   isHost: boolean;
   connectedPlayers?: GamePushConnectedPlayer[];
   playersState?: Map<number, Record<string, unknown>>;
+  /** Null until the host has initialized this player's state. */
+  myState?: Record<string, unknown> | null;
   networkStats?: {
     ping: number;
     bufferSize: number;
