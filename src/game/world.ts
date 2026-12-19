@@ -2240,6 +2240,8 @@ export function buildKronosWorld(
   addPortal('portal_1_4', 'Кибер-Пространство 1-4: Sky Sanctuary (2D)', 118, -32);
   addPortal('portal_1_5', 'Кибер-Пространство 1-5: Rooftop Run (3D)', -135, -36);
   addPortal('portal_1_6', 'Кибер-Пространство 1-6: Crisis City (3D+2D)', 0, -210);
+  addPortal('portal_1_7', 'Кибер-Пространство 1-7: Starfall Canyon (3D)', 142, -162);
+  addPortal('portal_1_8', 'Кибер-Пространство 1-8: Hyper Citadel (3D+2D)', -146, -182);
 
   // 10. Story NPCs
   const tailsMesh = createTailsModel(textures);

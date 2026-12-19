@@ -6638,18 +6638,39 @@ export class StarfallGameEngine {
       },
       cyberRace: this.cyberRaceState,
       cyberStage: cyber
-        ? {
-            id: cyber.meta.id,
-            code: cyber.meta.code,
-            title: cyber.meta.title,
-            projection: cyber.meta.projection,
-            in2DMode: this.currentIn2D,
-            time: this.cyberTimer,
-            sRankTime: cyber.meta.sRankTime,
-            sRankMinRedRings: cyber.meta.sRankMinRedRings,
-            redRings: redCollected,
-            totalRedRings: cyber.redRings.length,
-          }
+        ? (() => {
+            const startZ = cyber.startPos.z;
+            const goalZ = cyber.goalPos.z;
+            const totalSpan = Math.max(1, Math.abs(startZ - goalZ));
+            const rawProgress = (startZ - p.position.z) / totalSpan;
+            const progressPct = Math.round(Math.max(0, Math.min(100, rawProgress * 100)));
+            const remainingDist = Math.max(0, Math.round(p.position.z - goalZ));
+            const paceRank: 'S' | 'A' | 'B' | 'C' =
+              this.cyberTimer <= cyber.meta.sRankTime && redCollected >= cyber.meta.sRankMinRedRings
+                ? 'S'
+                : this.cyberTimer <= cyber.meta.aRankTime
+                ? 'A'
+                : this.cyberTimer <= cyber.meta.bRankTime
+                ? 'B'
+                : 'C';
+            return {
+              id: cyber.meta.id,
+              code: cyber.meta.code,
+              title: cyber.meta.title,
+              projection: cyber.meta.projection,
+              in2DMode: this.currentIn2D,
+              time: this.cyberTimer,
+              sRankTime: cyber.meta.sRankTime,
+              aRankTime: cyber.meta.aRankTime,
+              bRankTime: cyber.meta.bRankTime,
+              sRankMinRedRings: cyber.meta.sRankMinRedRings,
+              redRings: redCollected,
+              totalRedRings: cyber.redRings.length,
+              progressPct,
+              remainingDist,
+              paceRank,
+            };
+          })()
         : null,
       multiplayer: {
         active: this.multiplayerActive,

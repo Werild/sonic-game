@@ -450,13 +450,13 @@ class YandexGamesService {
     }
   }
 
-  async submitScore(score: number, leaderboardName = 'score'): Promise<void> {
-    if (!this.ysdk || !this.profile.authorized) return;
+  async submitScore(score: number, leaderboardName = 'score', force = false): Promise<boolean> {
+    if (!this.ysdk || !this.profile.authorized) return false;
     const rounded = Math.max(0, Math.floor(score));
-    if (rounded <= 0 || rounded <= this.lastSubmittedScore) return;
+    if (rounded <= 0 || rounded <= this.lastSubmittedScore) return false;
 
     const now = Date.now();
-    if (now - this.lastScoreSentAt < 5000) return;
+    if (!force && now - this.lastScoreSentAt < 5000) return false;
 
     this.lastScoreSentAt = now;
     this.lastSubmittedScore = rounded;
@@ -464,17 +464,21 @@ class YandexGamesService {
     try {
       if (typeof this.ysdk.isAvailableMethod === 'function') {
         const available = await this.ysdk.isAvailableMethod('leaderboards.setScore');
-        if (!available) return;
+        if (!available) return false;
       }
 
       if (this.ysdk.leaderboards?.setScore) {
         await this.ysdk.leaderboards.setScore(leaderboardName, rounded);
+        return true;
       } else if (this.ysdk.getLeaderboards) {
         const lb = await this.ysdk.getLeaderboards();
         await lb.setLeaderboardScore(leaderboardName, rounded);
+        return true;
       }
+      return false;
     } catch {
       // Leaderboard might not be configured in the console yet; ignore silently.
+      return false;
     }
   }
 

@@ -273,9 +273,14 @@ export interface HudSnapshot {
     in2DMode: boolean;
     time: number;
     sRankTime: number;
+    aRankTime: number;
+    bRankTime: number;
     sRankMinRedRings: number;
     redRings: number;
     totalRedRings: number;
+    progressPct: number;
+    remainingDist: number;
+    paceRank: 'S' | 'A' | 'B' | 'C';
   } | null;
   multiplayer: {
     active: boolean;
@@ -387,6 +392,12 @@ export interface CyberPortal {
   rewardPosition: THREE.Vector3;
 }
 
+export interface CyberStageRecord {
+  bestTime: number;
+  rank: 'S' | 'A' | 'B' | 'C';
+  redRings: number;
+}
+
 export interface SavedProgress {
   rings: number;
   emeralds: number;
@@ -395,6 +406,7 @@ export interface SavedProgress {
   score: number;
   quality: GraphicsQuality;
   muted: boolean;
+  cyberRecords?: Record<string, CyberStageRecord>;
 }
 
 export interface SolidCollider {

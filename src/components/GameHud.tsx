@@ -770,40 +770,78 @@ export function GameHud({
 
         {/* Top-Center: Cyber Space Timer / Race Countdown / Sky Brawl / Boss Bar / Oxygen */}
         {hud.cyberStage ? (
-          <div className={`pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl ${GLASS} ${TX}`}>
-            <div className="text-center">
-              <div className="font-display text-lg sm:text-2xl font-semibold text-white/95 tabular-nums leading-none">
-                {formatTimer(hud.cyberStage.time)}
-              </div>
-              <div className="text-[10px] text-amber-100/85 font-medium tabular-nums mt-0.5 whitespace-nowrap">
-                S &lt; {formatTimer(hud.cyberStage.sRankTime)} · ☆&ge;{hud.cyberStage.sRankMinRedRings}
-              </div>
-              {hud.multiplayer.active && hud.cyberRace.status === 'racing' && (
-                <div className="text-[10px] text-emerald-200 font-medium mt-0.5 whitespace-nowrap tabular-nums">
-                  Гонка {hud.cyberRace.stageCode} · Финиш:{' '}
-                  {hud.cyberRace.participants.filter((p) => p.finishedTime !== null).length}/
-                  {hud.cyberRace.participants.length}
+          <div className={`pointer-events-auto flex flex-col gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl min-w-[210px] sm:min-w-[260px] ${GLASS} ${TX}`}>
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center font-display text-sm font-bold border shrink-0 ${
+                    hud.cyberStage.paceRank === 'S'
+                      ? 'bg-amber-300/25 border-amber-200/60 text-amber-200'
+                      : hud.cyberStage.paceRank === 'A'
+                      ? 'bg-sky-300/22 border-sky-200/50 text-sky-100'
+                      : hud.cyberStage.paceRank === 'B'
+                      ? 'bg-emerald-300/20 border-emerald-200/45 text-emerald-100'
+                      : 'bg-white/10 border-white/20 text-white/75'
+                  }`}
+                  title="Текущий темп на ранг"
+                >
+                  {hud.cyberStage.paceRank}
+                </span>
+                <div className="min-w-0">
+                  <div className="font-display text-base sm:text-xl font-semibold text-white/95 tabular-nums leading-none">
+                    {formatTimer(hud.cyberStage.time)}
+                  </div>
+                  <div className="text-[10px] text-amber-100/85 font-medium tabular-nums mt-0.5 whitespace-nowrap">
+                    S &lt; {formatTimer(hud.cyberStage.sRankTime)} · ☆{hud.cyberStage.redRings}/{hud.cyberStage.totalRedRings}
+                  </div>
                 </div>
-              )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onRestartCyberStage}
+                  className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl cursor-pointer ${BTN_MIST}`}
+                  title="Начать уровень заново [R]"
+                  aria-label="Заново"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExitCyberStage}
+                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl bg-white/8 hover:bg-rose-300/22 border border-white/10 hover:border-rose-200/35 text-white/85 hover:text-rose-100 transition-colors cursor-pointer"
+                  title="Вернуться на остров Кронос"
+                  aria-label="Выйти"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={onRestartCyberStage}
-              className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl cursor-pointer ${BTN_MIST}`}
-              title="Начать уровень заново [R]"
-              aria-label="Заново"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onExitCyberStage}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/8 hover:bg-rose-300/22 border border-white/10 hover:border-rose-200/35 text-white/85 hover:text-rose-100 transition-colors cursor-pointer"
-              title="Вернуться на остров Кронос"
-              aria-label="Выйти"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+
+            {/* Live Progress Bar to Goal Ring */}
+            <div className="space-y-0.5">
+              <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-300 via-cyan-200 to-amber-200 transition-all duration-150"
+                  style={{ width: `${hud.cyberStage.progressPct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[9px] text-white/75 tabular-nums">
+                <span>
+                  {hud.cyberStage.code} · {hud.cyberStage.progressPct}%
+                  {hud.cyberStage.in2DMode ? ' · 2D' : ' · 3D'}
+                </span>
+                <span>До финиша: {hud.cyberStage.remainingDist}м</span>
+              </div>
+            </div>
+
+            {hud.multiplayer.active && hud.cyberRace.status === 'racing' && (
+              <div className="text-[10px] text-emerald-200 font-medium text-center whitespace-nowrap tabular-nums pt-0.5 border-t border-white/10">
+                Гонка {hud.cyberRace.stageCode} · Финиш:{' '}
+                {hud.cyberRace.participants.filter((p) => p.finishedTime !== null).length}/
+                {hud.cyberRace.participants.length}
+              </div>
+            )}
           </div>
         ) : hud.multiplayer.active && hud.cyberRace.status === 'countdown' ? (
           <div className={`pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl ${GLASS_SOFT} ${TX}`}>

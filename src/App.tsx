@@ -3,6 +3,7 @@ import {
   CharacterCustomization,
   CutsceneSnapshot,
   CyberClearResult,
+  CyberStageRecord,
   DialogueEntry,
   GameScreen,
   GraphicsQuality,
@@ -157,12 +158,38 @@ interface CloudSaveBundle extends Record<string, unknown> {
   mpProfile?: SavedMpProfile;
 }
 
+const RANK_WEIGHT: Record<'S' | 'A' | 'B' | 'C', number> = { S: 4, A: 3, B: 2, C: 1 };
+
+function mergeCyberRecords(
+  a?: Record<string, CyberStageRecord>,
+  b?: Record<string, CyberStageRecord>
+): Record<string, CyberStageRecord> {
+  const out: Record<string, CyberStageRecord> = { ...(a || {}) };
+  if (!b) return out;
+  for (const [id, rec] of Object.entries(b)) {
+    const prev = out[id];
+    if (!prev) {
+      out[id] = rec;
+      continue;
+    }
+    const betterRank = RANK_WEIGHT[rec.rank] > RANK_WEIGHT[prev.rank] ? rec.rank : prev.rank;
+    out[id] = {
+      bestTime: Math.min(prev.bestTime, rec.bestTime),
+      rank: betterRank,
+      redRings: Math.max(prev.redRings, rec.redRings),
+    };
+  }
+  return out;
+}
+
 function getProgressRank(save: SavedProgress | null | undefined): number {
   if (!save) return -1;
+  const stageBonus = Object.keys(save.cyberRecords || {}).length * 250;
   return (
     (save.emeralds || 0) * 10000 +
     (save.memoryTokens || 0) * 1000 +
     (save.chapterIndex || 0) * 500 +
+    stageBonus +
     (save.score || 0)
   );
 }
@@ -208,6 +235,10 @@ export default function App() {
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
   const [ghostBoard, setGhostBoard] = useState<GhostSessionEntry[]>([]);
+  const [cyberRecords, setCyberRecords] = useState<Record<string, CyberStageRecord>>(
+    () => initialSave.current?.cyberRecords || {}
+  );
+  const cyberRecordsRef = useRef<Record<string, CyberStageRecord>>(initialSave.current?.cyberRecords || {});
   const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
   const [screen, setScreen] = useState<GameScreen>('title');
   const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
@@ -285,6 +316,7 @@ export default function App() {
       score: eng.score,
       quality: qualityRef.current,
       muted: mutedRef.current,
+      cyberRecords: cyberRecordsRef.current,
     };
     latestSaveRef.current = data;
     setHasSave(true);
@@ -305,7 +337,7 @@ export default function App() {
         lastCloudPayloadRef.current = serialized;
         void yandexGames.saveData(payload, flush);
       }
-      void yandexGames.submitScore(eng.score, 'score');
+      void yandexGames.submitScore(eng.score, 'score', flush);
     }
   }, []);
 
@@ -313,11 +345,16 @@ export default function App() {
     if (cloud?.progress) {
       const cloudSave = cloud.progress;
       const localSave = latestSaveRef.current ?? loadSave();
+      const mergedRecs = mergeCyberRecords(localSave?.cyberRecords, cloudSave.cyberRecords);
+      cyberRecordsRef.current = mergedRecs;
+      setCyberRecords(mergedRecs);
+
       if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
-        latestSaveRef.current = cloudSave;
+        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs };
+        latestSaveRef.current = mergedSave;
         setHasSave(true);
         try {
-          localStorage.setItem(SAVE_KEY, JSON.stringify(cloudSave));
+          localStorage.setItem(SAVE_KEY, JSON.stringify(mergedSave));
         } catch {
           // ignore storage quota errors
         }
@@ -379,6 +416,15 @@ export default function App() {
         onCyberStageClear: (result) => {
           setCyberRewardDoubled(false);
           setGhostBoard([]);
+          const updatedRecs = mergeCyberRecords(cyberRecordsRef.current, {
+            [result.stageId]: {
+              bestTime: result.time,
+              rank: result.rank,
+              redRings: result.redRings,
+            },
+          });
+          cyberRecordsRef.current = updatedRecs;
+          setCyberRecords(updatedRecs);
           persistProgress(true);
           setCyberClearResult(result);
           const stageIdx = Math.max(
@@ -1022,31 +1068,49 @@ export default function App() {
                   <span>Классические уровни (3D и 2D проекции)</span>
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
-                  {CYBER_STAGES.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.init();
-                        setCyberClearResult(null);
-                        engineRef.current?.enterCyberStage(st.id);
-                        setScreen('playing');
-                        engineRef.current?.setPaused(false, false);
-                      }}
-                      className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/12 hover:border-cyan-400/50 text-left transition-all cursor-pointer"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-bold text-cyan-200 shrink-0">
-                          {st.projection === '2d' ? '2D' : st.projection === 'hybrid' ? '3D+2D' : '3D'}
-                        </span>
-                        <span className="text-xs font-bold text-cyan-300 shrink-0">{st.code}</span>
-                        <span className="text-xs font-semibold text-white truncate">{st.title}</span>
-                      </div>
-                      <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap shrink-0">
-                        S &lt; {st.sRankTime}с · ☆&ge;{st.sRankMinRedRings}
-                      </span>
-                    </button>
-                  ))}
+                  {CYBER_STAGES.map((st) => {
+                    const rec = cyberRecords[st.id];
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.init();
+                          setCyberClearResult(null);
+                          engineRef.current?.enterCyberStage(st.id);
+                          setScreen('playing');
+                          engineRef.current?.setPaused(false, false);
+                        }}
+                        className="min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/12 hover:border-cyan-400/50 text-left transition-all cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-bold text-cyan-200 shrink-0">
+                            {st.projection === '2d' ? '2D' : st.projection === 'hybrid' ? '3D+2D' : '3D'}
+                          </span>
+                          <span className="text-xs font-bold text-cyan-300 shrink-0">{st.code}</span>
+                          <span className="text-xs font-semibold text-white truncate">{st.title}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {rec && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
+                                rec.rank === 'S'
+                                  ? 'bg-amber-300/25 text-amber-200 border border-amber-300/50'
+                                  : rec.rank === 'A'
+                                  ? 'bg-sky-300/20 text-sky-200 border border-sky-300/40'
+                                  : 'bg-emerald-300/20 text-emerald-200 border border-emerald-300/35'
+                              }`}
+                            >
+                              {rec.rank} · {rec.bestTime.toFixed(1)}с
+                            </span>
+                          )}
+                          <span className="text-[10px] text-amber-300/85 font-semibold whitespace-nowrap">
+                            S&lt;{st.sRankTime}с
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -136,6 +136,39 @@ export const CYBER_STAGES: CyberStageMeta[] = [
     fogHex: 0x220b10,
     fogDensity: 0.0014,
     showOcean: false,
+    nextStageId: 'portal_1_7',
+  },
+  {
+    id: 'portal_1_7',
+    code: '1-7',
+    title: 'Starfall Canyon · 3D',
+    subtitle: '3D Каньон · Закатные утёсы, бирюзовые кристаллы, парные рельсы и трамплины',
+    projection: '3d',
+    sRankTime: 58,
+    sRankMinRedRings: 3,
+    aRankTime: 84,
+    bRankTime: 118,
+    accentHex: 0x2dd4bf,
+    fogHex: 0x3b1d2e,
+    fogDensity: 0.0011,
+    showOcean: false,
+    nextStageId: 'portal_1_8',
+  },
+  {
+    id: 'portal_1_8',
+    code: '1-8',
+    title: 'Hyper Citadel · 3D+2D',
+    subtitle: 'Гибрид 3D→2D · Финальный штурм орбитальной цитадели и побег по рельсам',
+    projection: 'hybrid',
+    zones2D: [{ zMax: -760, zMin: -1720, laneX: 0 }],
+    sRankTime: 62,
+    sRankMinRedRings: 3,
+    aRankTime: 90,
+    bRankTime: 126,
+    accentHex: 0xa78bfa,
+    fogHex: 0x0b1026,
+    fogDensity: 0.0012,
+    showOcean: false,
     nextStageId: null,
   },
 ];
@@ -417,6 +450,64 @@ function createCrisisCityTexture(size = 1024): THREE.CanvasTexture {
   });
 }
 
+function createStarfallCanyonTexture(size = 1024): THREE.CanvasTexture {
+  return makeCanvasTex(size, (ctx, s) => {
+    ctx.fillStyle = '#9a3f24';
+    ctx.fillRect(0, 0, s, s);
+    // Warm sandstone strata bands
+    const bands = 12;
+    for (let i = 0; i < bands; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(217, 119, 6, 0.24)' : 'rgba(124, 45, 18, 0.26)';
+      ctx.fillRect(0, (i * s) / bands, s, s / bands);
+    }
+    const grit = size >= 1024 ? 2600 : 900;
+    for (let i = 0; i < grit; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(253, 186, 116, 0.16)' : 'rgba(67, 20, 7, 0.2)';
+      ctx.fillRect((i * 233) % s, (i * 571) % s, 4, 4);
+    }
+    // Center racing lane with glowing teal edge markers
+    ctx.fillStyle = 'rgba(120, 53, 15, 0.48)';
+    ctx.fillRect(s * 0.28, 0, s * 0.44, s);
+    ctx.fillStyle = '#2dd4bf';
+    ctx.fillRect(s * 0.03, 0, s * 0.022, s);
+    ctx.fillRect(s * 0.948, 0, s * 0.022, s);
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.55)';
+    for (let y = 0; y < s; y += s / 8) {
+      ctx.fillRect(s * 0.492, y, s * 0.016, s / 16);
+    }
+  });
+}
+
+function createHyperCitadelTexture(size = 1024): THREE.CanvasTexture {
+  return makeCanvasTex(size, (ctx, s) => {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, s, s);
+    const cell = s / 8;
+    for (let y = 0; y < s; y += cell) {
+      for (let x = 0; x < s; x += cell) {
+        ctx.fillStyle = ((x + y) / cell) % 2 === 0 ? '#172038' : '#11182c';
+        ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+      }
+    }
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.4)';
+    ctx.lineWidth = Math.max(2, s / 220);
+    for (let i = 0; i <= s; i += cell) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, s);
+      ctx.moveTo(0, i);
+      ctx.lineTo(s, i);
+      ctx.stroke();
+    }
+    // Luminous violet-cyan orbital speed chevrons
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.fillRect(s * 0.028, 0, s * 0.02, s);
+    ctx.fillRect(s * 0.952, 0, s * 0.02, s);
+    ctx.fillStyle = '#a78bfa';
+    ctx.fillRect(s * 0.486, 0, s * 0.028, s);
+  });
+}
+
 export function buildCyberStage(
   scene: THREE.Scene,
   stageId: string,
@@ -463,6 +554,12 @@ export function buildCyberStage(
     disposableTextures.push(topTex);
   } else if (stageId === 'portal_1_6') {
     topTex = createCrisisCityTexture(texSize);
+    disposableTextures.push(topTex);
+  } else if (stageId === 'portal_1_7') {
+    topTex = createStarfallCanyonTexture(texSize);
+    disposableTextures.push(topTex);
+  } else if (stageId === 'portal_1_8') {
+    topTex = createHyperCitadelTexture(texSize);
     disposableTextures.push(topTex);
   } else {
     topTex = createHighwayRoadTexture(texSize);
@@ -1559,7 +1656,7 @@ export function buildCyberStage(
     addBoostPad('1_5_bp11', 0, 14.4, -1468, 0, -1, 56);
     pushRingLine(0, 18.5, -1250, 0, 15.5, -1485, 16);
     goalPos = new THREE.Vector3(0, 16.8, -1506);
-  } else {
+  } else if (stageId === 'portal_1_6') {
     // -------- STAGE 1-6: CRISIS CITY FINALE (3D->2D HYBRID COHESIVE RUN, ~1,570m) --------
     const ruinMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.85, metalness: 0.25 });
     const magmaGlowMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.8 });
@@ -1675,6 +1772,273 @@ export function buildCyberStage(
     addBoostPad('1_6_bp8', 0, 16, -1518, 0, -1, 56);
     pushRingLine(0, 17.2, -1440, 0, 17.2, -1550, 12);
     goalPos = new THREE.Vector3(0, 18.8, -1566);
+  } else if (stageId === 'portal_1_7') {
+    // -------- STAGE 1-7: STARFALL CANYON · 3D (~1,520m) --------
+    const mesaMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.9 });
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0x2dd4bf,
+      emissive: 0x0d9488,
+      emissiveIntensity: 0.85,
+      roughness: 0.18,
+      metalness: 0.45,
+    });
+    const canyonFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(640, 1760),
+      new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.95 })
+    );
+    canyonFloor.rotation.x = -Math.PI / 2;
+    canyonFloor.position.set(0, -28, -760);
+    group.add(canyonFloor);
+
+    // Dramatic red-rock mesas & glowing turquoise starfall crystals lining the gorge
+    for (let i = 0; i < 42; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const mz = -16 - i * 36;
+      const mh = 34 + (i % 4) * 18;
+      const mesa = new THREE.Mesh(
+        new THREE.CylinderGeometry(12 + (i % 3) * 5, 22 + (i % 3) * 7, mh, 7),
+        mesaMat
+      );
+      mesa.position.set(side * (44 + (i % 3) * 18), mh * 0.5 - 28, mz);
+      group.add(mesa);
+
+      if (i % 3 === 0) {
+        const spire = new THREE.Mesh(new THREE.OctahedronGeometry(4.2 + (i % 2) * 2.1, 0), crystalMat);
+        spire.position.set(side * 29, 8 + (i % 3) * 5, mz - 10);
+        spire.scale.set(0.8, 2.2, 0.8);
+        spire.rotation.z = side * -0.22;
+        group.add(spire);
+        animatedObjects.push({ mesh: spire, kind: 'bubble', baseY: 5 + (i % 3) * 3, phase: i * 0.7 });
+      }
+    }
+
+    // Segment 1: Wide Sunset Gorge Entrance (+12..-120)
+    addDeck(0, -54, 30, 132, 0, 4);
+    addBoostPad('1_7_bp1', 0, 0.2, -6, 0, -1, 56);
+    addBoostPad('1_7_bp2', -6, 1.8, -56, 0, -1, 58);
+    addBoostPad('1_7_bp2b', 6, 1.8, -56, 0, -1, 58);
+    pushRingLine(0, 2.0, -14, 0, 4.2, -96, 12);
+
+    // Segment 2: Curved Canyon Launch + High Plateau (-112..-278)
+    addDeck(0, -138, 26, 56, 4, 16);
+    addCurvedRamp('1_7_ramp1', 0, 4, -108, 12, 12);
+    addDashRing('1_7_dr1', 0, 18, -132, 0, 0.14, -1, 60);
+    addRedRing(1, 0, 20.5, -140);
+
+    addDeck(0, -220, 30, 118, 16, 16);
+    checkpoints.push(new THREE.Vector3(0, 16.2, -170));
+    addBoostPad('1_7_bp3', 0, 16, -184, 0, -1, 58);
+    addEnemy('1_7_e1', -5, 17.2, -222);
+    addEnemy('1_7_e2', 5, 17.2, -240);
+    addCrate('1_7_c1', -3, 16, -206);
+    addCrate('1_7_c2', 0, 16, -206);
+    addCrate('1_7_c3', 3, 16, -206);
+
+    // Segment 3: Twin Split Starfall Rails Over Red Ravine (-274..-456)
+    addDeck(0, -365, 24, 182, 16, 10);
+    addBoostPad('1_7_bp3_low', 0, 13.0, -364, 0, -1, 58);
+    addRail('1_7_rail_l', [
+      [-6, 17.4, -274],
+      [-11, 21.5, -326],
+      [-10, 19.0, -398],
+      [-5, 12.2, -454],
+    ]);
+    addRail('1_7_rail_r', [
+      [6, 17.4, -274],
+      [11, 21.5, -326],
+      [10, 19.0, -398],
+      [5, 12.2, -454],
+    ]);
+    pushRingLine(-10.5, 22.5, -326, -10, 20.0, -396, 8);
+    pushRingLine(10.5, 22.5, -326, 10, 20.0, -396, 8);
+    addRedRing(2, 11, 23.0, -342);
+
+    // Segment 4: Crystal Archway Terrace & Guardian Duel (-450..-650)
+    addDeck(0, -550, 32, 200, 10, 18);
+    checkpoints.push(new THREE.Vector3(0, 10.2, -464));
+    addBoostPad('1_7_bp4', 0, 11.4, -482, 0, -1, 56);
+    addEnemy('1_7_e3', 0, 15.2, -554, 'shield_guardian');
+    addBoostPad('1_7_bp5', 0, 16.4, -606, 0, -1, 60);
+
+    // Segment 5: Aerial Spring & Homing Badnik Bridge (-644..-780)
+    addDeck(0, -712, 26, 136, 18, 22);
+    addSpring('1_7_sp1', 0, 18, -648, 0, 36, -24);
+    addDashRing('1_7_dr2', 0, 29, -672, 0, 0.12, -1, 62);
+    addEnemy('1_7_e_air1', 0, 28.5, -700);
+    addEnemy('1_7_e_air2', 0, 28.5, -718);
+    addEnemy('1_7_e_air3', 0, 27.5, -736);
+    addRedRing(3, 0, 31.5, -718);
+
+    // Segment 6: Vertical Sandstone Pillar & High Express (-774..-1020)
+    addDeck(0, -897, 30, 246, 22, 12);
+    checkpoints.push(new THREE.Vector3(0, 22.2, -786));
+    addVerticalTower('1_7_tower1', 0, 20, -836, 6.2, 20);
+    addRail('1_7_rail_bypass', [
+      [8, 21.2, -818],
+      [11, 30.0, -836],
+      [5, 40.5, -854],
+      [0, 40.8, -870],
+    ]);
+    addDeck(0, -942, 20, 148, 40, 24);
+    addBoostPad('1_7_bp6', 0, 38.2, -888, 0, -1, 60);
+    addRedRing(4, 0, 33.8, -948);
+    pushRingLine(0, 34.5, -908, 0, 25.5, -1006, 12);
+
+    // Segment 7: Winding Starfall Rail Descent (-1014..-1240)
+    addDeck(0, -1127, 28, 226, 24, 14);
+    checkpoints.push(new THREE.Vector3(0, 23.8, -1026));
+    addBoostPad('1_7_bp7', 0, 22.8, -1042, 0, -1, 58);
+    addRail('1_7_rail_finale', [
+      [0, 25.0, -1056],
+      [-9, 24.5, -1104],
+      [9, 21.0, -1158],
+      [-6, 17.5, -1202],
+      [0, 15.5, -1236],
+    ]);
+    addRedRing(5, 9, 23.2, -1158);
+
+    // Segment 8: Final Sunset Sprint to Goal Ring (-1232..-1538)
+    addDeck(0, -1385, 32, 306, 14, 10);
+    checkpoints.push(new THREE.Vector3(0, 14.2, -1246));
+    addBoostPad('1_7_bp8', -6, 13.4, -1272, 0, -1, 60);
+    addBoostPad('1_7_bp8b', 6, 13.4, -1272, 0, -1, 60);
+    addBoostPad('1_7_bp9', 0, 11.4, -1392, 0, -1, 62);
+    addEnemy('1_7_e4', 0, 12.2, -1440, 'shield_guardian');
+    pushRingLine(0, 14.8, -1290, 0, 11.4, -1488, 16);
+    goalPos = new THREE.Vector3(0, 12.8, -1520);
+  } else if (stageId === 'portal_1_8') {
+    // -------- STAGE 1-8: HYPER CITADEL · HYBRID 3D → 2D (~1,640m) --------
+    const citadelPillarMat = new THREE.MeshStandardMaterial({
+      color: 0x1e1b4b,
+      emissive: 0x4c1d95,
+      emissiveIntensity: 0.35,
+      metalness: 0.78,
+      roughness: 0.28,
+    });
+    const energyCoreMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x6366f1,
+      emissiveIntensity: 1.0,
+      roughness: 0.15,
+      metalness: 0.5,
+    });
+
+    const orbitalGrid = new THREE.GridHelper(2000, 120, 0xa78bfa, 0x1e1b4b);
+    orbitalGrid.position.set(0, -40, -840);
+    group.add(orbitalGrid);
+
+    for (let i = 0; i < 48; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const pz = -18 - i * 35;
+      const colH = 72 + (i % 5) * 24;
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(10, colH, 10), citadelPillarMat);
+      pillar.position.set(side * (34 + (i % 3) * 14), colH * 0.5 - 38, pz);
+      group.add(pillar);
+
+      if (i % 4 === 0) {
+        const ringArch = new THREE.Mesh(new THREE.TorusGeometry(28, 0.9, 8, 32), energyCoreMat);
+        ringArch.position.set(0, 16 + (i % 3) * 6, pz);
+        group.add(ringArch);
+      }
+    }
+
+    // PART 1 (3D): Orbital Citadel Causeway (z: 12 .. -760)
+    addDeck(0, -64, 32, 152, 0, 8);
+    addBoostPad('1_8_bp1', 0, 0.2, -6, 0, -1, 58);
+    addBoostPad('1_8_bp2', -6, 3.0, -58, 0, -1, 60);
+    addBoostPad('1_8_bp2b', 6, 3.0, -58, 0, -1, 60);
+    pushRingLine(0, 2.2, -16, 0, 7.6, -112, 12);
+
+    // 3D Curved Launch + Upper Citadel Skydeck (-128..-292)
+    addDeck(0, -158, 28, 60, 8, 20);
+    addCurvedRamp('1_8_ramp1', 0, 8, -126, 12, 12);
+    addDashRing('1_8_dr1', 0, 22, -150, 0, 0.16, -1, 62);
+    addRedRing(1, 0, 24.5, -158);
+
+    addDeck(0, -242, 30, 114, 20, 18);
+    checkpoints.push(new THREE.Vector3(0, 20.2, -196));
+    addEnemy('1_8_e1', -6, 20.5, -238);
+    addEnemy('1_8_e2', 6, 20.2, -256);
+    addBoostPad('1_8_bp3', 0, 19.2, -278, 0, -1, 60);
+
+    // 3D Double Orbital Rail Gap (-296..-476)
+    addDeck(0, -386, 26, 180, 18, 14);
+    addRail('1_8_rail_3d_l', [
+      [-6, 19.2, -296],
+      [-11, 24.0, -346],
+      [-10, 22.0, -420],
+      [-4, 15.8, -474],
+    ]);
+    addRail('1_8_rail_3d_r', [
+      [6, 19.2, -296],
+      [11, 24.0, -346],
+      [10, 22.0, -420],
+      [4, 15.8, -474],
+    ]);
+    addRedRing(2, -11, 26.2, -356);
+
+    // 3D Reactor Tower Climb (-472..-760)
+    addDeck(0, -616, 30, 288, 14, 20);
+    checkpoints.push(new THREE.Vector3(0, 14.2, -486));
+    addVerticalTower('1_8_tower1', 0, 15, -540, 6.4, 22);
+    addRail('1_8_rail_bypass', [
+      [-8, 16.5, -522],
+      [-12, 27.0, -540],
+      [-5, 38.5, -558],
+      [0, 38.8, -576],
+    ]);
+    addDeck(0, -640, 20, 128, 38, 22);
+    addBoostPad('1_8_bp4', 0, 36.2, -592, 0, -1, 62);
+    addEnemy('1_8_e3', 0, 21.0, -708, 'shield_guardian');
+
+    // PART 2 (2D MODE ENGAGED AT z <= -760): Side-Scrolling Orbital Escape!
+    addDeck(0, -840, 8.2, 164, 20, 16);
+    checkpoints.push(new THREE.Vector3(0, 20.2, -772));
+    addBoostPad('1_8_bp5', 0, 19.2, -792, 0, -1, 56);
+    addCrate('1_8_c1', 0, 18.2, -846);
+    addSpring('1_8_sp1', 0, 16.2, -914, 0, 35, -20);
+
+    // 2D High Skyrail + Safety Walkway (-918..-1090)
+    addDeck(0, -1004, 7.6, 172, 16, 20);
+    addRail('1_8_rail_2d_1', [
+      [0, 25.0, -928],
+      [0, 29.5, -1002],
+      [0, 24.5, -1052],
+      [0, 21.5, -1088],
+    ]);
+    addRedRing(3, 0, 31.8, -1002);
+    pushRingLine(0, 30.2, -966, 0, 25.5, -1052, 9);
+
+    // 2D Homing Chain Over Core Chasm (-1086..-1254)
+    addDeck(0, -1170, 7.8, 168, 20, 18);
+    checkpoints.push(new THREE.Vector3(0, 20.2, -1096));
+    addSpring('1_8_sp2', 0, 19.8, -1122, 0, 32, -20);
+    addEnemy('1_8_e_air1', 0, 28.0, -1152);
+    addEnemy('1_8_e_air2', 0, 29.0, -1172);
+    addEnemy('1_8_e_air3', 0, 29.5, -1192);
+    addEnemy('1_8_e_air4', 0, 28.0, -1212);
+    addRedRing(4, 0, 31.5, -1182);
+
+    // 2D Final Ascent Rail (-1250..-1438)
+    addDeck(0, -1344, 7.8, 188, 18, 22);
+    checkpoints.push(new THREE.Vector3(0, 18.2, -1262));
+    addBoostPad('1_8_bp6', 0, 18.6, -1282, 0, -1, 58);
+    addSpring('1_8_sp3', 0, 19.8, -1312, 0, 32, -18);
+    addRail('1_8_rail_2d_2', [
+      [0, 27.5, -1324],
+      [0, 31.0, -1382],
+      [0, 26.5, -1418],
+      [0, 23.0, -1436],
+    ]);
+    addRedRing(5, 0, 33.2, -1382);
+
+    // 2D Grand Orbital Finish Runway (-1434..-1656)
+    addDeck(0, -1545, 8.6, 222, 22, 22);
+    checkpoints.push(new THREE.Vector3(0, 22.2, -1448));
+    addBoostPad('1_8_bp7', 0, 22, -1468, 0, -1, 60);
+    addBoostPad('1_8_bp8', 0, 22, -1560, 0, -1, 62);
+    pushRingLine(0, 23.2, -1484, 0, 23.2, -1616, 14);
+    goalPos = new THREE.Vector3(0, 24.8, -1638);
   }
 
   // Iconic Golden Goal Ring Monument
