@@ -24,6 +24,7 @@ const LEGEND_ITEMS: Array<{
   { kind: 'portal', label: 'Портал 1-1..1-8', color: '#93c5fd', shape: 'dot' },
   { kind: 'arena', label: 'Небесный Колизей', color: '#fda4af', shape: 'ring' },
   { kind: 'event', label: 'Событие мира', color: '#fde68a', shape: 'star' },
+  { kind: 'world_boss', label: 'Мировой босс (награда)', color: '#fb7185', shape: 'diamond' },
   { kind: 'titan', label: 'Колосс (Босс)', color: '#fca5a5', shape: 'diamond' },
   { kind: 'npc', label: 'Тейлз / Сейдж', color: '#fcd34d', shape: 'dot' },
   { kind: 'player', label: 'Другие игроки', color: '#6ee7b7', shape: 'dot' },
@@ -185,6 +186,27 @@ export function Minimap({
                       strokeWidth="1.4"
                     />
                     <circle cx={pt.x} cy={pt.y} r={1.8} fill="#fff1f2" />
+                  </g>
+                );
+              }
+              if (mk.kind === 'world_boss') {
+                const sz = expanded ? 7.5 : 5.8;
+                return (
+                  <g key={mk.id} opacity={1}>
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={expanded ? 11.5 : 8.5}
+                      fill="rgba(244,63,94,0.28)"
+                      stroke="#fb7185"
+                      strokeWidth="1.5"
+                    />
+                    <polygon
+                      points={`${pt.x},${pt.y - sz} ${pt.x + sz},${pt.y} ${pt.x},${pt.y + sz} ${pt.x - sz},${pt.y}`}
+                      fill="#f43f5e"
+                      stroke="#fef08a"
+                      strokeWidth="1.3"
+                    />
                   </g>
                 );
               }

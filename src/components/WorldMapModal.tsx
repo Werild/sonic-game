@@ -433,29 +433,30 @@ export function WorldMapModal({
               const hpPct = Math.round((worldBoss.hp / Math.max(1, worldBoss.maxHp)) * 100);
               return (
                 <g transform={`translate(${bPt.x}, ${bPt.y})`}>
-                  <circle r={18} fill="rgba(244,63,94,0.28)" stroke="#fb7185" strokeWidth="2.4" />
+                  <circle r={24} fill="rgba(244,63,94,0.16)" stroke="#fb7185" strokeWidth="1.6" strokeDasharray="4 4" />
+                  <circle r={15} fill="rgba(244,63,94,0.34)" stroke="#fef08a" strokeWidth="2.2" />
                   <polygon points="0,-10 9,0 0,10 -9,0" fill="#f43f5e" stroke="#fef08a" strokeWidth="1.8" />
                   <text
-                    x={16}
+                    x={18}
                     y={-2}
                     fill="#fecdd3"
-                    fontSize={12}
+                    fontSize={12.5}
                     fontWeight="800"
                     paintOrder="stroke"
-                    stroke="rgba(15,23,42,0.9)"
-                    strokeWidth="3.2"
+                    stroke="rgba(15,23,42,0.92)"
+                    strokeWidth="3.4"
                   >
-                    {worldBoss.name} ({hpPct}%)
+                    ⚔ {worldBoss.name} ({hpPct}%)
                   </text>
                   <text
-                    x={16}
+                    x={18}
                     y={12}
                     fill="#fde68a"
-                    fontSize={9.5}
+                    fontSize={10}
                     fontWeight="600"
                     paintOrder="stroke"
-                    stroke="rgba(15,23,42,0.9)"
-                    strokeWidth="2.6"
+                    stroke="rgba(15,23,42,0.92)"
+                    strokeWidth="2.8"
                   >
                     Мировой босс · {worldBoss.spotLabel}
                   </text>

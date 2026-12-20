@@ -23,9 +23,9 @@ import {
 import { DEFAULT_GAMEPUSH_ROOMS, fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
 import { shouldUseGamePushTransport } from '../game/multiplayer';
 import {
+  getShoeOptionsForCharacter,
   isGearRewardLocked,
   isHatRewardLocked,
-  SHOE_STYLE_OPTIONS,
   UNLOCKABLE_BACK_GEAR,
   UNLOCKABLE_HATS,
 } from '../game/worldActivities';
@@ -453,9 +453,11 @@ export function MultiplayerLobbyOverlay({
 
               {/* Shoe Style */}
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-sky-100/85">Ботинки</div>
+                <div className="text-xs font-semibold text-sky-100/85">
+                  {characterId === 'shadow' ? 'Реактивные ботинки Шэдоу' : 'Ботинки'}
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {SHOE_STYLE_OPTIONS.map((opt) => {
+                  {getShoeOptionsForCharacter(characterId).map((opt) => {
                     const selected = (custom.shoeStyle || 'classic') === opt.id;
                     return (
                       <button

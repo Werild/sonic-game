@@ -88,7 +88,6 @@ interface GameHudProps {
   onOpenShop?: () => void;
   onLaunchAresEvent?: (kind: 'ares_capture' | 'drone_surge' | 'ring_blitz') => void;
   onLaunchActivity?: (kind: string) => void;
-  onTeleportToWorldBoss?: () => void;
   completedActivities?: string[];
 }
 
@@ -158,7 +157,6 @@ export function GameHud({
   onOpenShop,
   onLaunchAresEvent,
   onLaunchActivity,
-  onTeleportToWorldBoss,
   completedActivities = [],
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -1300,15 +1298,9 @@ export function GameHud({
                     · {hud.worldBoss.spotLabel} ({hud.worldBoss.distance ?? 0}м)
                   </span>
                 </div>
-                {onTeleportToWorldBoss && (
-                  <button
-                    type="button"
-                    onClick={onTeleportToWorldBoss}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-500/30 hover:bg-rose-500/50 border border-rose-300/45 text-[10px] font-semibold text-rose-50 cursor-pointer transition-colors"
-                  >
-                    К боссу
-                  </button>
-                )}
+                <span className="shrink-0 px-2 py-0.5 rounded-lg bg-rose-500/20 border border-rose-300/35 text-[10px] font-medium text-rose-100">
+                  Ищи на карте [M]
+                </span>
               </div>
               <div className="mt-1.5 w-full h-2 bg-white/15 rounded-full overflow-hidden">
                 <div

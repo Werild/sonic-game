@@ -1105,7 +1105,6 @@ export default function App() {
           onOpenShop={() => setShopOpen(true)}
           onLaunchAresEvent={(kind) => engineRef.current?.launchAresEvent(kind)}
           onLaunchActivity={(kind) => engineRef.current?.launchWorldActivity(kind)}
-          onTeleportToWorldBoss={() => engineRef.current?.teleportToWorldBoss()}
           completedActivities={upgrades.completedActivities || []}
         />
       )}

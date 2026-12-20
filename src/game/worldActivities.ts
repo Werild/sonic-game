@@ -282,3 +282,23 @@ export const SHOE_STYLE_OPTIONS: ReadonlyArray<{
   { id: 'ice', label: 'Ледяные', swatch: '#7dd3fc' },
   { id: 'gold', label: 'Золотые', swatch: '#facc15' },
 ];
+
+export const SHADOW_SHOE_STYLE_OPTIONS: ReadonlyArray<{
+  id: ShoeStyle;
+  label: string;
+  swatch: string;
+}> = [
+  { id: 'classic', label: 'Аэро-Джеты (SA2)', swatch: '#dc2626' },
+  { id: 'soap', label: 'Аэро-Грайнд', swatch: '#f8fafc' },
+  { id: 'cyber', label: 'Неон-Турбина', swatch: '#06b6d4' },
+  { id: 'royal', label: 'Тёмный Импульс', swatch: '#7c3aed' },
+  { id: 'flame', label: 'Форсаж Хаоса', swatch: '#f97316' },
+  { id: 'ice', label: 'Крио-Коньки', swatch: '#7dd3fc' },
+  { id: 'gold', label: 'Золотые Форсаж', swatch: '#facc15' },
+];
+
+export function getShoeOptionsForCharacter(
+  characterId: string
+): ReadonlyArray<{ id: ShoeStyle; label: string; swatch: string }> {
+  return characterId === 'shadow' ? SHADOW_SHOE_STYLE_OPTIONS : SHOE_STYLE_OPTIONS;
+}

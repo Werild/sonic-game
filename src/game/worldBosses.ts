@@ -146,6 +146,8 @@ export interface WorldBossRig {
   haloMesh: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
   wingsGroup: THREE.Group;
   laserMesh: THREE.Mesh;
   telegraphRing: THREE.Mesh;
@@ -182,17 +184,26 @@ export function buildWorldBossModel(archetype: WorldBossArchetype): WorldBossRig
   const hitMats = [armorMat, trimMat];
   const baseColors = [archetype.bodyColor, archetype.accentColor];
 
-  // Ground pedestal / legs
+  // Articulated Colossal Legs (hip pivots at y = 8.6 so boss strides visibly while roaming)
   const legGeo = new THREE.CylinderGeometry(1.5, 2.2, 8.2, 8);
   const footGeo = new THREE.BoxGeometry(3.8, 1.8, 5.2);
-  [-3.2, 3.2].forEach((lx) => {
+  const buildBossLeg = (side: -1 | 1): THREE.Group => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(side * 3.2, 8.6, 0);
     const leg = new THREE.Mesh(legGeo, armorMat);
-    leg.position.set(lx, 4.4, 0);
-    const foot = new THREE.Mesh(footGeo, trimMat);
-    foot.position.set(lx, 0.9, 0.8);
+    leg.position.set(0, -4.2, 0);
     leg.castShadow = true;
-    bodyGroup.add(leg, foot);
-  });
+    const kneeGlow = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 2.8), glowMat);
+    kneeGlow.position.set(0, -3.5, 1.3);
+    const foot = new THREE.Mesh(footGeo, trimMat);
+    foot.position.set(0, -7.7, 0.8);
+    foot.castShadow = true;
+    legPivot.add(leg, kneeGlow, foot);
+    return legPivot;
+  };
+  const leftLeg = buildBossLeg(-1);
+  const rightLeg = buildBossLeg(1);
+  bodyGroup.add(leftLeg, rightLeg);
 
   // Pelvis / Waist core
   const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 3.1, 3.4, 8), armorMat);
@@ -332,6 +343,8 @@ export function buildWorldBossModel(archetype: WorldBossArchetype): WorldBossRig
     haloMesh,
     leftArm,
     rightArm,
+    leftLeg,
+    rightLeg,
     wingsGroup,
     laserMesh,
     telegraphRing,

@@ -153,6 +153,7 @@ export type MinimapMarkerKind =
   | 'portal'
   | 'npc'
   | 'titan'
+  | 'world_boss'
   | 'arena'
   | 'event'
   | 'activity'

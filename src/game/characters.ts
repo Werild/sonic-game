@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ProceduralTextures } from './shaders';
-import { CharacterCustomization, PlayableCharacterId } from './types';
+import { CharacterCustomization, PlayableCharacterId, ShoeStyle } from './types';
 
 export interface QuillPart {
   mesh: THREE.Object3D;
@@ -3632,7 +3632,192 @@ export function createPlayableCharacterRig(
     shin.add(shoeGroup);
 
     const chosenShoe = custom.shoeStyle || 'classic';
-    if (chosenShoe === 'soap') {
+    if (characterId === 'shadow') {
+      // Shadow ALWAYS wears Rocket Air Shoes (hover skates + twin thruster pods + jet flames)
+      // with distinct silhouettes/finishes across all 7 shoe variants!
+      const styleMap: Record<
+        ShoeStyle,
+        {
+          shell: number;
+          shellEmissive?: number;
+          shellRough?: number;
+          shellMetal?: number;
+          trim: number;
+          trimEmissive?: number;
+          trimInt?: number;
+          sole: number;
+          flame: number;
+          hasGrindPlate?: boolean;
+          hasTwinFin?: boolean;
+        }
+      > = {
+        classic: {
+          shell: 0xf8fafc,
+          trim: 0xdc2626,
+          trimEmissive: 0x991b1b,
+          trimInt: 0.45,
+          sole: 0x111827,
+          flame: 0xff7b29,
+        },
+        soap: {
+          shell: 0xf1f5f9,
+          trim: 0xef4444,
+          trimEmissive: 0xb91c1c,
+          trimInt: 0.4,
+          sole: 0xcbd5e1,
+          flame: 0xff6b2b,
+          hasGrindPlate: true,
+        },
+        cyber: {
+          shell: 0x0f172a,
+          shellRough: 0.28,
+          shellMetal: 0.68,
+          trim: 0x06b6d4,
+          trimEmissive: 0x22d3ee,
+          trimInt: 1.35,
+          sole: 0x083344,
+          flame: 0x22d3ee,
+          hasTwinFin: true,
+        },
+        royal: {
+          shell: 0x312e81,
+          trim: 0xfacc15,
+          trimEmissive: 0xb45309,
+          trimInt: 0.45,
+          sole: 0x1e1b4b,
+          flame: 0xc084fc,
+          hasTwinFin: true,
+        },
+        flame: {
+          shell: 0x9a3412,
+          shellEmissive: 0x7c2d12,
+          trim: 0xfbbf24,
+          trimEmissive: 0xf97316,
+          trimInt: 1.3,
+          sole: 0x1c1917,
+          flame: 0xfde047,
+          hasTwinFin: true,
+        },
+        ice: {
+          shell: 0xbae6fd,
+          shellEmissive: 0x0284c7,
+          shellRough: 0.08,
+          trim: 0xf0f9ff,
+          trimEmissive: 0x38bdf8,
+          trimInt: 0.95,
+          sole: 0x0c4a6e,
+          flame: 0x7dd3fc,
+        },
+        gold: {
+          shell: 0xfacc15,
+          shellEmissive: 0xb45309,
+          shellRough: 0.16,
+          shellMetal: 0.92,
+          trim: 0xdc2626,
+          trimEmissive: 0x991b1b,
+          trimInt: 0.6,
+          sole: 0x1f2937,
+          flame: 0xfef08a,
+          hasTwinFin: true,
+        },
+      };
+      const cfg = styleMap[chosenShoe] || styleMap.classic;
+      const airShellMat = new THREE.MeshPhysicalMaterial({
+        color: cfg.shell,
+        emissive: cfg.shellEmissive ?? 0x000000,
+        emissiveIntensity: cfg.shellEmissive ? 0.32 : 0,
+        roughness: cfg.shellRough ?? 0.2,
+        metalness: cfg.shellMetal ?? 0.18,
+        clearcoat: 0.88,
+      });
+      const jetTrimMat = new THREE.MeshStandardMaterial({
+        color: cfg.trim,
+        emissive: cfg.trimEmissive ?? cfg.trim,
+        emissiveIntensity: cfg.trimInt ?? 0.42,
+        roughness: 0.24,
+        metalness: 0.48,
+      });
+      const airSoleMat = new THREE.MeshStandardMaterial({
+        color: cfg.sole,
+        roughness: cfg.hasGrindPlate ? 0.18 : 0.45,
+        metalness: cfg.hasGrindPlate ? 0.9 : 0.42,
+      });
+
+      const sole = new THREE.Mesh(makeContouredSoleGeometry(0.162, -0.172, 0.365, 0.058), airSoleMat);
+      sole.position.set(0, -0.116, 0.02);
+      sole.castShadow = true;
+      shoeGroup.add(sole);
+
+      // Skate hover keel & optional chrome grind rail under arch
+      const skateKeel = new THREE.Mesh(
+        new THREE.BoxGeometry(cfg.hasGrindPlate ? 0.22 : 0.16, 0.032, 0.32),
+        cfg.hasGrindPlate ? airSoleMat : jetTrimMat
+      );
+      skateKeel.position.set(0, -0.145, 0.01);
+      shoeGroup.add(skateKeel);
+
+      const upper = new THREE.Mesh(makeSculptedSneakerUpperGeometry(0.154, 0.47), airShellMat);
+      upper.position.set(0, -0.018, 0.095);
+      upper.castShadow = true;
+      shoeGroup.add(upper);
+
+      const jetBand = new THREE.Mesh(
+        new THREE.TorusGeometry(0.148, 0.03, 10, 22, Math.PI * 1.18),
+        jetTrimMat
+      );
+      jetBand.rotation.z = -Math.PI * 0.075;
+      jetBand.position.set(0, -0.034, 0.095);
+      jetBand.scale.set(1.07, 1.12, 1.38);
+      shoeGroup.add(jetBand);
+
+      const tongue = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.145, 8, 12), airSoleMat);
+      tongue.rotation.x = 0.88;
+      tongue.position.set(0, 0.064, -0.01);
+      shoeGroup.add(tongue);
+
+      if (cfg.hasTwinFin) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.11, 0.15), jetTrimMat);
+        fin.rotation.x = -0.35;
+        fin.position.set(0, 0.045, -0.12);
+        shoeGroup.add(fin);
+      }
+
+      // Twin side hover thruster pods
+      [-0.178, 0.178].forEach((tx) => {
+        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.084, 0.3, 14), airSoleMat);
+        pod.rotation.x = Math.PI / 2 + 0.24;
+        pod.position.set(tx, -0.032, 0.032);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.02, 8, 16), jetTrimMat);
+        rim.position.set(tx, -0.068, -0.11);
+        const intakeRing = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 8, 14), goldMat);
+        intakeRing.position.set(tx, -0.002, 0.16);
+        shoeGroup.add(pod, rim, intakeRing);
+      });
+
+      // Dual aft/downward hover rocket nozzles + additive jet flames
+      [-0.082, 0.082].forEach((nx) => {
+        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.075, 0.082, 12), goldMat);
+        nozzle.rotation.x = 0.26;
+        nozzle.position.set(nx, -0.155, -0.01);
+        shoeGroup.add(nozzle);
+
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.098, 0.48, 10),
+          new THREE.MeshBasicMaterial({
+            color: cfg.flame,
+            transparent: true,
+            opacity: 0.92,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        flame.rotation.x = Math.PI + 0.42;
+        flame.position.set(nx, -0.32, -0.14);
+        flame.visible = false;
+        shoeGroup.add(flame);
+        jetFlames.push(flame);
+      });
+    } else if (chosenShoe === 'soap') {
       const soapWhite = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.2, clearcoat: 0.85 });
       const soapRed = new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.22, clearcoat: 0.8 });
       const grindSteel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.18, metalness: 0.92 });
@@ -3656,76 +3841,6 @@ export function createPlayableCharacterRig(
     } else if (chosenShoe === 'gold') {
       const champGold = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xb45309, emissiveIntensity: 0.35, roughness: 0.16, metalness: 0.94 });
       buildChunkySpeedShoe(shoeGroup, side, champGold, soleMat, gloveMat, goldMat, goldMat, gloveMat);
-    } else if (characterId === 'shadow') {
-      // Shadow's Iconic Rocket Air Shoes with contoured sole & twin thruster jets
-      const airShellMat = new THREE.MeshPhysicalMaterial({
-        color: 0xf8fafc,
-        roughness: 0.2,
-        metalness: 0.14,
-        clearcoat: 0.85,
-      });
-      const crimsonJetMat = new THREE.MeshStandardMaterial({
-        color: 0xdc2626,
-        emissive: 0x991b1b,
-        emissiveIntensity: 0.42,
-        roughness: 0.26,
-        metalness: 0.42,
-      });
-
-      const sole = new THREE.Mesh(makeContouredSoleGeometry(0.158, -0.165, 0.355, 0.056), soleMat);
-      sole.position.set(0, -0.116, 0.02);
-      sole.castShadow = true;
-      shoeGroup.add(sole);
-
-      const upper = new THREE.Mesh(makeSculptedSneakerUpperGeometry(0.152, 0.46), airShellMat);
-      upper.position.set(0, -0.018, 0.095);
-      upper.castShadow = true;
-      shoeGroup.add(upper);
-
-      const crimsonBand = new THREE.Mesh(
-        new THREE.TorusGeometry(0.146, 0.028, 10, 22, Math.PI * 1.15),
-        crimsonJetMat
-      );
-      crimsonBand.rotation.z = -Math.PI * 0.075;
-      crimsonBand.position.set(0, -0.036, 0.095);
-      crimsonBand.scale.set(1.06, 1.1, 1.35);
-      shoeGroup.add(crimsonBand);
-
-      const tongue = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.14, 8, 12), soleMat);
-      tongue.rotation.x = 0.88;
-      tongue.position.set(0, 0.062, -0.01);
-      shoeGroup.add(tongue);
-
-      [-0.175, 0.175].forEach((tx) => {
-        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.08, 0.28, 14), soleMat);
-        pod.rotation.x = Math.PI / 2 + 0.22;
-        pod.position.set(tx, -0.035, 0.035);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.018, 8, 16), crimsonJetMat);
-        rim.position.set(tx, -0.065, -0.1);
-        shoeGroup.add(pod, rim);
-      });
-
-      [-0.08, 0.08].forEach((nx) => {
-        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 0.075, 12), goldMat);
-        nozzle.position.set(nx, -0.16, 0.02);
-        shoeGroup.add(nozzle);
-
-        const flame = new THREE.Mesh(
-          new THREE.ConeGeometry(0.095, 0.44, 10),
-          new THREE.MeshBasicMaterial({
-            color: 0xff7b29,
-            transparent: true,
-            opacity: 0.9,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
-        );
-        flame.rotation.x = Math.PI + 0.38;
-        flame.position.set(nx, -0.33, -0.12);
-        flame.visible = false;
-        shoeGroup.add(flame);
-        jetFlames.push(flame);
-      });
     } else if (characterId === 'knuckles') {
       const greenBandMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.38, metalness: 0.1 });
       const heavySoleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.32 });

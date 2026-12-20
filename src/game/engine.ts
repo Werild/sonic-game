@@ -565,6 +565,12 @@ export class StarfallGameEngine {
   // Roaming Multiplayer World Boss State
   private worldBossSync: WorldBossSyncPayload | null = null;
   private worldBossRig: WorldBossRig | null = null;
+  private worldBossTargetPos = new THREE.Vector3();
+  private worldBossWalkPhase = 0;
+  private worldBossStepSign = 1;
+  private gpBossHome = { x: 0, z: 0 };
+  private gpBossPatrolAngle = 0;
+  private gpBossSyncTimer = 0;
   private worldBossAttackState: 'idle' | 'stomp' | 'laser' = 'idle';
   private worldBossAttackTimer = 0;
   private worldBossHitFlash = 0;
@@ -2254,6 +2260,14 @@ export class StarfallGameEngine {
       rp.rig.leftLeg.visible = !isBall;
       rp.rig.rightLeg.visible = !isBall;
 
+      let rBodyRotY = 0;
+      let rBodyRotZ = 0;
+      let rHeadRotY = 0;
+      let rLLegY = 0;
+      let rRLegY = 0;
+      let rLLegZ = 0;
+      let rRLegZ = 0;
+
       if (isBall) {
         rp.rig.spinBall.rotation.x += dt * 26;
         rp.rig.spinBall.rotation.y += dt * 7;
@@ -2292,25 +2306,52 @@ export class StarfallGameEngine {
         rp.rig.leftShin.rotation.x = 0.14;
         rp.rig.rightShin.rotation.x = 0.2;
       } else if (rp.smoothSpeed > 1.35 && !isAir) {
-        // Drive gait from smoothed, sub-frame-precision speed to avoid cadence popping.
         const gaitSpeed = THREE.MathUtils.clamp(rp.smoothSpeed / 48, 0, 1);
-        rp.runPhase += dt * THREE.MathUtils.lerp(6.5, 25.5, Math.sqrt(gaitSpeed));
-        const s = Math.sin(rp.runPhase);
-        const c = Math.cos(rp.runPhase);
-        const stride = 0.42 + speedRatio * 0.78;
         const sprintBlend = THREE.MathUtils.smoothstep(rp.smoothSpeed, 7.5, 16.5);
-        rp.rig.bodyGroup.position.y = 1.03 + Math.abs(c) * 0.06;
-        rp.rig.bodyGroup.rotation.x = 0.14 + speedRatio * 0.42;
-        rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;
-        rp.rig.leftLeg.rotation.x = s * stride;
-        rp.rig.rightLeg.rotation.x = -s * stride;
-        rp.rig.leftShin.rotation.x = THREE.MathUtils.clamp(-c * 1.1 + 0.35, 0.06, 1.55);
-        rp.rig.rightShin.rotation.x = THREE.MathUtils.clamp(c * 1.1 + 0.35, 0.06, 1.55);
-        const aero = 1.14 + speedRatio * 0.24;
-        rp.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-s * 0.7, aero, sprintBlend);
-        rp.rig.rightArm.rotation.x = THREE.MathUtils.lerp(s * 0.7, aero, sprintBlend);
-        rp.rig.leftArm.rotation.z = -0.22;
-        rp.rig.rightArm.rotation.z = 0.22;
+        if (rp.characterId === 'shadow') {
+          // Shadow's signature hover/ice-skating stride
+          rp.runPhase += dt * THREE.MathUtils.lerp(4.8, 12.6, Math.sqrt(gaitSpeed));
+          const s = Math.sin(rp.runPhase);
+          const c = Math.cos(rp.runPhase);
+          const skatePush = 0.48 + speedRatio * 0.34;
+          rp.rig.bodyGroup.position.y = 1.0 + Math.abs(c) * 0.025;
+          rp.rig.bodyGroup.rotation.x = 0.22 + speedRatio * 0.36;
+          rBodyRotY = s * (0.2 + speedRatio * 0.1);
+          rBodyRotZ = -s * (0.1 + speedRatio * 0.08);
+          rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;
+          rHeadRotY = -rBodyRotY * 0.85;
+          rp.rig.leftLeg.rotation.x = s * skatePush;
+          rp.rig.rightLeg.rotation.x = -s * skatePush;
+          rLLegZ = -0.14 - Math.max(0, s) * 0.2;
+          rRLegZ = 0.14 + Math.max(0, -s) * 0.2;
+          rLLegY = 0.18 + s * 0.12;
+          rRLegY = -0.18 + s * 0.12;
+          rp.rig.leftShin.rotation.x = THREE.MathUtils.clamp(c * 0.25 + 0.4, 0.2, 0.75);
+          rp.rig.rightShin.rotation.x = THREE.MathUtils.clamp(-c * 0.25 + 0.4, 0.2, 0.75);
+          const aero = 1.08 + speedRatio * 0.24;
+          rp.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-s * 0.62, aero, sprintBlend);
+          rp.rig.rightArm.rotation.x = THREE.MathUtils.lerp(s * 0.62, aero, sprintBlend);
+          rp.rig.leftArm.rotation.z = THREE.MathUtils.lerp(-0.3, -0.38, sprintBlend);
+          rp.rig.rightArm.rotation.z = THREE.MathUtils.lerp(0.3, 0.38, sprintBlend);
+        } else {
+          // Drive gait from smoothed, sub-frame-precision speed to avoid cadence popping.
+          rp.runPhase += dt * THREE.MathUtils.lerp(6.5, 25.5, Math.sqrt(gaitSpeed));
+          const s = Math.sin(rp.runPhase);
+          const c = Math.cos(rp.runPhase);
+          const stride = 0.42 + speedRatio * 0.78;
+          rp.rig.bodyGroup.position.y = 1.03 + Math.abs(c) * 0.06;
+          rp.rig.bodyGroup.rotation.x = 0.14 + speedRatio * 0.42;
+          rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;
+          rp.rig.leftLeg.rotation.x = s * stride;
+          rp.rig.rightLeg.rotation.x = -s * stride;
+          rp.rig.leftShin.rotation.x = THREE.MathUtils.clamp(-c * 1.1 + 0.35, 0.06, 1.55);
+          rp.rig.rightShin.rotation.x = THREE.MathUtils.clamp(c * 1.1 + 0.35, 0.06, 1.55);
+          const aero = 1.14 + speedRatio * 0.24;
+          rp.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-s * 0.7, aero, sprintBlend);
+          rp.rig.rightArm.rotation.x = THREE.MathUtils.lerp(s * 0.7, aero, sprintBlend);
+          rp.rig.leftArm.rotation.z = -0.22;
+          rp.rig.rightArm.rotation.z = 0.22;
+        }
       } else if (isAir) {
         rp.rig.bodyGroup.position.y = 1.03;
         rp.rig.bodyGroup.rotation.x = rp.isBoosting ? 0.48 : 0.18;
@@ -2338,18 +2379,18 @@ export class StarfallGameEngine {
         rp.rig.rightArm.rotation.z = 0.14;
       }
 
-      rp.rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.y, 0, 18, dt);
-      rp.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.z, 0, 18, dt);
-      rp.rig.headGroup.rotation.y = THREE.MathUtils.damp(rp.rig.headGroup.rotation.y, 0, 16, dt);
+      rp.rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.y, rBodyRotY, 16, dt);
+      rp.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.z, rBodyRotZ, 16, dt);
+      rp.rig.headGroup.rotation.y = THREE.MathUtils.damp(rp.rig.headGroup.rotation.y, rHeadRotY, 14, dt);
       rp.rig.headGroup.rotation.z = THREE.MathUtils.damp(rp.rig.headGroup.rotation.z, 0, 16, dt);
       rp.rig.leftArm.rotation.y = THREE.MathUtils.damp(rp.rig.leftArm.rotation.y, 0, 18, dt);
       rp.rig.rightArm.rotation.y = THREE.MathUtils.damp(rp.rig.rightArm.rotation.y, 0, 18, dt);
       rp.rig.leftForearm.rotation.z = THREE.MathUtils.damp(rp.rig.leftForearm.rotation.z, 0, 18, dt);
       rp.rig.rightForearm.rotation.z = THREE.MathUtils.damp(rp.rig.rightForearm.rotation.z, 0, 18, dt);
-      rp.rig.leftLeg.rotation.y = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.y, 0, 18, dt);
-      rp.rig.rightLeg.rotation.y = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.y, 0, 18, dt);
-      rp.rig.leftLeg.rotation.z = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.z, 0, 18, dt);
-      rp.rig.rightLeg.rotation.z = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.z, 0, 18, dt);
+      rp.rig.leftLeg.rotation.y = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.y, rLLegY, 16, dt);
+      rp.rig.rightLeg.rotation.y = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.y, rRLegY, 16, dt);
+      rp.rig.leftLeg.rotation.z = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.z, rLLegZ, 16, dt);
+      rp.rig.rightLeg.rotation.z = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.z, rRLegZ, 16, dt);
 
       if (rp.meleeSwingTimer > 0) {
         rp.meleeSwingTimer = Math.max(0, rp.meleeSwingTimer - dt);
@@ -2391,7 +2432,11 @@ export class StarfallGameEngine {
         }
       }
       if (rp.rig.jetFlames && rp.rig.jetFlames.length > 0) {
-        const showJet = rp.isBoosting || rp.abilityActive || rp.speed > 13.5 || rp.isSuperForm;
+        const showJet =
+          rp.isBoosting ||
+          rp.abilityActive ||
+          rp.speed > (rp.characterId === 'shadow' ? 1.35 : 13.5) ||
+          rp.isSuperForm;
         for (let ji = 0; ji < rp.rig.jetFlames.length; ji++) {
           const jf = rp.rig.jetFlames[ji];
           jf.visible = showJet;
@@ -5389,6 +5434,10 @@ export class StarfallGameEngine {
     let headRotY = 0;
     let lLegX = 0;
     let rLegX = 0;
+    let lLegY = 0;
+    let rLegY = 0;
+    let lLegZ = 0;
+    let rLegZ = 0;
     let lShinX = 0.14;
     let rShinX = 0.14;
     let lShoeX = 0;
@@ -5558,73 +5607,142 @@ export class StarfallGameEngine {
         );
       }
     } else if (p.speed > 1.2) {
-      // Fluid Run -> Full Supersonic Aero Sprint cycle (phase-integrated so speed changes never jitter!)
-      this.runPhase += dt * (7.5 + speedRatio * 18.5);
-      const s = Math.sin(this.runPhase);
-      const c = Math.cos(this.runPhase);
-      const stride = 0.58 + speedRatio * 0.66;
       const sprintBlend = THREE.MathUtils.smoothstep(p.speed, 7.5, 16.5);
 
-      // Footstep grass/dust puff OR water hydroplane spray when stride crosses peak
-      const footSign = s >= 0 ? 1 : -1;
-      if ((p.grounded || p.activeWall) && footSign !== this.prevFootSign) {
-        this.prevFootSign = footSign;
-        if (p.speed > 5) {
+      if (this.activeCharacterId === 'shadow') {
+        // Shadow's iconic Rocket-Skate / Ice-Skating locomotion (long smooth carving glides + jet sparks)
+        this.runPhase += dt * (4.8 + speedRatio * 7.8);
+        const s = Math.sin(this.runPhase);
+        const c = Math.cos(this.runPhase);
+        const skatePush = 0.48 + speedRatio * 0.36;
+
+        const skateSign = s >= 0 ? 1 : -1;
+        if ((p.grounded || p.activeWall) && skateSign !== this.prevFootSign) {
+          this.prevFootSign = skateSign;
           this.spawnVfx(
-            p.position.x + (Math.random() - 0.5) * 0.3,
-            p.position.y + (p.waterSkimming ? 0.06 : 0.12),
-            p.position.z + (Math.random() - 0.5) * 0.3,
-            (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
-            (p.waterSkimming ? 2.4 : 1.4) + Math.random() * 1.8,
-            (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
-            p.waterSkimming ? 0xe0f2fe : p.activeWall ? 0x22e8ff : p.isBoosting ? 0x38bdf8 : 0xbef264,
-            (p.waterSkimming ? 0.95 : 0.72) + speedRatio * 0.4,
-            0.34
+            p.position.x + (Math.random() - 0.5) * 0.35,
+            p.position.y + (p.waterSkimming ? 0.06 : 0.1),
+            p.position.z + (Math.random() - 0.5) * 0.35,
+            (Math.random() - 0.5) * 3.4,
+            1.6 + Math.random() * 1.8,
+            (Math.random() - 0.5) * 3.4,
+            p.waterSkimming ? 0xe0f2fe : 0xff7b29,
+            0.85 + speedRatio * 0.4,
+            0.3
           );
         }
+        if ((p.grounded || p.waterSkimming) && Math.random() < 0.72) {
+          this.spawnVfx(
+            p.position.x + (Math.random() - 0.5) * 0.48,
+            p.waterSkimming ? -0.22 : p.position.y + 0.08,
+            p.position.z + (Math.random() - 0.5) * 0.48,
+            -p.velocity.x * 0.14 + (Math.random() - 0.5) * 2.5,
+            1.1 + Math.random() * 1.9,
+            -p.velocity.z * 0.14 + (Math.random() - 0.5) * 2.5,
+            p.waterSkimming ? 0xe0f2fe : Math.random() < 0.55 ? 0xff7b29 : 0xfbbf24,
+            0.78 + speedRatio * 0.35,
+            0.24
+          );
+        }
+
+        // Low aerodynamic glide stance with graceful side-to-side carving roll & hip carve
+        bodyY = 1.0 + Math.abs(c) * 0.024;
+        bodyRotX = 0.22 + speedRatio * 0.36;
+        bodyRotY = s * (0.2 + speedRatio * 0.11);
+        bodyRotZ = -s * (0.1 + speedRatio * 0.09);
+        headRotX = -bodyRotX * 0.78;
+        headRotY = -bodyRotY * 0.85;
+
+        // Sweeping diagonal skate push-offs + bent gliding knee
+        lLegX = s * skatePush;
+        rLegX = -s * skatePush;
+        lLegZ = -0.14 - Math.max(0, s) * 0.22;
+        rLegZ = 0.14 + Math.max(0, -s) * 0.22;
+        lLegY = 0.18 + s * 0.13;
+        rLegY = -0.18 + s * 0.13;
+        lShinX = THREE.MathUtils.clamp(c * 0.26 + 0.42, 0.2, 0.76);
+        rShinX = THREE.MathUtils.clamp(-c * 0.26 + 0.42, 0.2, 0.76);
+        lShoeX = -s * 0.26 + 0.16;
+        rShoeX = s * 0.26 + 0.16;
+
+        // Speed-skater counter-swing smoothly blending into Shadow's cool swept-back sprint arms
+        const skateArmL = -s * 0.64;
+        const skateArmR = s * 0.64;
+        const aeroBase = 1.08 + speedRatio * 0.24;
+        lArmX = THREE.MathUtils.lerp(skateArmL, aeroBase + s * 0.06, sprintBlend);
+        rArmX = THREE.MathUtils.lerp(skateArmR, aeroBase - s * 0.06, sprintBlend);
+        lArmZ = THREE.MathUtils.lerp(-0.28, -0.38 - speedRatio * 0.06, sprintBlend);
+        rArmZ = THREE.MathUtils.lerp(0.28, 0.38 + speedRatio * 0.06, sprintBlend);
+        lForeX = THREE.MathUtils.lerp(-0.48, 0.14, sprintBlend);
+        rForeX = THREE.MathUtils.lerp(-0.48, 0.14, sprintBlend);
+      } else {
+        // Fluid Run -> Full Supersonic Aero Sprint cycle (phase-integrated so speed changes never jitter!)
+        this.runPhase += dt * (7.5 + speedRatio * 18.5);
+        const s = Math.sin(this.runPhase);
+        const c = Math.cos(this.runPhase);
+        const stride = 0.58 + speedRatio * 0.66;
+
+        // Footstep grass/dust puff OR water hydroplane spray when stride crosses peak
+        const footSign = s >= 0 ? 1 : -1;
+        if ((p.grounded || p.activeWall) && footSign !== this.prevFootSign) {
+          this.prevFootSign = footSign;
+          if (p.speed > 5) {
+            this.spawnVfx(
+              p.position.x + (Math.random() - 0.5) * 0.3,
+              p.position.y + (p.waterSkimming ? 0.06 : 0.12),
+              p.position.z + (Math.random() - 0.5) * 0.3,
+              (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
+              (p.waterSkimming ? 2.4 : 1.4) + Math.random() * 1.8,
+              (Math.random() - 0.5) * (p.waterSkimming ? 4.2 : 2.2),
+              p.waterSkimming ? 0xe0f2fe : p.activeWall ? 0x22e8ff : p.isBoosting ? 0x38bdf8 : 0xbef264,
+              (p.waterSkimming ? 0.95 : 0.72) + speedRatio * 0.4,
+              0.34
+            );
+          }
+        }
+        if (p.waterSkimming && Math.random() < 0.78) {
+          this.spawnVfx(
+            p.position.x + (Math.random() - 0.5) * 0.55,
+            -0.22,
+            p.position.z + (Math.random() - 0.5) * 0.55,
+            -p.velocity.x * 0.14 + (Math.random() - 0.5) * 3.8,
+            1.8 + Math.random() * 2.8,
+            -p.velocity.z * 0.14 + (Math.random() - 0.5) * 3.8,
+            0xe0f2fe,
+            0.9 + Math.random() * 0.45,
+            0.32
+          );
+        }
+
+        // Vertical bounce + athletic hip counter-twist synced to strides
+        bodyY = 1.03 + Math.abs(c) * (0.06 + speedRatio * 0.05) - speedRatio * 0.04;
+        bodyRotX = 0.14 + speedRatio * 0.44;
+        bodyRotY = c * 0.14 * THREE.MathUtils.clamp(p.speed / 26, 0.35, 1);
+        bodyRotZ = s * 0.045;
+        headRotX = -bodyRotX * 0.78;
+        headRotY = -bodyRotY * 0.65;
+
+        // Athletic leg swing + crisp knee fold on back-kick recovery
+        lLegX = s * stride;
+        rLegX = -s * stride;
+        lShinX = THREE.MathUtils.clamp(-c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
+        rShinX = THREE.MathUtils.clamp(c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
+        lShoeX = c * 0.32;
+        rShoeX = -c * 0.32;
+
+        // Smooth arm transition from slow jog pump -> iconic Sonic swept-back Aero Sprint (+X rotates arms behind -Z)
+        const jogArmL = -s * 0.72;
+        const jogArmR = s * 0.72;
+        const aeroBase = 1.16 + speedRatio * 0.26;
+        const lAeroArm = aeroBase + s * 0.09;
+        const rAeroArm = aeroBase - s * 0.09;
+        lArmX = THREE.MathUtils.lerp(jogArmL, lAeroArm, sprintBlend);
+        rArmX = THREE.MathUtils.lerp(jogArmR, rAeroArm, sprintBlend);
+        lArmZ = THREE.MathUtils.lerp(-0.18, -0.34 - speedRatio * 0.08, sprintBlend);
+        rArmZ = THREE.MathUtils.lerp(0.18, 0.34 + speedRatio * 0.08, sprintBlend);
+        lForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
+        rForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
       }
-      if (p.waterSkimming && Math.random() < 0.78) {
-        this.spawnVfx(
-          p.position.x + (Math.random() - 0.5) * 0.55,
-          -0.22,
-          p.position.z + (Math.random() - 0.5) * 0.55,
-          -p.velocity.x * 0.14 + (Math.random() - 0.5) * 3.8,
-          1.8 + Math.random() * 2.8,
-          -p.velocity.z * 0.14 + (Math.random() - 0.5) * 3.8,
-          0xe0f2fe,
-          0.9 + Math.random() * 0.45,
-          0.32
-        );
-      }
-
-      // Vertical bounce + athletic hip counter-twist synced to strides
-      bodyY = 1.03 + Math.abs(c) * (0.06 + speedRatio * 0.05) - speedRatio * 0.04;
-      bodyRotX = 0.14 + speedRatio * 0.44;
-      bodyRotY = c * 0.14 * THREE.MathUtils.clamp(p.speed / 26, 0.35, 1);
-      bodyRotZ = s * 0.045;
-      headRotX = -bodyRotX * 0.78;
-      headRotY = -bodyRotY * 0.65;
-
-      // Athletic leg swing + crisp knee fold on back-kick recovery
-      lLegX = s * stride;
-      rLegX = -s * stride;
-      lShinX = THREE.MathUtils.clamp(-c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
-      rShinX = THREE.MathUtils.clamp(c * (0.85 + speedRatio * 0.65) + 0.35, 0.06, 1.65);
-      lShoeX = c * 0.32;
-      rShoeX = -c * 0.32;
-
-      // Smooth arm transition from slow jog pump -> iconic Sonic swept-back Aero Sprint (+X rotates arms behind -Z)
-      const jogArmL = -s * 0.72;
-      const jogArmR = s * 0.72;
-      const aeroBase = 1.16 + speedRatio * 0.26;
-      const lAeroArm = aeroBase + s * 0.09;
-      const rAeroArm = aeroBase - s * 0.09;
-      lArmX = THREE.MathUtils.lerp(jogArmL, lAeroArm, sprintBlend);
-      rArmX = THREE.MathUtils.lerp(jogArmR, rAeroArm, sprintBlend);
-      lArmZ = THREE.MathUtils.lerp(-0.18, -0.34 - speedRatio * 0.08, sprintBlend);
-      rArmZ = THREE.MathUtils.lerp(0.18, 0.34 + speedRatio * 0.08, sprintBlend);
-      lForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
-      rForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
     } else {
       // Idle relaxed breathing & subtle weight shift
       const breath = Math.sin(this.elapsed * 2.4);
@@ -5680,10 +5798,10 @@ export class StarfallGameEngine {
     this.hero.rightForearm.rotation.x = THREE.MathUtils.damp(this.hero.rightForearm.rotation.x, rForeX, 18, dt);
     this.hero.leftForearm.rotation.z = THREE.MathUtils.damp(this.hero.leftForearm.rotation.z, 0, 16, dt);
     this.hero.rightForearm.rotation.z = THREE.MathUtils.damp(this.hero.rightForearm.rotation.z, 0, 16, dt);
-    this.hero.leftLeg.rotation.y = THREE.MathUtils.damp(this.hero.leftLeg.rotation.y, 0, 16, dt);
-    this.hero.rightLeg.rotation.y = THREE.MathUtils.damp(this.hero.rightLeg.rotation.y, 0, 16, dt);
-    this.hero.leftLeg.rotation.z = THREE.MathUtils.damp(this.hero.leftLeg.rotation.z, 0, 16, dt);
-    this.hero.rightLeg.rotation.z = THREE.MathUtils.damp(this.hero.rightLeg.rotation.z, 0, 16, dt);
+    this.hero.leftLeg.rotation.y = THREE.MathUtils.damp(this.hero.leftLeg.rotation.y, lLegY, 16, dt);
+    this.hero.rightLeg.rotation.y = THREE.MathUtils.damp(this.hero.rightLeg.rotation.y, rLegY, 16, dt);
+    this.hero.leftLeg.rotation.z = THREE.MathUtils.damp(this.hero.leftLeg.rotation.z, lLegZ, 16, dt);
+    this.hero.rightLeg.rotation.z = THREE.MathUtils.damp(this.hero.rightLeg.rotation.z, rLegZ, 16, dt);
 
     // Biomechanical melee punch / kick blend applied cleanly over locomotion pose
     if (this.meleeAnimTimer > 0 && !isBall) {
@@ -5763,7 +5881,12 @@ export class StarfallGameEngine {
       }
     }
     if (this.hero.jetFlames && this.hero.jetFlames.length > 0) {
-      const showJet = p.isBoosting || p.airBoostTimer > 0 || p.abilityActive || p.speed > 13.5 || p.isSuperForm;
+      const showJet =
+        p.isBoosting ||
+        p.airBoostTimer > 0 ||
+        p.abilityActive ||
+        p.speed > (this.activeCharacterId === 'shadow' ? 1.35 : 13.5) ||
+        p.isSuperForm;
       for (let ji = 0; ji < this.hero.jetFlames.length; ji++) {
         const jf = this.hero.jetFlames[ji];
         jf.visible = showJet;
@@ -6629,15 +6752,15 @@ export class StarfallGameEngine {
     if (this.playerDeathState?.active || p.invulnTimer > 0 || p.isSuperForm) return;
 
     if (this.rings > 0) {
-      const lostCount = this.rings;
-      const visualBurst = Math.min(32, lostCount);
-      this.rings = 0;
+      const lostCount = Math.max(1, Math.ceil(this.rings * 0.5));
+      const visualBurst = Math.min(28, lostCount);
+      this.rings = Math.max(0, this.rings - lostCount);
       p.invulnTimer = 2.15;
       this.cameraShake = Math.max(this.cameraShake, 0.55);
       soundEngine.playRingScatter();
       this.scatterRings(p.position, visualBurst);
       this.spawnVfxBurst(p.position.x, p.position.y + 1.0, p.position.z, 18, 0xffd700, 12, 1.1);
-      this.onToast(`${sourceLabel}! Потеряны все кольца (${lostCount}) — собери их обратно!`);
+      this.onToast(`${sourceLabel}! Потеряна половина колец (−${lostCount}) — собери их обратно!`);
 
       const away = p.position.clone().sub(sourcePos).setY(0);
       if (away.lengthSq() < 0.001) {
@@ -6781,8 +6904,11 @@ export class StarfallGameEngine {
     if (ds.timer <= 0) {
       this.playerDeathState = null;
       this.hp = 100;
-      this.physics.invulnTimer = 2.4;
+      this.physics.invulnTimer = 2.5;
+      this.physics.velocity.set(0, 0, 0);
+      this.physics.grounded = true;
       this.hero.root.rotation.set(0, this.physics.facingYaw, 0);
+      this.hero.bodyGroup.rotation.set(0, 0, 0);
       if (this.activeCyberStage) {
         const cp =
           this.activeCyberStage.checkpoints[this.cyberCheckpointIdx] ??
@@ -6790,13 +6916,15 @@ export class StarfallGameEngine {
         this.physics.resetPosition(cp.x, cp.z, this.activeCyberStage.startYaw);
         this.onToast('Возрождение на контрольной точке!');
       } else {
-        this.physics.resetPosition(0, 48, Math.PI);
-        this.physics.position.y = this.sampleWorldGroundHeight(0, 48) + 0.55;
-        this.onToast(
-          this.currentWorldZone === 'ares_city'
-            ? 'Возрождение на Плазе Ареса!'
-            : 'Возрождение у Алтаря Кроноса!'
-        );
+        const inAres =
+          this.currentWorldZone === 'ares_city' ||
+          (this.currentWorldZone === 'combined' && this.physics.position.z < -1375);
+        const rx = 0;
+        const rz = this.currentWorldZone === 'combined' && inAres ? ARES_COMBINED_OFFSET_Z + 48 : 48;
+        this.physics.resetPosition(rx, rz, Math.PI);
+        this.physics.position.y = this.sampleWorldGroundHeight(rx, rz) + 0.55;
+        this.physics.grounded = true;
+        this.onToast(inAres ? 'Возрождение на Плазе Ареса!' : 'Возрождение у Алтаря Кроноса!');
       }
     }
     return true;
@@ -6815,24 +6943,13 @@ export class StarfallGameEngine {
     }
   }
 
-  public teleportToWorldBoss(): void {
-    if (!this.worldBossSync || !this.worldBossSync.alive) {
-      this.onToast('Сейчас на карте нет активного мирового босса');
-      return;
-    }
-    const bx = this.worldBossSync.x;
-    const bz = this.worldBossSync.z + 36;
-    const by = this.sampleWorldGroundHeight(bx, bz) + 0.6;
-    this.physics.resetPosition(bx, bz, Math.PI);
-    this.physics.position.set(bx, by, bz);
-    this.cameraYaw = Math.PI;
-    this.onToast(`Телепорт к боссу «${this.worldBossSync.name}»!`);
-  }
-
   private spawnGpWorldBoss(): void {
     const arch = WORLD_BOSS_ARCHETYPES[Math.floor(Math.random() * WORLD_BOSS_ARCHETYPES.length)];
     const spot = WORLD_BOSS_SPAWN_SPOTS[Math.floor(Math.random() * WORLD_BOSS_SPAWN_SPOTS.length)];
     const rewardIndex = Math.floor(Math.random() * WORLD_BOSS_REWARDS.length);
+    this.gpBossHome = { x: spot.x, z: spot.z };
+    this.gpBossPatrolAngle = Math.random() * Math.PI * 2;
+    this.gpBossSyncTimer = 0;
     const boss: WorldBossSyncPayload = {
       id: `wb_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
       archetypeId: arch.id,
@@ -6863,6 +6980,7 @@ export class StarfallGameEngine {
       this.worldBossSync = boss;
       return;
     }
+    this.worldBossTargetPos.set(boss.x, 0, boss.z);
     const isNewSpawn = !this.worldBossSync || this.worldBossSync.id !== boss.id || !this.worldBossRig;
     if (isNewSpawn) {
       if (this.worldBossRig) {
@@ -6877,9 +6995,18 @@ export class StarfallGameEngine {
       this.worldBossRig = rig;
       this.worldBossAttackState = 'idle';
       this.worldBossAttackTimer = 0;
+      this.worldBossWalkPhase = 0;
       this.bossShockwaveFired = false;
       soundEngine.playThunder();
-      this.onToast(`МИРОВОЙ БОСС «${boss.name}» появился: ${boss.spotLabel}! Кто добьёт первым — заберёт награду!`);
+      this.onToast(`МИРОВОЙ БОСС «${boss.name}» появился: ${boss.spotLabel}! Найди его на карте [M]!`);
+      this.triggerSageComm(
+        `wb_${boss.id}`,
+        `Внимание! Мировой босс «${boss.name}» замечен в районе «${boss.spotLabel}». Отследи его на карте [M] и победи первым!`,
+        'alert',
+        7.5,
+        'Сейдж',
+        'sage'
+      );
     } else if (boss.hp < (this.worldBossSync?.hp ?? boss.hp)) {
       this.worldBossHitFlash = 0.14;
     }
@@ -6939,6 +7066,44 @@ export class StarfallGameEngine {
       if ((!this.worldBossSync || !this.worldBossSync.alive) && performance.now() >= this.gpNextBossSpawnAt) {
         this.gpNextBossSpawnAt = performance.now() + 600000;
         this.spawnGpWorldBoss();
+      } else if (this.worldBossSync && this.worldBossSync.alive) {
+        // Host drives continuous roaming patrol & aggro pursuit around spawn spot
+        this.gpBossPatrolAngle += dt * 0.28;
+        const pPos = this.physics.position;
+        const distSelf = Math.hypot(pPos.x - this.worldBossSync.x, pPos.z - this.worldBossSync.z);
+        let targetX = this.gpBossHome.x + Math.cos(this.gpBossPatrolAngle) * 74;
+        let targetZ = this.gpBossHome.z + Math.sin(this.gpBossPatrolAngle * 0.7) * 58;
+        if (distSelf < 140 && !this.isPointInSkyArena(pPos)) {
+          const d = distSelf || 1;
+          if (d > 18) {
+            targetX = pPos.x - ((pPos.x - this.worldBossSync.x) / d) * 16;
+            targetZ = pPos.z - ((pPos.z - this.worldBossSync.z) / d) * 16;
+          } else {
+            targetX = pPos.x + Math.cos(this.gpBossPatrolAngle * 2.2) * 18;
+            targetZ = pPos.z + Math.sin(this.gpBossPatrolAngle * 2.2) * 18;
+          }
+        }
+        const sdx = targetX - this.worldBossSync.x;
+        const sdz = targetZ - this.worldBossSync.z;
+        const sdist = Math.hypot(sdx, sdz);
+        if (sdist > 0.2) {
+          const step = Math.min(sdist, (distSelf < 140 ? 14.5 : 11.5) * dt);
+          this.worldBossSync.x += (sdx / sdist) * step;
+          this.worldBossSync.z += (sdz / sdist) * step;
+        }
+        const ox = this.worldBossSync.x - this.gpBossHome.x;
+        const oz = this.worldBossSync.z - this.gpBossHome.z;
+        const od = Math.hypot(ox, oz);
+        if (od > 135) {
+          this.worldBossSync.x = this.gpBossHome.x + (ox / od) * 135;
+          this.worldBossSync.z = this.gpBossHome.z + (oz / od) * 135;
+        }
+        this.worldBossTargetPos.set(this.worldBossSync.x, 0, this.worldBossSync.z);
+        this.gpBossSyncTimer += dt;
+        if (this.gpBossSyncTimer >= 0.55) {
+          this.gpBossSyncTimer = 0;
+          this.mpClient.broadcastGpBossState({ ...this.worldBossSync });
+        }
       }
     }
 
@@ -6951,6 +7116,21 @@ export class StarfallGameEngine {
     const arch = getBossArchetype(boss.archetypeId);
     const p = this.physics;
     const bPos = rig.root.position;
+
+    // Smoothly walk rig toward authoritative synced position & ground height
+    const moveDx = this.worldBossTargetPos.x - bPos.x;
+    const moveDz = this.worldBossTargetPos.z - bPos.z;
+    const moveDist = Math.hypot(moveDx, moveDz);
+    let moveSpeed = 0;
+    if (moveDist > 0.12) {
+      const step = Math.min(moveDist, Math.max(15, moveDist * 3.5) * dt);
+      bPos.x += (moveDx / moveDist) * step;
+      bPos.z += (moveDz / moveDist) * step;
+      moveSpeed = dt > 0.0001 ? step / dt : 0;
+    }
+    const targetGroundY = this.sampleWorldGroundHeight(bPos.x, bPos.z);
+    bPos.y = THREE.MathUtils.damp(bPos.y, targetGroundY, 12, dt);
+
     const dx = p.position.x - bPos.x;
     const dz = p.position.z - bPos.z;
     const distHoriz = Math.hypot(dx, dz);
@@ -6959,8 +7139,41 @@ export class StarfallGameEngine {
     rig.haloMesh.rotation.z += dt * 0.9;
     rig.coreMesh.rotation.y += dt * 2.2;
     rig.coreMesh.rotation.x += dt * 1.4;
-    rig.bodyGroup.position.y = Math.sin(t * 2.0) * 0.45;
     rig.wingsGroup.rotation.x = Math.sin(t * 2.8) * 0.14;
+
+    // Heavy colossal walking stride & ground stomp sparks when moving
+    if (moveSpeed > 1.2) {
+      this.worldBossWalkPhase += dt * THREE.MathUtils.clamp(moveSpeed * 0.34, 2.2, 5.2);
+      const ws = Math.sin(this.worldBossWalkPhase);
+      const wc = Math.cos(this.worldBossWalkPhase);
+      rig.leftLeg.rotation.x = ws * 0.48;
+      rig.rightLeg.rotation.x = -ws * 0.48;
+      rig.bodyGroup.position.y = Math.abs(wc) * 0.65;
+      if (this.worldBossAttackState === 'idle') {
+        rig.leftArm.rotation.x = -ws * 0.38;
+        rig.rightArm.rotation.x = ws * 0.38;
+      }
+      const stepSign = ws >= 0 ? 1 : -1;
+      if (stepSign !== this.worldBossStepSign) {
+        this.worldBossStepSign = stepSign;
+        if (distHoriz < 110) {
+          this.spawnVfxBurst(bPos.x, bPos.y + 0.5, bPos.z, 8, arch.accentColor, 9, 1.3);
+        }
+      }
+    } else {
+      rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+      rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+      rig.bodyGroup.position.y = Math.sin(t * 2.0) * 0.45;
+    }
+
+    // Face player when in combat range, otherwise face walking direction
+    if (distHoriz < 78 || moveDist > 0.5) {
+      const targetYaw = distHoriz < 78 ? Math.atan2(dx, dz) : Math.atan2(moveDx, moveDz);
+      let diff = targetYaw - rig.bodyGroup.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rig.bodyGroup.rotation.y += diff * Math.min(1, dt * 2.4);
+    }
 
     if (this.worldBossHitFlash > 0) {
       this.worldBossHitFlash -= dt;
@@ -6970,20 +7183,16 @@ export class StarfallGameEngine {
     }
 
     if (distHoriz < 78) {
-      const targetYaw = Math.atan2(dx, dz);
-      let diff = targetYaw - rig.bodyGroup.rotation.y;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      rig.bodyGroup.rotation.y += diff * Math.min(1, dt * 1.9);
-
       this.worldBossAttackTimer += dt;
       const teleMat = rig.telegraphRing.material as THREE.MeshBasicMaterial;
 
       if (this.worldBossAttackState === 'idle') {
         rig.laserMesh.visible = false;
         teleMat.opacity = 0;
-        rig.leftArm.rotation.x = Math.sin(t * 1.8) * 0.15;
-        rig.rightArm.rotation.x = -Math.sin(t * 1.8) * 0.15;
+        if (moveSpeed <= 1.2) {
+          rig.leftArm.rotation.x = Math.sin(t * 1.8) * 0.15;
+          rig.rightArm.rotation.x = -Math.sin(t * 1.8) * 0.15;
+        }
         if (this.worldBossAttackTimer >= 2.6) {
           this.worldBossAttackTimer = 0;
           this.worldBossAttackState = Math.random() > 0.45 ? 'stomp' : 'laser';
@@ -7344,6 +7553,17 @@ export class StarfallGameEngine {
       });
     }
 
+    if (this.worldBossSync && this.worldBossSync.alive) {
+      markers.push({
+        id: `wb_${this.worldBossSync.id}`,
+        kind: 'world_boss',
+        x: this.worldBossSync.x,
+        z: this.worldBossSync.z,
+        label: this.worldBossSync.name,
+        color: '#fb7185',
+      });
+    }
+
     if (this.world.skyArenaCenter) {
       markers.push({
         id: 'sky_arena',
@@ -7597,97 +7817,96 @@ export class StarfallGameEngine {
         this.updateScatteredRings(dt);
         this.updateWorldBoss(dt, false, false);
         this.updateCamera(dt);
-        return;
-      }
-
-      const activeVerts = this.activeCyberStage ? this.activeCyberStage.verticalSurfaces : this.world.verticalSurfaces;
-      const activeSolids = this.activeCyberStage ? this.activeCyberStage.solidColliders : this.world.solidColliders;
-      const activeRails = this.activeCyberStage ? this.activeCyberStage.grindRails : this.world.grindRails;
-      const activeEnemies = this.activeCyberStage ? this.activeCyberStage.enemies : this.world.enemies;
-
-      this.physics.update(
-        dt,
-        input,
-        this.cameraYaw,
-        activeVerts,
-        activeSolids,
-        activeRails,
-        activeEnemies,
-        this.handleCyloop,
-        this.handleBoostTrigger,
-        this.handleHomingImpact
-      );
-
-      if (this.comboTimer > 0) {
-        this.comboTimer -= dt;
-        if (this.comboTimer <= 0) this.comboCount = 0;
-      }
-
-      const p = this.physics;
-      const boostingNow = p.isBoosting || p.airBoostTimer > 0 || p.speed > 34;
-      const targetBoost = boostingNow
-        ? THREE.MathUtils.clamp((p.speed - 24) / 26 + (p.isBoosting || p.airBoostTimer > 0 ? 0.45 : 0), 0.32, 1)
-        : 0;
-      this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, targetBoost, Math.min(1, dt * 11));
-      soundEngine.setHypersonicState(this.boostIntensity);
-
-      const inter = this.updateInteractionsAndWorld(dt);
-      interactPrompt = inter.interactPrompt;
-      this.updateScatteredRings(dt);
-      this.updateWorldEvents(dt, attackThisFrame);
-      this.updateWorldBoss(dt, attackThisFrame, abilityTriggered);
-      this.updateSkyBrawl(dt, attackThisFrame, abilityTriggered);
-      this.updateHeroVisualsAndTrails(dt);
-      // Classic Sonic invulnerability flicker after ring scatter or respawn
-      if (p.invulnTimer > 0 && !this.playerDeathState?.active) {
-        this.hero.root.visible = Math.floor(p.invulnTimer * 18) % 2 === 0;
       } else {
-        this.hero.root.visible = true;
-      }
-      this.updateCamera(dt);
+        const activeVerts = this.activeCyberStage ? this.activeCyberStage.verticalSurfaces : this.world.verticalSurfaces;
+        const activeSolids = this.activeCyberStage ? this.activeCyberStage.solidColliders : this.world.solidColliders;
+        const activeRails = this.activeCyberStage ? this.activeCyberStage.grindRails : this.world.grindRails;
+        const activeEnemies = this.activeCyberStage ? this.activeCyberStage.enemies : this.world.enemies;
 
-      if (this.multiplayerActive) {
-        const meleeActive = this.meleeAnimTimer > 0;
-        const remoteAbilityActive = meleeActive || p.abilityActive || p.parryTimer > 0 || p.abilityBurstTimer > 0;
-        const remoteAbilityKind = meleeActive
-          ? this.meleeAnimKind
-          : p.parryTimer > 0
-          ? this.activeCharacterId === 'sage'
-            ? 'aegis'
-            : 'parry'
-          : p.abilityBurstTimer > 0
-          ? this.activeCharacterId === 'shadow'
-            ? 'chaos'
-            : this.activeCharacterId === 'silver'
-            ? 'psycho'
-            : this.activeCharacterId === 'blaze'
-            ? 'flame'
-            : 'wave'
-          : p.abilityActive
-          ? this.activeCharacterId === 'tails'
-            ? 'flight'
-            : this.activeCharacterId === 'knuckles'
-            ? 'glide'
-            : 'hover'
-          : '';
-        this.mpClient.sendState({
-          x: p.position.x,
-          y: p.position.y,
-          z: p.position.z,
-          yaw: p.facingYaw,
-          vx: p.velocity.x,
-          vy: p.velocity.y,
-          vz: p.velocity.z,
-          speed: p.speed,
-          movementState: p.movementState,
-          isBoosting: p.isBoosting || p.airBoostTimer > 0,
-          isSuperForm: p.isSuperForm,
-          abilityActive: remoteAbilityActive,
-          abilityKind: remoteAbilityKind,
-          brawlHp: this.skyBrawlHp,
-          inSkyArena: this.isPointInSkyArena(p.position),
-          inCyberRace: Boolean(this.activeCyberStage && this.cyberRaceState.status === 'racing'),
-        });
+        this.physics.update(
+          dt,
+          input,
+          this.cameraYaw,
+          activeVerts,
+          activeSolids,
+          activeRails,
+          activeEnemies,
+          this.handleCyloop,
+          this.handleBoostTrigger,
+          this.handleHomingImpact
+        );
+
+        if (this.comboTimer > 0) {
+          this.comboTimer -= dt;
+          if (this.comboTimer <= 0) this.comboCount = 0;
+        }
+
+        const p = this.physics;
+        const boostingNow = p.isBoosting || p.airBoostTimer > 0 || p.speed > 34;
+        const targetBoost = boostingNow
+          ? THREE.MathUtils.clamp((p.speed - 24) / 26 + (p.isBoosting || p.airBoostTimer > 0 ? 0.45 : 0), 0.32, 1)
+          : 0;
+        this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, targetBoost, Math.min(1, dt * 11));
+        soundEngine.setHypersonicState(this.boostIntensity);
+
+        const inter = this.updateInteractionsAndWorld(dt);
+        interactPrompt = inter.interactPrompt;
+        this.updateScatteredRings(dt);
+        this.updateWorldEvents(dt, attackThisFrame);
+        this.updateWorldBoss(dt, attackThisFrame, abilityTriggered);
+        this.updateSkyBrawl(dt, attackThisFrame, abilityTriggered);
+        this.updateHeroVisualsAndTrails(dt);
+        // Classic Sonic invulnerability flicker after ring scatter or respawn
+        if (p.invulnTimer > 0 && !this.playerDeathState?.active) {
+          this.hero.root.visible = Math.floor(p.invulnTimer * 18) % 2 === 0;
+        } else {
+          this.hero.root.visible = true;
+        }
+        this.updateCamera(dt);
+
+        if (this.multiplayerActive) {
+          const meleeActive = this.meleeAnimTimer > 0;
+          const remoteAbilityActive = meleeActive || p.abilityActive || p.parryTimer > 0 || p.abilityBurstTimer > 0;
+          const remoteAbilityKind = meleeActive
+            ? this.meleeAnimKind
+            : p.parryTimer > 0
+            ? this.activeCharacterId === 'sage'
+              ? 'aegis'
+              : 'parry'
+            : p.abilityBurstTimer > 0
+            ? this.activeCharacterId === 'shadow'
+              ? 'chaos'
+              : this.activeCharacterId === 'silver'
+              ? 'psycho'
+              : this.activeCharacterId === 'blaze'
+              ? 'flame'
+              : 'wave'
+            : p.abilityActive
+            ? this.activeCharacterId === 'tails'
+              ? 'flight'
+              : this.activeCharacterId === 'knuckles'
+              ? 'glide'
+              : 'hover'
+            : '';
+          this.mpClient.sendState({
+            x: p.position.x,
+            y: p.position.y,
+            z: p.position.z,
+            yaw: p.facingYaw,
+            vx: p.velocity.x,
+            vy: p.velocity.y,
+            vz: p.velocity.z,
+            speed: p.speed,
+            movementState: p.movementState,
+            isBoosting: p.isBoosting || p.airBoostTimer > 0,
+            isSuperForm: p.isSuperForm,
+            abilityActive: remoteAbilityActive,
+            abilityKind: remoteAbilityKind,
+            brawlHp: this.skyBrawlHp,
+            inSkyArena: this.isPointInSkyArena(p.position),
+            inCyberRace: Boolean(this.activeCyberStage && this.cyberRaceState.status === 'racing'),
+          });
+        }
       }
     } else if (this.previewLobbyMode) {
       this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, 0, Math.min(1, dt * 10));

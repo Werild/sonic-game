@@ -87,6 +87,9 @@ interface RoomWorldBossState {
   spotLabel: string;
   x: number;
   z: number;
+  homeX: number;
+  homeZ: number;
+  patrolAngle: number;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -278,6 +281,9 @@ async function startServer() {
       spotLabel: spot.label,
       x: spot.x,
       z: spot.z,
+      homeX: spot.x,
+      homeZ: spot.z,
+      patrolAngle: Math.random() * Math.PI * 2,
       hp: arch.maxHp,
       maxHp: arch.maxHp,
       alive: true,
@@ -830,18 +836,78 @@ async function startServer() {
     }
   }, 15000);
 
-  // Periodic World Boss spawner across active rooms
+  // Periodic World Boss spawner & active roaming patrol across rooms
+  const BOSS_TICK_MS = 550;
   const bossTick = setInterval(() => {
     const now = Date.now();
+    const dtSec = BOSS_TICK_MS / 1000;
     for (const [roomId, room] of rooms.entries()) {
       if (room.size === 0) continue;
       const meta = roomMeta.get(roomId);
       if (!meta) continue;
-      if ((!meta.worldBoss || !meta.worldBoss.alive) && now >= meta.nextBossSpawnAt) {
-        spawnRoomWorldBoss(roomId);
+      if (!meta.worldBoss || !meta.worldBoss.alive) {
+        if (now >= meta.nextBossSpawnAt) {
+          spawnRoomWorldBoss(roomId);
+        }
+        continue;
       }
+
+      const boss = meta.worldBoss;
+      // Check if a player in the same region is within aggro range (~140m)
+      let nearestPlayer: { x: number; z: number; dist: number } | null = null;
+      for (const sess of room.values()) {
+        const pl = sess.player;
+        if (!pl || pl.state.inSkyArena || pl.state.inCyberRace) continue;
+        const d = Math.hypot(pl.state.x - boss.x, pl.state.z - boss.z);
+        if (d < 140 && (!nearestPlayer || d < nearestPlayer.dist)) {
+          nearestPlayer = { x: pl.state.x, z: pl.state.z, dist: d };
+        }
+      }
+
+      let targetX = boss.homeX;
+      let targetZ = boss.homeZ;
+      if (nearestPlayer) {
+        // Stalk toward the nearest player while keeping 18m melee standoff radius
+        const dx = nearestPlayer.x - boss.x;
+        const dz = nearestPlayer.z - boss.z;
+        const d = nearestPlayer.dist || 1;
+        if (d > 18) {
+          targetX = nearestPlayer.x - (dx / d) * 16;
+          targetZ = nearestPlayer.z - (dz / d) * 16;
+        } else {
+          boss.patrolAngle += dtSec * 0.85;
+          targetX = nearestPlayer.x + Math.cos(boss.patrolAngle) * 18;
+          targetZ = nearestPlayer.z + Math.sin(boss.patrolAngle) * 18;
+        }
+      } else {
+        // Continuous wide figure-8 patrol around spawn region (~72m loop)
+        boss.patrolAngle += dtSec * 0.24;
+        targetX = boss.homeX + Math.cos(boss.patrolAngle) * 74;
+        targetZ = boss.homeZ + Math.sin(boss.patrolAngle * 0.7) * 58;
+      }
+
+      const stepDx = targetX - boss.x;
+      const stepDz = targetZ - boss.z;
+      const stepDist = Math.hypot(stepDx, stepDz);
+      const maxStep = (nearestPlayer ? 14.5 : 11.5) * dtSec;
+      if (stepDist > 0.2) {
+        const move = Math.min(stepDist, maxStep);
+        boss.x += (stepDx / stepDist) * move;
+        boss.z += (stepDz / stepDist) * move;
+      }
+
+      // Keep boss safely on its island/region dry land radius (~150m around home spot)
+      const offX = boss.x - boss.homeX;
+      const offZ = boss.z - boss.homeZ;
+      const offDist = Math.hypot(offX, offZ);
+      if (offDist > 135) {
+        boss.x = boss.homeX + (offX / offDist) * 135;
+        boss.z = boss.homeZ + (offZ / offDist) * 135;
+      }
+
+      broadcastToRoom(roomId, { type: 'boss:state', boss: { ...boss } });
     }
-  }, 2000);
+  }, BOSS_TICK_MS);
 
   wss.on('close', () => {
     clearInterval(heartbeat);
