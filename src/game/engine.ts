@@ -2260,51 +2260,61 @@ export class StarfallGameEngine {
       rp.rig.leftLeg.visible = !isBall;
       rp.rig.rightLeg.visible = !isBall;
 
+      let rBodyY = 1.03;
+      let rBodyRotX = 0;
       let rBodyRotY = 0;
       let rBodyRotZ = 0;
+      let rHeadRotX = 0;
       let rHeadRotY = 0;
+      let rLLegX = 0;
+      let rRLegX = 0;
       let rLLegY = 0;
       let rRLegY = 0;
       let rLLegZ = 0;
       let rRLegZ = 0;
+      let rLShinX = 0.14;
+      let rRShinX = 0.14;
+      let rLShoeX = 0;
+      let rRShoeX = 0;
+      let rLArmX = 0.1;
+      let rRArmX = 0.1;
+      let rLArmZ = -0.14;
+      let rRArmZ = 0.14;
+      let rLForeX = -0.38;
+      let rRForeX = -0.38;
 
       if (isBall) {
         rp.rig.spinBall.rotation.x += dt * 26;
         rp.rig.spinBall.rotation.y += dt * 7;
       } else if (isTailsFlight) {
         const dangle = Math.sin(this.elapsed * 11) * 0.1;
-        rp.rig.bodyGroup.position.y = THREE.MathUtils.damp(
-          rp.rig.bodyGroup.position.y,
-          0.86 + Math.sin(this.elapsed * 9) * 0.04,
-          14,
-          dt
-        );
-        rp.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.x, 0.52, 12, dt);
-        rp.rig.headGroup.rotation.x = THREE.MathUtils.damp(rp.rig.headGroup.rotation.x, -0.4, 12, dt);
-        rp.rig.leftArm.rotation.x = -0.32;
-        rp.rig.rightArm.rotation.x = -0.32;
-        rp.rig.leftArm.rotation.z = -0.74;
-        rp.rig.rightArm.rotation.z = 0.74;
-        rp.rig.leftForearm.rotation.x = -0.25;
-        rp.rig.rightForearm.rotation.x = -0.25;
-        rp.rig.leftLeg.rotation.x = 0.24 + dangle;
-        rp.rig.rightLeg.rotation.x = 0.34 - dangle;
-        rp.rig.leftShin.rotation.x = 0.52;
-        rp.rig.rightShin.rotation.x = 0.58;
+        rBodyY = 0.86 + Math.sin(this.elapsed * 9) * 0.04;
+        rBodyRotX = 0.52;
+        rHeadRotX = -0.4;
+        rLArmX = -0.32;
+        rRArmX = -0.32;
+        rLArmZ = -0.74;
+        rRArmZ = 0.74;
+        rLForeX = -0.25;
+        rRForeX = -0.25;
+        rLLegX = 0.24 + dangle;
+        rRLegX = 0.34 - dangle;
+        rLShinX = 0.52;
+        rRShinX = 0.58;
       } else if (isKnucklesGlide) {
-        rp.rig.bodyGroup.position.y = THREE.MathUtils.damp(rp.rig.bodyGroup.position.y, 1.02, 14, dt);
-        rp.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.x, 1.32, 14, dt);
-        rp.rig.headGroup.rotation.x = THREE.MathUtils.damp(rp.rig.headGroup.rotation.x, -1.06, 14, dt);
-        rp.rig.leftArm.rotation.x = -1.62;
-        rp.rig.rightArm.rotation.x = -1.62;
-        rp.rig.leftArm.rotation.z = -0.22;
-        rp.rig.rightArm.rotation.z = 0.22;
-        rp.rig.leftForearm.rotation.x = -0.06;
-        rp.rig.rightForearm.rotation.x = -0.06;
-        rp.rig.leftLeg.rotation.x = 0.16;
-        rp.rig.rightLeg.rotation.x = -0.08;
-        rp.rig.leftShin.rotation.x = 0.14;
-        rp.rig.rightShin.rotation.x = 0.2;
+        rBodyY = 1.02;
+        rBodyRotX = 1.32;
+        rHeadRotX = -1.06;
+        rLArmX = -1.62;
+        rRArmX = -1.62;
+        rLArmZ = -0.22;
+        rRArmZ = 0.22;
+        rLForeX = -0.06;
+        rRForeX = -0.06;
+        rLLegX = 0.16;
+        rRLegX = -0.08;
+        rLShinX = 0.14;
+        rRShinX = 0.2;
       } else if (rp.smoothSpeed > 1.35 && !isAir) {
         const gaitSpeed = THREE.MathUtils.clamp(rp.smoothSpeed / 48, 0, 1);
         const sprintBlend = THREE.MathUtils.smoothstep(rp.smoothSpeed, 7.5, 16.5);
@@ -2314,83 +2324,114 @@ export class StarfallGameEngine {
           const s = Math.sin(rp.runPhase);
           const c = Math.cos(rp.runPhase);
           const skatePush = 0.48 + speedRatio * 0.34;
-          rp.rig.bodyGroup.position.y = 1.0 + Math.abs(c) * 0.025;
-          rp.rig.bodyGroup.rotation.x = 0.22 + speedRatio * 0.36;
+          rBodyY = 1.0 + Math.abs(c) * 0.025;
+          rBodyRotX = 0.22 + speedRatio * 0.36;
           rBodyRotY = s * (0.2 + speedRatio * 0.1);
           rBodyRotZ = -s * (0.1 + speedRatio * 0.08);
-          rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;
+          rHeadRotX = -rBodyRotX * 0.78;
           rHeadRotY = -rBodyRotY * 0.85;
-          rp.rig.leftLeg.rotation.x = s * skatePush;
-          rp.rig.rightLeg.rotation.x = -s * skatePush;
+          rLLegX = s * skatePush;
+          rRLegX = -s * skatePush;
           rLLegZ = -0.14 - Math.max(0, s) * 0.2;
           rRLegZ = 0.14 + Math.max(0, -s) * 0.2;
           rLLegY = 0.18 + s * 0.12;
           rRLegY = -0.18 + s * 0.12;
-          rp.rig.leftShin.rotation.x = THREE.MathUtils.clamp(c * 0.25 + 0.4, 0.2, 0.75);
-          rp.rig.rightShin.rotation.x = THREE.MathUtils.clamp(-c * 0.25 + 0.4, 0.2, 0.75);
+          rLShinX = THREE.MathUtils.clamp(c * 0.25 + 0.4, 0.2, 0.75);
+          rRShinX = THREE.MathUtils.clamp(-c * 0.25 + 0.4, 0.2, 0.75);
+          rLShoeX = -s * 0.26 + 0.16;
+          rRShoeX = s * 0.26 + 0.16;
           const aero = 1.08 + speedRatio * 0.24;
-          rp.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-s * 0.62, aero, sprintBlend);
-          rp.rig.rightArm.rotation.x = THREE.MathUtils.lerp(s * 0.62, aero, sprintBlend);
-          rp.rig.leftArm.rotation.z = THREE.MathUtils.lerp(-0.3, -0.38, sprintBlend);
-          rp.rig.rightArm.rotation.z = THREE.MathUtils.lerp(0.3, 0.38, sprintBlend);
+          rLArmX = THREE.MathUtils.lerp(-s * 0.62, aero, sprintBlend);
+          rRArmX = THREE.MathUtils.lerp(s * 0.62, aero, sprintBlend);
+          rLArmZ = THREE.MathUtils.lerp(-0.3, -0.38, sprintBlend);
+          rRArmZ = THREE.MathUtils.lerp(0.3, 0.38, sprintBlend);
+          rLForeX = THREE.MathUtils.lerp(-0.48, 0.14, sprintBlend);
+          rRForeX = THREE.MathUtils.lerp(-0.48, 0.14, sprintBlend);
         } else {
           // Drive gait from smoothed, sub-frame-precision speed to avoid cadence popping.
           rp.runPhase += dt * THREE.MathUtils.lerp(6.5, 25.5, Math.sqrt(gaitSpeed));
           const s = Math.sin(rp.runPhase);
           const c = Math.cos(rp.runPhase);
           const stride = 0.42 + speedRatio * 0.78;
-          rp.rig.bodyGroup.position.y = 1.03 + Math.abs(c) * 0.06;
-          rp.rig.bodyGroup.rotation.x = 0.14 + speedRatio * 0.42;
-          rp.rig.headGroup.rotation.x = -rp.rig.bodyGroup.rotation.x * 0.78;
-          rp.rig.leftLeg.rotation.x = s * stride;
-          rp.rig.rightLeg.rotation.x = -s * stride;
-          rp.rig.leftShin.rotation.x = THREE.MathUtils.clamp(-c * 1.1 + 0.35, 0.06, 1.55);
-          rp.rig.rightShin.rotation.x = THREE.MathUtils.clamp(c * 1.1 + 0.35, 0.06, 1.55);
+          rBodyY = 1.03 + Math.abs(c) * 0.06;
+          rBodyRotX = 0.14 + speedRatio * 0.42;
+          rHeadRotX = -rBodyRotX * 0.78;
+          rLLegX = s * stride;
+          rRLegX = -s * stride;
+          rLShinX = THREE.MathUtils.clamp(-c * 1.1 + 0.35, 0.06, 1.55);
+          rRShinX = THREE.MathUtils.clamp(c * 1.1 + 0.35, 0.06, 1.55);
+          rLShoeX = c * 0.32;
+          rRShoeX = -c * 0.32;
           const aero = 1.14 + speedRatio * 0.24;
-          rp.rig.leftArm.rotation.x = THREE.MathUtils.lerp(-s * 0.7, aero, sprintBlend);
-          rp.rig.rightArm.rotation.x = THREE.MathUtils.lerp(s * 0.7, aero, sprintBlend);
-          rp.rig.leftArm.rotation.z = -0.22;
-          rp.rig.rightArm.rotation.z = 0.22;
+          rLArmX = THREE.MathUtils.lerp(-s * 0.7, aero, sprintBlend);
+          rRArmX = THREE.MathUtils.lerp(s * 0.7, aero, sprintBlend);
+          rLArmZ = THREE.MathUtils.lerp(-0.18, -0.34, sprintBlend);
+          rRArmZ = THREE.MathUtils.lerp(0.18, 0.34, sprintBlend);
+          rLForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
+          rRForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
         }
       } else if (isAir) {
-        rp.rig.bodyGroup.position.y = 1.03;
-        rp.rig.bodyGroup.rotation.x = rp.isBoosting ? 0.48 : 0.18;
-        rp.rig.headGroup.rotation.x = -0.2;
-        rp.rig.leftLeg.rotation.x = -0.26;
-        rp.rig.rightLeg.rotation.x = 0.22;
-        rp.rig.leftShin.rotation.x = 0.4;
-        rp.rig.rightShin.rotation.x = 0.3;
-        rp.rig.leftArm.rotation.x = rp.isBoosting ? 1.15 : -0.5;
-        rp.rig.rightArm.rotation.x = rp.isBoosting ? 1.15 : -0.5;
-        rp.rig.leftArm.rotation.z = -0.45;
-        rp.rig.rightArm.rotation.z = 0.45;
+        rBodyY = 1.03;
+        rBodyRotX = rp.isBoosting ? 0.48 : 0.18;
+        rHeadRotX = -0.2;
+        rLLegX = -0.26;
+        rRLegX = 0.22;
+        rLShinX = 0.4;
+        rRShinX = 0.3;
+        rLArmX = rp.isBoosting ? 1.15 : -0.5;
+        rRArmX = rp.isBoosting ? 1.15 : -0.5;
+        rLArmZ = -0.45;
+        rRArmZ = 0.45;
+        rLForeX = rp.isBoosting ? 0.18 : -0.3;
+        rRForeX = rp.isBoosting ? 0.18 : -0.3;
       } else {
         const breath = Math.sin(this.elapsed * 2.4 + rp.targetYaw);
-        rp.rig.bodyGroup.position.y = 1.03 + breath * 0.018;
-        rp.rig.bodyGroup.rotation.x = 0.03;
-        rp.rig.headGroup.rotation.x = 0;
-        rp.rig.leftLeg.rotation.x = -0.05;
-        rp.rig.rightLeg.rotation.x = 0.05;
-        rp.rig.leftShin.rotation.x = 0.14;
-        rp.rig.rightShin.rotation.x = 0.14;
-        rp.rig.leftArm.rotation.x = 0.08;
-        rp.rig.rightArm.rotation.x = 0.08;
-        rp.rig.leftArm.rotation.z = -0.14;
-        rp.rig.rightArm.rotation.z = 0.14;
+        rBodyY = 1.03 + breath * 0.018;
+        rBodyRotX = 0.03;
+        rHeadRotX = breath * 0.025;
+        rLLegX = -0.03;
+        rRLegX = 0.03;
+        rLShinX = 0.08;
+        rRShinX = 0.06;
+        rLShoeX = -(rBodyRotX + rLLegX + rLShinX);
+        rRShoeX = -(rBodyRotX + rRLegX + rRShinX);
+        rLArmX = 0.08 + breath * 0.03;
+        rRArmX = 0.08 - breath * 0.03;
+        rLArmZ = -0.14;
+        rRArmZ = 0.14;
+        rLForeX = -0.36;
+        rRForeX = -0.36;
       }
 
+      rp.rig.bodyGroup.position.y = THREE.MathUtils.damp(rp.rig.bodyGroup.position.y, rBodyY, 16, dt);
+      rp.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.x, rBodyRotX, 16, dt);
       rp.rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.y, rBodyRotY, 16, dt);
       rp.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rp.rig.bodyGroup.rotation.z, rBodyRotZ, 16, dt);
+      rp.rig.headGroup.rotation.x = THREE.MathUtils.damp(rp.rig.headGroup.rotation.x, rHeadRotX, 14, dt);
       rp.rig.headGroup.rotation.y = THREE.MathUtils.damp(rp.rig.headGroup.rotation.y, rHeadRotY, 14, dt);
       rp.rig.headGroup.rotation.z = THREE.MathUtils.damp(rp.rig.headGroup.rotation.z, 0, 16, dt);
+
+      rp.rig.leftArm.rotation.x = THREE.MathUtils.damp(rp.rig.leftArm.rotation.x, rLArmX, 18, dt);
+      rp.rig.rightArm.rotation.x = THREE.MathUtils.damp(rp.rig.rightArm.rotation.x, rRArmX, 18, dt);
       rp.rig.leftArm.rotation.y = THREE.MathUtils.damp(rp.rig.leftArm.rotation.y, 0, 18, dt);
       rp.rig.rightArm.rotation.y = THREE.MathUtils.damp(rp.rig.rightArm.rotation.y, 0, 18, dt);
+      rp.rig.leftArm.rotation.z = THREE.MathUtils.damp(rp.rig.leftArm.rotation.z, rLArmZ, 16, dt);
+      rp.rig.rightArm.rotation.z = THREE.MathUtils.damp(rp.rig.rightArm.rotation.z, rRArmZ, 16, dt);
+      rp.rig.leftForearm.rotation.x = THREE.MathUtils.damp(rp.rig.leftForearm.rotation.x, rLForeX, 18, dt);
+      rp.rig.rightForearm.rotation.x = THREE.MathUtils.damp(rp.rig.rightForearm.rotation.x, rRForeX, 18, dt);
       rp.rig.leftForearm.rotation.z = THREE.MathUtils.damp(rp.rig.leftForearm.rotation.z, 0, 18, dt);
       rp.rig.rightForearm.rotation.z = THREE.MathUtils.damp(rp.rig.rightForearm.rotation.z, 0, 18, dt);
+
+      rp.rig.leftLeg.rotation.x = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.x, rLLegX, 20, dt);
+      rp.rig.rightLeg.rotation.x = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.x, rRLegX, 20, dt);
       rp.rig.leftLeg.rotation.y = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.y, rLLegY, 16, dt);
       rp.rig.rightLeg.rotation.y = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.y, rRLegY, 16, dt);
       rp.rig.leftLeg.rotation.z = THREE.MathUtils.damp(rp.rig.leftLeg.rotation.z, rLLegZ, 16, dt);
       rp.rig.rightLeg.rotation.z = THREE.MathUtils.damp(rp.rig.rightLeg.rotation.z, rRLegZ, 16, dt);
+      rp.rig.leftShin.rotation.x = THREE.MathUtils.damp(rp.rig.leftShin.rotation.x, rLShinX, 20, dt);
+      rp.rig.rightShin.rotation.x = THREE.MathUtils.damp(rp.rig.rightShin.rotation.x, rRShinX, 20, dt);
+      rp.rig.leftShoe.rotation.x = THREE.MathUtils.damp(rp.rig.leftShoe.rotation.x, rLShoeX, 18, dt);
+      rp.rig.rightShoe.rotation.x = THREE.MathUtils.damp(rp.rig.rightShoe.rotation.x, rRShoeX, 18, dt);
 
       if (rp.meleeSwingTimer > 0) {
         rp.meleeSwingTimer = Math.max(0, rp.meleeSwingTimer - dt);
@@ -5744,20 +5785,22 @@ export class StarfallGameEngine {
         rForeX = THREE.MathUtils.lerp(-0.92, 0.18, sprintBlend);
       }
     } else {
-      // Idle relaxed breathing & subtle weight shift
+      // Idle relaxed breathing & subtle weight shift (shoes planted flat)
       const breath = Math.sin(this.elapsed * 2.4);
       bodyY = 1.03 + breath * 0.018;
       bodyRotX = 0.03;
       headRotY = Math.sin(this.elapsed * 0.9) * 0.1;
       headRotX = breath * 0.03;
-      lLegX = -0.06;
-      rLegX = 0.06;
-      lShinX = 0.16;
-      rShinX = 0.12;
+      lLegX = -0.03;
+      rLegX = 0.03;
+      lShinX = 0.08;
+      rShinX = 0.06;
+      lShoeX = -(bodyRotX + lLegX + lShinX);
+      rShoeX = -(bodyRotX + rLegX + rShinX);
       lArmX = 0.08 + breath * 0.04;
       rArmX = 0.08 - breath * 0.04;
-      lForeX = -0.42;
-      rForeX = -0.42;
+      lForeX = -0.36;
+      rForeX = -0.36;
     }
 
     // Apply landing crouch compression & clamp so shoe soles never clip beneath terrain

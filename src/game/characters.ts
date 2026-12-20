@@ -485,7 +485,7 @@ function buildSeamlessArm(
 
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.095, 8, 12), gloveMat);
     thumb.position.set(-side * 0.14, -0.12, 0.095);
-    thumb.rotation.set(0.35, 0, side * 0.62);
+    thumb.rotation.set(0.35, 0, -side * 0.52);
     handGroup.add(thumb);
 
     [-0.068, 0.068].forEach((kx) => {
@@ -514,7 +514,7 @@ function buildSeamlessArm(
     // Opposable soft thumb
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.068, 8, 10), gloveMat);
     thumb.position.set(-side * 0.092, -0.118, 0.058);
-    thumb.rotation.set(0.45, 0, side * 0.68);
+    thumb.rotation.set(0.45, 0, -side * 0.52);
     handGroup.add(thumb);
 
     // 4 softly curled finger pads
@@ -543,22 +543,22 @@ function buildChunkySpeedShoe(
   options?: { isKnuckles?: boolean; hasHeelTab?: boolean }
 ) {
   // Ground-flush contoured rubber sole (ExtrudeGeometry — zero rectangular boxes!)
-  const soleGeo = makeContouredSoleGeometry(0.148, -0.155, 0.34, 0.048);
+  const soleGeo = makeContouredSoleGeometry(0.144, -0.148, 0.328, 0.044);
   const sole = new THREE.Mesh(soleGeo, soleMat);
-  sole.position.set(0, -0.115, 0.02);
+  sole.position.set(0, -0.118, 0.02);
   sole.castShadow = true;
   parent.add(sole);
 
-  // Subtle tread ridges on underside rim
-  const treadGeo = makeContouredSoleGeometry(0.144, -0.15, 0.33, 0.026);
+  // Midsole rim neatly inset beneath upper so white tread never clips through upper sides
+  const treadGeo = makeContouredSoleGeometry(0.130, -0.136, 0.305, 0.022);
   const midsole = new THREE.Mesh(treadGeo, midsoleMat);
-  midsole.position.set(0, -0.072, 0.02);
+  midsole.position.set(0, -0.086, 0.02);
   parent.add(midsole);
 
-  // Plump rounded sneaker leather upper
+  // Plump rounded sneaker leather upper seated cleanly atop midsole
   const upperGeo = makeSculptedSneakerUpperGeometry(0.142, 0.445);
   const upper = new THREE.Mesh(upperGeo, shoeMat);
-  upper.position.set(0, -0.02, 0.095);
+  upper.position.set(0, -0.014, 0.095);
   upper.castShadow = true;
   parent.add(upper);
 
@@ -567,18 +567,18 @@ function buildChunkySpeedShoe(
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.132, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), accentToeMat);
     cap.rotation.x = Math.PI * 0.5;
     cap.scale.set(0.98, 0.72, 0.85);
-    cap.position.set(0, -0.022, 0.24);
+    cap.position.set(0, -0.016, 0.24);
     parent.add(cap);
   }
 
-  // Smooth curved instep strap hugging snugly around the upper arch
+  // Smooth curved instep strap centered over top arch (never dips below sole!)
   const strap = new THREE.Mesh(
-    new THREE.TorusGeometry(0.138, 0.032, 12, 24, Math.PI * 1.18),
+    new THREE.TorusGeometry(0.134, 0.028, 12, 24, Math.PI * 0.92),
     stripeMat
   );
-  strap.rotation.z = -Math.PI * 0.09;
-  strap.position.set(0, -0.042, 0.095);
-  strap.scale.set(1.06, 1.12, 1.25);
+  strap.rotation.z = Math.PI * 0.04;
+  strap.position.set(0, -0.016, 0.095);
+  strap.scale.set(1.04, 1.06, 1.2);
   parent.add(strap);
 
   if (options?.hasHeelTab !== false) {
@@ -1017,7 +1017,7 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
 
     const sockCuff = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.044, 10, 20), gloveMat);
     sockCuff.rotation.x = Math.PI / 2;
-    sockCuff.position.set(0, -0.235, 0);
+    sockCuff.position.set(0, -0.246, 0);
     shin.add(sockCuff);
 
     const shoeGroup = new THREE.Group();
@@ -3624,7 +3624,7 @@ export function createPlayableCharacterRig(
         : gloveMat;
     const sockCuff = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.044, 10, 20), sockCuffMat);
     sockCuff.rotation.x = Math.PI / 2;
-    sockCuff.position.set(0, -0.235, 0);
+    sockCuff.position.set(0, -0.246, 0);
     shin.add(sockCuff);
 
     const shoeGroup = new THREE.Group();
@@ -3762,12 +3762,12 @@ export function createPlayableCharacterRig(
       shoeGroup.add(upper);
 
       const jetBand = new THREE.Mesh(
-        new THREE.TorusGeometry(0.148, 0.03, 10, 22, Math.PI * 1.18),
+        new THREE.TorusGeometry(0.144, 0.028, 10, 22, Math.PI * 0.92),
         jetTrimMat
       );
-      jetBand.rotation.z = -Math.PI * 0.075;
-      jetBand.position.set(0, -0.034, 0.095);
-      jetBand.scale.set(1.07, 1.12, 1.38);
+      jetBand.rotation.z = Math.PI * 0.04;
+      jetBand.position.set(0, -0.014, 0.095);
+      jetBand.scale.set(1.05, 1.06, 1.28);
       shoeGroup.add(jetBand);
 
       const tongue = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.145, 8, 12), airSoleMat);
