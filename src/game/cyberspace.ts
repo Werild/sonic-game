@@ -12,6 +12,12 @@ import {
 import { ProceduralTextures } from './shaders';
 import { createEnemyModel } from './characters';
 import { RingInstanceData } from './world';
+import {
+  addFrontiersEternalHighwayScenery,
+  addFrontiersGreenHillScenery,
+  addFrontiersSkyMegastructures,
+  addFrontiersSkySanctuaryScenery,
+} from './cyberFrontiersProps';
 
 export type CyberProjection = '3d' | '2d' | 'hybrid';
 
@@ -51,8 +57,8 @@ export const CYBER_STAGES: CyberStageMeta[] = [
     aRankTime: 80,
     bRankTime: 112,
     accentHex: 0x10b981,
-    fogHex: 0x265c8a,
-    fogDensity: 0.0012,
+    fogHex: 0xf2c994,
+    fogDensity: 0.00062,
     showOcean: true,
     nextStageId: 'portal_1_2',
   },
@@ -67,24 +73,24 @@ export const CYBER_STAGES: CyberStageMeta[] = [
     aRankTime: 82,
     bRankTime: 115,
     accentHex: 0xe879f9,
-    fogHex: 0x140b2c,
-    fogDensity: 0.0018,
+    fogHex: 0x1a0e36,
+    fogDensity: 0.00095,
     showOcean: false,
     nextStageId: 'portal_1_3',
   },
   {
     id: 'portal_1_3',
     code: '1-3',
-    title: 'Speed Highway · 3D',
-    subtitle: '3D Мегаполис · Двухуровневая магистраль, небоскрёбы и воздушные цепочки',
+    title: 'Eternal Highway · 3D',
+    subtitle: '3D Мегаполис · Мраморная эстакада, колоннады и скоростные рельсы',
     projection: '3d',
     sRankTime: 59,
     sRankMinRedRings: 3,
     aRankTime: 85,
     bRankTime: 118,
-    accentHex: 0xfbbf24,
-    fogHex: 0x070d20,
-    fogDensity: 0.0016,
+    accentHex: 0x38bdf8,
+    fogHex: 0x8cc9f0,
+    fogDensity: 0.00056,
     showOcean: false,
     nextStageId: 'portal_1_4',
   },
@@ -92,16 +98,16 @@ export const CYBER_STAGES: CyberStageMeta[] = [
     id: 'portal_1_4',
     code: '1-4',
     title: 'Sky Sanctuary · 2D',
-    subtitle: '2D Классика · Долгий путь сквозь облачные храмы, пружины и верхние ярусы',
+    subtitle: '2D Классика · Золотые храмы, арочные башни и верхние ярусы',
     projection: '2d',
     zones2D: [{ zMax: 40, zMin: -1380, laneX: 0 }],
     sRankTime: 54,
     sRankMinRedRings: 3,
     aRankTime: 78,
     bRankTime: 108,
-    accentHex: 0x38bdf8,
-    fogHex: 0x1e3f66,
-    fogDensity: 0.001,
+    accentHex: 0xfbbf24,
+    fogHex: 0xf0be62,
+    fogDensity: 0.00066,
     showOcean: false,
     nextStageId: 'portal_1_5',
   },
@@ -265,27 +271,43 @@ function createGreenHillTopTexture(size = 1024): THREE.CanvasTexture {
 
 function createGreenHillEarthTexture(size = 1024): THREE.CanvasTexture {
   return makeCanvasTex(size, (ctx, s) => {
+    // Iconic warm Sonic Frontiers amber/orange & burnt-sienna checkerboard rock
     const cell = s / 4;
     for (let y = 0; y < 4; y++) {
       for (let x = 0; x < 4; x++) {
-        ctx.fillStyle = (x + y) % 2 === 0 ? '#783c17' : '#b86827';
+        const light = (x + y) % 2 === 0;
+        ctx.fillStyle = light ? '#e07b28' : '#a64d14';
         ctx.fillRect(x * cell, y * cell, cell, cell);
+        // Subtle bevel shading per checkerboard block
+        ctx.fillStyle = light ? 'rgba(255, 224, 150, 0.22)' : 'rgba(62, 24, 5, 0.25)';
+        ctx.fillRect(x * cell, y * cell, cell, cell * 0.14);
+        ctx.fillStyle = 'rgba(40, 16, 4, 0.28)';
+        ctx.fillRect(x * cell, (y + 1) * cell - cell * 0.1, cell, cell * 0.1);
       }
     }
-    const gritCount = size >= 1024 ? 2000 : 750;
+    const gritCount = size >= 1024 ? 2200 : 800;
     for (let i = 0; i < gritCount; i++) {
       const rx = (i * 313) % s;
       const ry = (i * 617) % s;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(45, 22, 6, 0.22)' : 'rgba(245, 158, 11, 0.12)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(60, 26, 6, 0.22)' : 'rgba(253, 210, 120, 0.16)';
       ctx.fillRect(rx, ry, 5, 5);
     }
-    // Lush overhang grass strip on top
-    ctx.fillStyle = '#16a34a';
-    ctx.fillRect(0, 0, s, s * 0.094);
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(0, 0, s, s * 0.066);
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(0, s * 0.094, s, s * 0.02);
+    // Thick lush emerald scalloped overhang grass cap on top
+    ctx.fillStyle = '#1f9930';
+    ctx.fillRect(0, 0, s, s * 0.13);
+    ctx.fillStyle = '#40c947';
+    ctx.fillRect(0, 0, s, s * 0.088);
+    ctx.fillStyle = '#8ef05d';
+    ctx.fillRect(0, 0, s, s * 0.025);
+    // Scalloped hanging grass blades
+    ctx.fillStyle = '#1f9930';
+    const scallops = 16;
+    const sw = s / scallops;
+    for (let i = 0; i < scallops; i++) {
+      ctx.beginPath();
+      ctx.arc(i * sw + sw * 0.5, s * 0.13, sw * 0.52, 0, Math.PI);
+      ctx.fill();
+    }
   });
 }
 
@@ -336,29 +358,41 @@ function createChemicalDeckTexture(size = 1024): THREE.CanvasTexture {
 }
 
 function createHighwayRoadTexture(size = 1024): THREE.CanvasTexture {
+  // Sonic Frontiers Eternal Highway sunlit ivory-marble deck with glowing teal circuits & mossy gutters
   return makeCanvasTex(size, (ctx, s) => {
-    ctx.fillStyle = '#141926';
+    ctx.fillStyle = '#e8eef2';
     ctx.fillRect(0, 0, s, s);
-    const gritCount = size >= 1024 ? 3600 : 1200;
-    for (let i = 0; i < gritCount; i++) {
-      ctx.fillStyle = i % 3 === 0 ? '#1e2639' : '#0f1420';
-      ctx.fillRect((i * 173) % s, (i * 311) % s, 3, 3);
+    // Subtle stone panel joints
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.26)';
+    ctx.lineWidth = Math.max(2, s / 220);
+    const tileY = s / 8;
+    for (let y = 0; y < s; y += tileY) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(s, y);
+      ctx.stroke();
     }
-    const edgeOff = s * 0.035;
-    const edgeW = s * 0.025;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(edgeOff, 0, edgeW, s);
-    ctx.fillRect(s - edgeOff - edgeW, 0, edgeW, s);
-    ctx.fillStyle = '#38bdf8';
-    for (let y = s * 0.024; y < s; y += s * 0.125) {
-      ctx.fillRect(edgeOff + edgeW * 0.2, y, edgeW * 0.55, s * 0.033);
-      ctx.fillRect(s - edgeOff - edgeW * 0.75, y, edgeW * 0.55, s * 0.033);
-    }
-    ctx.fillStyle = '#fbbf24';
-    for (let y = s * 0.024; y < s; y += s * 0.156) {
-      ctx.fillRect(s * 0.5 - s * 0.02, y, s * 0.013, s * 0.09);
-      ctx.fillRect(s * 0.5 + s * 0.008, y, s * 0.013, s * 0.09);
-    }
+    // Recessed mossy-olive side channels
+    ctx.fillStyle = '#4f6d3a';
+    ctx.fillRect(s * 0.08, 0, s * 0.045, s);
+    ctx.fillRect(s * 0.875, 0, s * 0.045, s);
+    // Sleek glowing cyan/teal cyber circuit lines down center
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = Math.max(3, s / 160);
+    ctx.beginPath();
+    ctx.moveTo(s * 0.5, 0);
+    ctx.lineTo(s * 0.5, s);
+    ctx.moveTo(s * 0.36, s * 0.15);
+    ctx.lineTo(s * 0.36, s * 0.52);
+    ctx.lineTo(s * 0.5, s * 0.52);
+    ctx.moveTo(s * 0.64, s * 0.45);
+    ctx.lineTo(s * 0.64, s * 0.88);
+    ctx.lineTo(s * 0.5, s * 0.88);
+    ctx.stroke();
+    // Crisp dark metal outer curbs
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, s * 0.032, s);
+    ctx.fillRect(s * 0.968, 0, s * 0.032, s);
   });
 }
 
@@ -2039,6 +2073,65 @@ export function buildCyberStage(
     addBoostPad('1_8_bp8', 0, 22, -1560, 0, -1, 62);
     pushRingLine(0, 23.2, -1484, 0, 23.2, -1616, 14);
     goalPos = new THREE.Vector3(0, 24.8, -1638);
+  }
+
+  // ---- Sonic Frontiers Architectural & Atmospheric Stage Dressing ----
+  if (stageId === 'portal_1_1') {
+    addFrontiersGreenHillScenery(group, sideTex!, compactMode);
+  } else if (stageId === 'portal_1_3') {
+    addFrontiersEternalHighwayScenery(group, compactMode);
+  } else if (stageId === 'portal_1_4') {
+    addFrontiersSkySanctuaryScenery(group, compactMode);
+  } else if (stageId === 'portal_1_2') {
+    addFrontiersSkyMegastructures(group, {
+      blockColor: 0x3b1d66,
+      blockEmissive: 0xd946ef,
+      ribbonColor: 0xa855f7,
+      ribbonEmissive: 0x22d3ee,
+      lengthZ: 1500,
+      compactMode,
+      seed: 222,
+    });
+  } else if (stageId === 'portal_1_5') {
+    addFrontiersSkyMegastructures(group, {
+      blockColor: 0x9a4d34,
+      blockEmissive: 0xf97316,
+      ribbonColor: 0xfde68a,
+      ribbonEmissive: 0xf59e0b,
+      lengthZ: 1620,
+      compactMode,
+      seed: 555,
+    });
+  } else if (stageId === 'portal_1_6') {
+    addFrontiersSkyMegastructures(group, {
+      blockColor: 0x4b1d24,
+      blockEmissive: 0xef4444,
+      ribbonColor: 0xfca5a5,
+      ribbonEmissive: 0xf97316,
+      lengthZ: 1700,
+      compactMode,
+      seed: 666,
+    });
+  } else if (stageId === 'portal_1_7') {
+    addFrontiersSkyMegastructures(group, {
+      blockColor: 0x7c3f58,
+      blockEmissive: 0x2dd4bf,
+      ribbonColor: 0xfed7aa,
+      ribbonEmissive: 0x14b8a6,
+      lengthZ: 1700,
+      compactMode,
+      seed: 777,
+    });
+  } else {
+    addFrontiersSkyMegastructures(group, {
+      blockColor: 0x1e295b,
+      blockEmissive: 0x818cf8,
+      ribbonColor: 0xc4b5fd,
+      ribbonEmissive: 0x38bdf8,
+      lengthZ: 1800,
+      compactMode,
+      seed: 888,
+    });
   }
 
   // Iconic Golden Goal Ring Monument

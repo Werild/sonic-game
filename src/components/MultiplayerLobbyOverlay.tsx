@@ -11,9 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  BackGear,
   CharacterCustomization,
-  HatAccessory,
   PlayableCharacterId,
 } from '../game/types';
 import {
@@ -24,6 +22,13 @@ import {
 } from '../game/characters';
 import { DEFAULT_GAMEPUSH_ROOMS, fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
 import { shouldUseGamePushTransport } from '../game/multiplayer';
+import {
+  isGearRewardLocked,
+  isHatRewardLocked,
+  SHOE_STYLE_OPTIONS,
+  UNLOCKABLE_BACK_GEAR,
+  UNLOCKABLE_HATS,
+} from '../game/worldActivities';
 
 interface RoomSummary {
   id: string;
@@ -37,6 +42,8 @@ interface MultiplayerLobbyOverlayProps {
   roomId: string;
   inSession?: boolean;
   isYandexGames?: boolean;
+  unlockedHats?: string[];
+  unlockedGear?: string[];
   onChangeCharacter: (id: PlayableCharacterId, nextCustom: CharacterCustomization) => void;
   onChangeRoomId: (roomId: string) => void;
   onRotatePreview: (dx: number) => void;
@@ -58,21 +65,6 @@ const COLOR_SWATCHES = [
   '#f8fafc',
 ];
 
-const HAT_OPTIONS: Array<{ id: HatAccessory; label: string }> = [
-  { id: 'none', label: 'Без головного убора' },
-  { id: 'goggles', label: 'Очки-авиаторы' },
-  { id: 'visor', label: 'Кибер-визор' },
-  { id: 'crown', label: 'Корона Хаоса' },
-  { id: 'headphones', label: 'DJ-Наушники' },
-];
-
-const GEAR_OPTIONS: Array<{ id: BackGear; label: string }> = [
-  { id: 'none', label: 'Без экипировки' },
-  { id: 'jetpack', label: 'Реактивный ранец' },
-  { id: 'wings', label: 'Энерго-крылья' },
-  { id: 'scarf', label: 'Шарф героя' },
-];
-
 const SUGGESTED_ROOMS = DEFAULT_GAMEPUSH_ROOMS.map((r) => r.id);
 
 export function MultiplayerLobbyOverlay({
@@ -81,6 +73,8 @@ export function MultiplayerLobbyOverlay({
   roomId,
   inSession = false,
   isYandexGames = false,
+  unlockedHats = [],
+  unlockedGear = [],
   onChangeCharacter,
   onChangeRoomId,
   onRotatePreview,
@@ -395,20 +389,32 @@ export function MultiplayerLobbyOverlay({
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-slate-300">Аксессуар на голову</div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {HAT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateCustomField('hat', opt.id)}
-                      className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left cursor-pointer ${
-                        custom.hat === opt.id
-                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
-                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  {UNLOCKABLE_HATS.map((opt) => {
+                    const locked = isHatRewardLocked(opt.id) && !unlockedHats.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={locked}
+                        title={locked && opt.unlockHint ? `Награда: ${opt.unlockHint}` : undefined}
+                        onClick={() => updateCustomField('hat', opt.id)}
+                        className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left ${
+                          custom.hat === opt.id
+                            ? 'bg-sky-200/24 border-sky-100/50 text-sky-50 cursor-pointer'
+                            : locked
+                            ? 'bg-white/4 border-white/10 text-white/45 cursor-not-allowed'
+                            : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12 cursor-pointer'
+                        }`}
+                      >
+                        <div className="truncate">{opt.label}</div>
+                        {locked && opt.unlockHint && (
+                          <div className="text-[9px] font-medium text-amber-200/75 truncate">
+                            🔒 {opt.unlockHint}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -416,20 +422,60 @@ export function MultiplayerLobbyOverlay({
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-sky-100/85">Экипировка на спину</div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {GEAR_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateCustomField('backGear', opt.id)}
-                      className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left cursor-pointer ${
-                        custom.backGear === opt.id
-                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
-                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  {UNLOCKABLE_BACK_GEAR.map((opt) => {
+                    const locked = isGearRewardLocked(opt.id) && !unlockedGear.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={locked}
+                        title={locked && opt.unlockHint ? `Награда: ${opt.unlockHint}` : undefined}
+                        onClick={() => updateCustomField('backGear', opt.id)}
+                        className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all text-left ${
+                          custom.backGear === opt.id
+                            ? 'bg-sky-200/24 border-sky-100/50 text-sky-50 cursor-pointer'
+                            : locked
+                            ? 'bg-white/4 border-white/10 text-white/45 cursor-not-allowed'
+                            : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12 cursor-pointer'
+                        }`}
+                      >
+                        <div className="truncate">{opt.label}</div>
+                        {locked && opt.unlockHint && (
+                          <div className="text-[9px] font-medium text-amber-200/75 truncate">
+                            🔒 {opt.unlockHint}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Shoe Style */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-sky-100/85">Ботинки</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {SHOE_STYLE_OPTIONS.map((opt) => {
+                    const selected = (custom.shoeStyle || 'classic') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateCustomField('shoeStyle', opt.id)}
+                        className={`min-h-[38px] px-2.5 py-1.5 flex items-center gap-2 text-xs font-semibold rounded-xl border transition-all text-left cursor-pointer ${
+                          selected
+                            ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
+                            : 'bg-white/8 border-white/14 text-white/85 hover:border-white/28 hover:bg-white/12'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                          style={{ backgroundColor: opt.swatch }}
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

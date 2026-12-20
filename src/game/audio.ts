@@ -2386,6 +2386,60 @@ class SoundEngine {
     osc.stop(now + 0.31);
   }
 
+  public playRingScatter(): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = [2093, 1760, 1568, 1319, 1175, 988, 880, 1046];
+    freqs.forEach((f, i) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const t = now + i * 0.032;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.78, t + 0.14);
+      gain.gain.setValueAtTime(0.16, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+  }
+
+  public playDeath(): void {
+    if (!this.ctx || !this.sfxBus || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<[number, number, number]> = [
+      [587.33, 0.0, 0.16],
+      [554.37, 0.16, 0.16],
+      [523.25, 0.32, 0.16],
+      [493.88, 0.48, 0.16],
+      [440.0, 0.64, 0.18],
+      [349.23, 0.84, 0.42],
+    ];
+    notes.forEach(([freq, delay, dur]) => {
+      if (!this.ctx || !this.sfxBus) return;
+      const t = now + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, t);
+      filter.frequency.exponentialRampToValueAtTime(320, t + dur);
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.linearRampToValueAtTime(freq * 0.94, t + dur);
+      gain.gain.setValueAtTime(0.22, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.05);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(t);
+      osc.stop(t + dur + 0.06);
+    });
+  }
+
   public getRainIntensity(): number {
     return this.rainIntensity;
   }

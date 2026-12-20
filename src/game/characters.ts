@@ -3,10 +3,20 @@ import { ProceduralTextures } from './shaders';
 import { CharacterCustomization, PlayableCharacterId } from './types';
 
 export interface QuillPart {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   baseRotX: number;
   baseRotY: number;
   baseRotZ: number;
+  stiffness?: number;
+  damping?: number;
+  weight?: number;
+  phase?: number;
+  curX?: number;
+  curY?: number;
+  curZ?: number;
+  velX?: number;
+  velY?: number;
+  velZ?: number;
 }
 
 export interface HeroRig {
@@ -40,6 +50,7 @@ export interface HeroRig {
   eyeMat: THREE.MeshPhysicalMaterial;
   auraLight: THREE.PointLight;
   twinTails?: THREE.Group;
+  tailMesh?: THREE.Object3D;
   runeRings?: THREE.Mesh[];
   sageOrbs?: THREE.Group[];
   abilityShieldMesh?: THREE.Mesh;
@@ -47,24 +58,679 @@ export interface HeroRig {
   jetFlames?: THREE.Mesh[];
   customAuraHex?: number;
   setSuperMode: (active: boolean) => void;
+  updatePhysics: (
+    dt: number,
+    speed: number,
+    vy: number,
+    yawRate: number,
+    grounded: boolean,
+    elapsed: number,
+    isSpinning?: boolean
+  ) => void;
 }
 
-function makeCurvedQuillGeometry(radius: number, length: number, curveDrop: number): THREE.BufferGeometry {
-  const geom = new THREE.ConeGeometry(radius, length, 16, 10);
-  geom.translate(0, length * 0.44, 0);
+// ---------- Shared Sculpted Plush Geometry & Material Helpers ----------
+
+function makeCurvedQuillGeometry(
+  radius: number,
+  length: number,
+  curveDrop: number,
+  widthRatio = 1.0
+): THREE.BufferGeometry {
+  const geom = new THREE.ConeGeometry(radius, length, 20, 12);
+  // Sink thick root slightly inside parent mesh so seams never open during spring physics sway
+  geom.translate(0, length * 0.42, 0);
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const t = THREE.MathUtils.clamp(y / length, 0, 1);
-    // Gentle organic droop & pinch along quill length
-    const bulge = Math.sin(t * Math.PI) * 0.14 + 1.0;
-    pos.setX(i, x * (t < 0.7 ? bulge : 1.0));
-    pos.setZ(i, z * (t < 0.7 ? bulge : 1.0) - t * t * curveDrop);
+    const bulge = Math.sin(t * Math.PI) * 0.22 + 1.0;
+    const tipRound = t > 0.88 ? 1.0 - (t - 0.88) * 1.4 : 1.0;
+    pos.setX(i, x * bulge * tipRound * widthRatio);
+    pos.setZ(i, z * bulge * tipRound - t * t * curveDrop);
   }
   geom.computeVertexNormals();
   return geom;
+}
+
+function makeAthleticTorsoGeometry(widthScale = 1.0, bellyRound = 1.0): THREE.BufferGeometry {
+  // Smooth rounded oval/pear torso (wider upper chest/shoulders, tapered hips, zero soda-can cylinder)
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.35),
+    new THREE.Vector2(0.14 * widthScale, -0.33),
+    new THREE.Vector2(0.24 * widthScale, -0.24),
+    new THREE.Vector2(0.285 * widthScale, -0.09),
+    new THREE.Vector2(0.305 * widthScale * bellyRound, 0.05),
+    new THREE.Vector2(0.295 * widthScale, 0.19),
+    new THREE.Vector2(0.235 * widthScale, 0.29),
+    new THREE.Vector2(0.13 * widthScale, 0.34),
+    new THREE.Vector2(0.0, 0.35),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 28);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeSculptedBellyGeometry(): THREE.BufferGeometry {
+  // Clean teardrop belly patch with smooth edge proud of torso curvature (eliminates jagged seam intersections)
+  const geo = new THREE.SphereGeometry(0.235, 28, 22);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    const y = pos.getY(i);
+    let z = pos.getZ(i);
+    const yn = y / 0.235; // -1..1
+    const taper = 1.0 - yn * 0.16;
+    x *= 0.88 * taper;
+    z *= 0.44;
+    if (z > 0) z += 0.025 * Math.cos(yn * Math.PI * 0.48);
+    pos.setXYZ(i, x, y * 1.12, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeSculptedMuzzleGeometry(widthScale = 1.0): THREE.BufferGeometry {
+  // Continuous smiling cheek-to-muzzle crescent with zero floating sphere seams
+  const geo = new THREE.SphereGeometry(0.265, 32, 22);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const xn = x / 0.265; // -1..1
+    x *= 1.24 * widthScale;
+    y *= 0.62 - Math.abs(xn) * 0.08;
+    // Slight upward cheek smile & gentle recess toward eye mask bridge
+    y += Math.pow(Math.abs(xn), 1.6) * 0.032;
+    if (z > 0) {
+      z = z * 0.88 + Math.max(0, 1 - xn * xn) * 0.038;
+      if (y > 0.02) z -= (y - 0.02) * 0.22;
+    } else {
+      z *= 0.56;
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeSculptedEar(
+  side: number,
+  outerMat: THREE.Material,
+  innerMat: THREE.Material,
+  tall = false
+): THREE.Group {
+  const earPivot = new THREE.Group();
+  earPivot.position.set(side * 0.295, tall ? 0.4 : 0.365, -0.02);
+  earPivot.rotation.z = -side * (tall ? 0.24 : 0.36);
+  earPivot.rotation.x = 0.08;
+  earPivot.rotation.y = side * 0.14;
+
+  const h = tall ? 0.36 : 0.29;
+  const r = tall ? 0.135 : 0.14;
+
+  // Sculpted plush triangular ear with rounded corners & fuller back (not flat razor cone!)
+  const shape = new THREE.Shape();
+  shape.moveTo(-r, -0.06);
+  shape.quadraticCurveTo(-r * 0.96, h * 0.55, -r * 0.16, h * 0.94);
+  shape.quadraticCurveTo(0, h * 1.04, r * 0.16, h * 0.94);
+  shape.quadraticCurveTo(r * 0.96, h * 0.55, r, -0.06);
+  shape.quadraticCurveTo(0, -0.1, -r, -0.06);
+
+  const outerGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.072,
+    bevelEnabled: true,
+    bevelThickness: 0.036,
+    bevelSize: 0.022,
+    bevelSegments: 4,
+    curveSegments: 12,
+  });
+  outerGeo.center();
+  const outer = new THREE.Mesh(outerGeo, outerMat);
+  outer.position.set(0, h * 0.34, 0);
+  outer.castShadow = true;
+  earPivot.add(outer);
+
+  const innerShape = new THREE.Shape();
+  const ir = r * 0.62;
+  const ih = h * 0.72;
+  innerShape.moveTo(-ir, -0.02);
+  innerShape.quadraticCurveTo(-ir * 0.85, ih * 0.52, 0, ih * 0.92);
+  innerShape.quadraticCurveTo(ir * 0.85, ih * 0.52, ir, -0.02);
+  innerShape.quadraticCurveTo(0, -0.05, -ir, -0.02);
+
+  const innerGeo = new THREE.ExtrudeGeometry(innerShape, {
+    depth: 0.022,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+  innerGeo.center();
+  const inner = new THREE.Mesh(innerGeo, innerMat);
+  inner.position.set(0, h * 0.28, 0.048);
+  earPivot.add(inner);
+
+  return earPivot;
+}
+
+function makeRoundedSoleShape(halfW: number, heelZ: number, toeZ: number): THREE.Shape {
+  // Smooth ergonomic sneaker footprint (replaces boxy flip-flop rectangles completely!)
+  const s = new THREE.Shape();
+  s.moveTo(-halfW * 0.78, heelZ + 0.02);
+  s.bezierCurveTo(-halfW * 0.92, heelZ + 0.14, -halfW * 0.88, 0.06, -halfW * 1.02, toeZ - 0.16);
+  s.bezierCurveTo(-halfW * 1.04, toeZ - 0.02, -halfW * 0.52, toeZ + 0.04, 0, toeZ + 0.04);
+  s.bezierCurveTo(halfW * 0.52, toeZ + 0.04, halfW * 1.04, toeZ - 0.02, halfW * 1.02, toeZ - 0.16);
+  s.bezierCurveTo(halfW * 0.88, 0.06, halfW * 0.92, heelZ + 0.14, halfW * 0.78, heelZ + 0.02);
+  s.bezierCurveTo(halfW * 0.56, heelZ - 0.05, -halfW * 0.56, heelZ - 0.05, -halfW * 0.78, heelZ + 0.02);
+  return s;
+}
+
+function makeContouredSoleGeometry(halfW: number, heelZ: number, toeZ: number, thickness: number): THREE.ExtrudeGeometry {
+  const shape = makeRoundedSoleShape(halfW, heelZ, toeZ);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.28,
+    bevelSize: 0.014,
+    bevelSegments: 3,
+    curveSegments: 16,
+  });
+  // Rotate so shape lies flat in XZ plane, thickness along +Y
+  geo.rotateX(Math.PI / 2);
+  // Subtle rocker lift at toe tip for athletic forward speed stance
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i);
+    if (z > toeZ - 0.14) {
+      const t = (z - (toeZ - 0.14)) / 0.18;
+      pos.setY(i, pos.getY(i) + t * t * 0.026);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeSculptedSneakerUpperGeometry(radius = 0.14, length = 0.44): THREE.BufferGeometry {
+  // Smooth plump rounded sneaker upper hugging the contoured sole (zero sharp cone tip)
+  const geo = new THREE.SphereGeometry(radius, 28, 20);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const zn = z / radius; // -1 (heel) .. +1 (toe)
+    // Elongate smoothly forward into plump rounded toe box
+    z = zn * (length * 0.56) + (zn > 0 ? zn * 0.05 : 0);
+    // Flatten underside snugly against midsole
+    if (y < 0) y *= 0.46;
+    else y *= 1.06;
+    // Slight athletic taper toward toe
+    const widthCurve = zn > 0 ? 1.0 - zn * 0.08 : 0.96 - Math.abs(zn) * 0.08;
+    x *= widthCurve * 1.04;
+    if (zn > 0.25 && y > 0) y *= 1.0 - (zn - 0.25) * 0.36;
+    if (zn > 0.6) y += (zn - 0.6) * 0.032;
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const characterIrisCache = new Map<string, THREE.CanvasTexture>();
+
+function getOrCreateCharacterIrisTexture(
+  hexColor: string,
+  style: 'standard' | 'cat' | 'cyber' = 'standard'
+): THREE.CanvasTexture {
+  const key = `${hexColor.toLowerCase()}_${style}`;
+  const cached = characterIrisCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const base = new THREE.Color(hexColor);
+  const dark = base.clone().multiplyScalar(0.28);
+  const mid = base.clone().multiplyScalar(0.82);
+  const bright = base.clone().lerp(new THREE.Color(0xffffff), 0.22);
+
+  const g = ctx.createRadialGradient(128, 128, 10, 128, 128, 126);
+  g.addColorStop(0, '#04070e');
+  g.addColorStop(0.24, '#04070e');
+  g.addColorStop(0.32, `#${dark.getHexString()}`);
+  g.addColorStop(0.56, `#${bright.getHexString()}`);
+  g.addColorStop(0.78, `#${mid.getHexString()}`);
+  g.addColorStop(0.93, `#${dark.getHexString()}`);
+  g.addColorStop(1, '#05080f');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 84; i++) {
+    const a = (i / 84) * Math.PI * 2;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(128 + Math.cos(a) * 34, 128 + Math.sin(a) * 34);
+    ctx.lineTo(128 + Math.cos(a) * 120, 128 + Math.sin(a) * 120);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#04060c';
+  ctx.beginPath();
+  if (style === 'cat') {
+    ctx.ellipse(128, 128, 18, 62, 0, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(128, 128, 36, 46, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  if (style === 'cyber') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(128, 128, 56, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.99)';
+  ctx.beginPath();
+  ctx.ellipse(86, 76, 26, 19, -0.44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(224, 248, 255, 0.86)';
+  ctx.beginPath();
+  ctx.ellipse(166, 174, 11, 8, -0.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  characterIrisCache.set(key, tex);
+  return tex;
+}
+
+function buildSphericalIrisGeo(radius: number, maxAlpha = 0.64, rings = 8, segs = 36): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r <= rings; r++) {
+    const frac = r / rings;
+    const alpha = frac * maxAlpha;
+    const sinA = Math.sin(alpha);
+    const cosA = Math.cos(alpha);
+    for (let a = 0; a <= segs; a++) {
+      const angle = (a / segs) * Math.PI * 2;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      const nx = sinA * ca * 0.96;
+      const ny = sinA * sa * 1.12;
+      const nz = cosA;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      positions.push((nx / len) * radius, (ny / len) * radius, (nz / len) * radius);
+      normals.push(nx / len, ny / len, nz / len);
+      uvs.push(0.5 + frac * ca * 0.5, 0.5 + frac * sa * 0.5);
+    }
+  }
+  const stride = segs + 1;
+  for (let r = 0; r < rings; r++) {
+    for (let a = 0; a < segs; a++) {
+      const i0 = r * stride + a;
+      const i1 = (r + 1) * stride + a;
+      const i2 = (r + 1) * stride + (a + 1);
+      const i3 = r * stride + (a + 1);
+      indices.push(i0, i1, i2, i0, i2, i3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function buildSeamlessArm(
+  side: number,
+  armMat: THREE.Material,
+  shoulderRimMat: THREE.Material,
+  gloveMat: THREE.Material,
+  cuffMat: THREE.Material,
+  options?: {
+    isKnuckles?: boolean;
+    hasCuffStripe?: THREE.Material;
+    hasGoldRing?: THREE.Material;
+  }
+): { shoulder: THREE.Group; forearm: THREE.Group } {
+  // Shoulder pivot sits squarely inside the torso silhouette with a smooth rim cuff
+  const shoulder = new THREE.Group();
+  shoulder.position.set(side * 0.275, 0.20, 0);
+
+  // Subtle curved fur/fabric collar socket where the arm emerges (authentic Sonic detail)
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.022, 8, 18), shoulderRimMat);
+  rim.rotation.y = Math.PI / 2;
+  rim.position.set(-side * 0.012, 0.0, 0);
+  shoulder.add(rim);
+
+  // Seamless shoulder joint sphere
+  const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 14), armMat);
+  shoulderJoint.castShadow = true;
+  shoulder.add(shoulderJoint);
+
+  // Upper arm runs STRICTLY along local -Y (zero tilt offset -> zero elbow seam mismatch!)
+  const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.16, 10, 16), armMat);
+  upperArm.position.set(0, -0.115, 0);
+  upperArm.castShadow = true;
+  shoulder.add(upperArm);
+
+  // Forearm pivot sits EXACTLY at the bottom center of upperArm (0, -0.23, 0)
+  const forearm = new THREE.Group();
+  forearm.position.set(0, -0.23, 0);
+  shoulder.add(forearm);
+
+  // Seamless elbow joint sphere filling the bend cleanly from 0° to 140°
+  const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.070, 16, 14), armMat);
+  elbowJoint.castShadow = true;
+  forearm.add(elbowJoint);
+
+  // Forearm runs STRICTLY along local -Y
+  const lowerArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.155, 10, 16), armMat);
+  lowerArm.position.set(0, -0.112, 0);
+  lowerArm.castShadow = true;
+  forearm.add(lowerArm);
+
+  // Optional iconic gold/energy inhibitor cuff (Shadow / Silver)
+  if (options?.hasGoldRing) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.026, 10, 20), options.hasGoldRing);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, -0.185, 0);
+    forearm.add(ring);
+  }
+
+  // Build authentic multi-part plush glove attached squarely at wrist (0, -0.22, 0)
+  const handGroup = new THREE.Group();
+  handGroup.position.set(0, -0.22, 0);
+  forearm.add(handGroup);
+
+  // Thick rolled cuff + flared wrist collar + stitch seam ring
+  const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.044, 12, 22), cuffMat);
+  cuff.rotation.x = Math.PI / 2;
+  cuff.position.set(0, -0.004, 0);
+  cuff.castShadow = true;
+  handGroup.add(cuff);
+
+  const wristFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.088, 0.075, 18), gloveMat);
+  wristFlare.position.set(0, -0.042, 0);
+  handGroup.add(wristFlare);
+
+  if (options?.hasCuffStripe) {
+    const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.015, 8, 22), options.hasCuffStripe);
+    stripe.rotation.x = Math.PI / 2;
+    stripe.position.set(0, -0.004, 0);
+    handGroup.add(stripe);
+  }
+
+  if (options?.isKnuckles) {
+    // Iconic oversized echidna boxing mitten + thick thumb + twin curved knuckle spikes
+    const mitten = new THREE.Mesh(new THREE.SphereGeometry(0.175, 22, 18), gloveMat);
+    mitten.scale.set(1.06, 1.04, 1.24);
+    mitten.position.set(0, -0.145, 0.025);
+    mitten.castShadow = true;
+    handGroup.add(mitten);
+
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.095, 8, 12), gloveMat);
+    thumb.position.set(-side * 0.14, -0.12, 0.095);
+    thumb.rotation.set(0.35, 0, side * 0.62);
+    handGroup.add(thumb);
+
+    [-0.068, 0.068].forEach((kx) => {
+      const spike = new THREE.Mesh(makeCurvedQuillGeometry(0.046, 0.165, -0.02), gloveMat);
+      spike.rotation.x = Math.PI / 2 + 0.12;
+      spike.position.set(kx, -0.145, 0.175);
+      spike.castShadow = true;
+      handGroup.add(spike);
+    });
+  } else {
+    // Plush sculpted athletic hand: plump palm + angled thumb + 4 curled soft finger pads
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 16), gloveMat);
+    palm.scale.set(1.0, 1.04, 0.92);
+    palm.position.set(0, -0.128, 0.015);
+    palm.castShadow = true;
+    handGroup.add(palm);
+
+    // Subtle back-of-glove rib detail (iconic Sonic glove back seams!)
+    const seamMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1 });
+    [-0.036, 0, 0.036].forEach((sx) => {
+      const rib = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.075, 4, 6), seamMat);
+      rib.position.set(sx, -0.125, -0.088);
+      handGroup.add(rib);
+    });
+
+    // Opposable soft thumb
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.068, 8, 10), gloveMat);
+    thumb.position.set(-side * 0.092, -0.118, 0.058);
+    thumb.rotation.set(0.45, 0, side * 0.68);
+    handGroup.add(thumb);
+
+    // 4 softly curled finger pads
+    [-0.066, -0.022, 0.022, 0.066].forEach((fx, fi) => {
+      const fLen = fi === 1 || fi === 2 ? 0.078 : 0.066;
+      const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, fLen, 8, 10), gloveMat);
+      finger.position.set(fx, -0.206 + Math.abs(fx) * 0.14, 0.028);
+      finger.rotation.x = 0.42;
+      finger.rotation.z = -fx * 0.6;
+      handGroup.add(finger);
+    });
+  }
+
+  return { shoulder, forearm };
+}
+
+function buildChunkySpeedShoe(
+  parent: THREE.Group,
+  side: number,
+  shoeMat: THREE.Material,
+  soleMat: THREE.Material,
+  stripeMat: THREE.Material,
+  buckleMat: THREE.Material,
+  midsoleMat: THREE.Material,
+  accentToeMat?: THREE.Material,
+  options?: { isKnuckles?: boolean; hasHeelTab?: boolean }
+) {
+  // Ground-flush contoured rubber sole (ExtrudeGeometry — zero rectangular boxes!)
+  const soleGeo = makeContouredSoleGeometry(0.148, -0.155, 0.34, 0.048);
+  const sole = new THREE.Mesh(soleGeo, soleMat);
+  sole.position.set(0, -0.115, 0.02);
+  sole.castShadow = true;
+  parent.add(sole);
+
+  // Subtle tread ridges on underside rim
+  const treadGeo = makeContouredSoleGeometry(0.144, -0.15, 0.33, 0.026);
+  const midsole = new THREE.Mesh(treadGeo, midsoleMat);
+  midsole.position.set(0, -0.072, 0.02);
+  parent.add(midsole);
+
+  // Plump rounded sneaker leather upper
+  const upperGeo = makeSculptedSneakerUpperGeometry(0.142, 0.445);
+  const upper = new THREE.Mesh(upperGeo, shoeMat);
+  upper.position.set(0, -0.02, 0.095);
+  upper.castShadow = true;
+  parent.add(upper);
+
+  if (accentToeMat) {
+    // Optional distinct toe cap (Tails white sneaker cap / Knuckles yellow steel-toe)
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.132, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), accentToeMat);
+    cap.rotation.x = Math.PI * 0.5;
+    cap.scale.set(0.98, 0.72, 0.85);
+    cap.position.set(0, -0.022, 0.24);
+    parent.add(cap);
+  }
+
+  // Smooth curved instep strap hugging snugly around the upper arch
+  const strap = new THREE.Mesh(
+    new THREE.TorusGeometry(0.138, 0.032, 12, 24, Math.PI * 1.18),
+    stripeMat
+  );
+  strap.rotation.z = -Math.PI * 0.09;
+  strap.position.set(0, -0.042, 0.095);
+  strap.scale.set(1.06, 1.12, 1.25);
+  parent.add(strap);
+
+  if (options?.hasHeelTab !== false) {
+    // Heel pull-tab & padded counter detail
+    const tab = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.055, 6, 8), stripeMat);
+    tab.position.set(0, 0.048, -0.105);
+    tab.rotation.x = -0.35;
+    parent.add(tab);
+  }
+
+  if (options?.isKnuckles) {
+    // Silver hex rivets on Knuckles' heavy boots
+    const silverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 });
+    [-0.068, 0.068].forEach((rx) => {
+      const rivet = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.032, 6), silverMat);
+      rivet.position.set(rx, 0.095, 0.14);
+      parent.add(rivet);
+    });
+  } else {
+    // Two-piece metallic gold side buckle (outer bevel frame + inner recess + prong)
+    const buckleGroup = new THREE.Group();
+    buckleGroup.position.set(side * 0.146, -0.014, 0.092);
+    buckleGroup.rotation.y = side * 0.08;
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.011, 8, 16), buckleMat);
+    frame.rotation.y = Math.PI / 2;
+    frame.scale.set(1.0, 1.15, 0.85);
+    const prong = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.064, 6), buckleMat);
+    prong.rotation.x = Math.PI / 2;
+    buckleGroup.add(frame, prong);
+    parent.add(buckleGroup);
+  }
+}
+
+// Secondary-motion spring-damper physics solver (shared by Sonic + all 7 characters + remote players + preview)
+function attachRigSpringPhysics(
+  quills: QuillPart[],
+  leftEar: THREE.Group,
+  rightEar: THREE.Group,
+  tailMesh?: THREE.Object3D,
+  characterId?: string
+): HeroRig['updatePhysics'] {
+  // Initialize per-quill spring state cleanly
+  for (let i = 0; i < quills.length; i++) {
+    const q = quills[i];
+    q.curX = q.baseRotX;
+    q.curY = q.baseRotY;
+    q.curZ = q.baseRotZ;
+    q.velX = 0;
+    q.velY = 0;
+    q.velZ = 0;
+    if (q.stiffness === undefined) {
+      q.stiffness = characterId === 'knuckles' ? 78 : characterId === 'sage' ? 62 : 96;
+    }
+    if (q.damping === undefined) {
+      q.damping = characterId === 'knuckles' ? 9.5 : characterId === 'sage' ? 7.8 : 10.5;
+    }
+    if (q.weight === undefined) {
+      q.weight = 1.0 + (i % 3) * 0.14;
+    }
+    if (q.phase === undefined) {
+      q.phase = i * 1.15;
+    }
+  }
+
+  let prevVy = 0;
+  let earCurX = leftEar.rotation.x;
+  let earVelX = 0;
+  let earCurZ = 0;
+  let earVelZ = 0;
+  let tailCurX = tailMesh ? tailMesh.rotation.x : 0;
+  let tailVelX = 0;
+  let tailCurY = tailMesh ? tailMesh.rotation.y : 0;
+  let tailVelY = 0;
+  const baseLeftEarX = leftEar.rotation.x;
+  const baseRightEarX = rightEar.rotation.x;
+  const baseLeftEarZ = leftEar.rotation.z;
+  const baseRightEarZ = rightEar.rotation.z;
+  const baseTailX = tailMesh ? tailMesh.rotation.x : 0;
+
+  return (dt, speed, vy, yawRate, grounded, elapsed, isSpinning) => {
+    const cdt = Math.min(Math.max(dt, 0.001), 0.045);
+    const speedRatio = THREE.MathUtils.clamp(speed / 30, 0, 1.45);
+    // Landing/jump vertical impulse delta
+    const ay = THREE.MathUtils.clamp((vy - prevVy) / cdt, -65, 65);
+    prevVy = vy;
+
+    // Aerodynamic trail + vertical inertia + turning centrifugal whip
+    const windPitch = isSpinning ? 0 : -speedRatio * 0.28;
+    const bouncePitch = THREE.MathUtils.clamp(vy * -0.012 + ay * -0.0032, -0.34, 0.34);
+    const turnSway = THREE.MathUtils.clamp(yawRate * 0.085, -0.38, 0.38);
+
+    for (let i = 0; i < quills.length; i++) {
+      const q = quills[i];
+      const w = q.weight!;
+      const ph = q.phase!;
+      const k = q.stiffness!;
+      const c = q.damping!;
+
+      const flutterFreq = 2.6 + speedRatio * 14.0;
+      const flutterAmp = 0.018 + speedRatio * 0.048 + (!grounded ? 0.025 : 0);
+      const waveX = Math.sin(elapsed * flutterFreq + ph) * flutterAmp;
+      const waveZ = Math.cos(elapsed * (flutterFreq * 0.72) + ph) * (flutterAmp * 0.65);
+
+      const targetX = q.baseRotX + (windPitch + bouncePitch) * w + waveX;
+      const targetY = q.baseRotY - turnSway * 0.55 * w;
+      const targetZ = q.baseRotZ + turnSway * 0.75 * w + waveZ;
+
+      const ax = (targetX - q.curX!) * k - q.velX! * c;
+      const ayQ = (targetY - q.curY!) * k - q.velY! * c;
+      const az = (targetZ - q.curZ!) * k - q.velZ! * c;
+
+      q.velX = q.velX! + ax * cdt;
+      q.velY = q.velY! + ayQ * cdt;
+      q.velZ = q.velZ! + az * cdt;
+
+      q.curX = q.curX! + q.velX * cdt;
+      q.curY = q.curY! + q.velY * cdt;
+      q.curZ = q.curZ! + q.velZ * cdt;
+
+      q.mesh.rotation.x = q.curX;
+      q.mesh.rotation.y = q.curY;
+      q.mesh.rotation.z = q.curZ;
+    }
+
+    // Secondary spring bounce for ears
+    const earTargetX = baseLeftEarX - speedRatio * 0.16 + THREE.MathUtils.clamp(-vy * 0.008 - ay * 0.0022, -0.22, 0.22) + Math.sin(elapsed * 2.8) * 0.022;
+    const earAx = (earTargetX - earCurX) * 110 - earVelX * 11;
+    earVelX += earAx * cdt;
+    earCurX += earVelX * cdt;
+
+    const earTargetZ = THREE.MathUtils.clamp(yawRate * 0.045, -0.18, 0.18);
+    const earAz = (earTargetZ - earCurZ) * 95 - earVelZ * 10;
+    earVelZ += earAz * cdt;
+    earCurZ += earVelZ * cdt;
+
+    leftEar.rotation.x = earCurX;
+    rightEar.rotation.x = baseRightEarX + (earCurX - baseLeftEarX) * 0.88 + Math.sin(elapsed * 3.3 + 0.9) * 0.016;
+    leftEar.rotation.z = baseLeftEarZ + earCurZ;
+    rightEar.rotation.z = baseRightEarZ + earCurZ;
+
+    // Classic tail spring sway
+    if (tailMesh) {
+      const tTargetX = baseTailX - speedRatio * 0.18 + bouncePitch * 0.65;
+      const tTargetY = Math.sin(elapsed * (3.2 + speedRatio * 5.0)) * (0.14 + speedRatio * 0.12) - turnSway * 0.8;
+      tailVelX += ((tTargetX - tailCurX) * 90 - tailVelX * 9.5) * cdt;
+      tailCurX += tailVelX * cdt;
+      tailVelY += ((tTargetY - tailCurY) * 85 - tailVelY * 8.5) * cdt;
+      tailCurY += tailVelY * cdt;
+      tailMesh.rotation.x = tailCurX;
+      tailMesh.rotation.y = tailCurY;
+    }
+  };
 }
 
 export function createHeroModel(textures: ProceduralTextures): HeroRig {
@@ -77,191 +743,170 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     color: 0xffffff,
     map: textures.sonicFurAlbedo,
     normalMap: textures.sonicFurNormal,
-    normalScale: new THREE.Vector2(0.82, 0.82),
-    roughness: 0.56,
-    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.38, 0.38),
+    roughness: 0.66,
+    metalness: 0.02,
     sheen: 1.0,
-    sheenRoughness: 0.42,
-    sheenColor: new THREE.Color(0x3b9eff),
+    sheenRoughness: 0.46,
+    sheenColor: new THREE.Color(0x6ec6ff),
   });
 
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.sonicSkinAlbedo,
-    roughness: 0.62,
-    metalness: 0.01,
+    roughness: 0.72,
+    metalness: 0.0,
+    sheen: 0.32,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffe6cc),
   });
 
   const gloveMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
+    color: 0xf8fafc,
     map: textures.sonicGloveAlbedo,
-    roughness: 0.44,
-    metalness: 0.03,
-    sheen: 0.45,
-    sheenRoughness: 0.6,
-    sheenColor: new THREE.Color(0xe2e8f0),
+    roughness: 0.56,
+    metalness: 0.01,
+    sheen: 0.58,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0xe0f2fe),
   });
 
   const shoeMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.sonicShoeAlbedo,
-    roughness: 0.28,
-    metalness: 0.12,
-    clearcoat: 0.48,
-    clearcoatRoughness: 0.22,
+    roughness: 0.24,
+    metalness: 0.08,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.16,
+  });
+
+  const midsoleMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.45,
+    metalness: 0.02,
   });
 
   const soleMat = new THREE.MeshStandardMaterial({
-    color: 0x111827,
-    roughness: 0.82,
-    metalness: 0.15,
+    color: 0x161b26,
+    roughness: 0.78,
+    metalness: 0.12,
   });
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
-    roughness: 0.2,
-    metalness: 0.92,
+    roughness: 0.18,
+    metalness: 0.94,
   });
 
+  // Zero washed-out emerald emissive so pupil & iris stay crisp, deep, and vibrant!
   const eyeMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.sonicIrisMap,
     emissive: 0x059669,
-    emissiveIntensity: 0.04,
-    roughness: 0.06,
-    metalness: 0.04,
+    emissiveIntensity: 0.0,
+    roughness: 0.05,
+    metalness: 0.02,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.03,
   });
 
-  // Sculpted Athletic Torso (slightly tapered waist)
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.4, 12, 20), furMat);
-  torso.scale.set(1.02, 1.0, 0.92);
+  // Sculpted Athletic Pear/Oval Torso (wider chest, tapered waist/hips)
+  const torso = new THREE.Mesh(makeAthleticTorsoGeometry(1.0, 1.02), furMat);
+  torso.scale.set(1.0, 0.98, 0.94);
   torso.castShadow = true;
   bodyGroup.add(torso);
 
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.245, 20, 20), skinMat);
-  belly.scale.set(0.86, 1.18, 0.54);
-  belly.position.set(0, -0.02, 0.155);
+  // Clean proud teardrop belly patch (zero jagged intersection edge!)
+  const belly = new THREE.Mesh(makeSculptedBellyGeometry(), skinMat);
+  belly.position.set(0, -0.02, 0.195);
   bodyGroup.add(belly);
 
-  // Classic Tail
-  const tailGeo = makeCurvedQuillGeometry(0.08, 0.34, 0.08);
+  // Classic Tail (linked to secondary spring physics!)
+  const tailGeo = makeCurvedQuillGeometry(0.085, 0.34, 0.08);
   const tail = new THREE.Mesh(tailGeo, furMat);
   tail.position.set(0, -0.22, -0.22);
-  tail.rotation.set(-1.35, 0, 0);
+  tail.rotation.set(-1.32, 0, 0);
   bodyGroup.add(tail);
 
-  // Back Dorsal Spines (attached to torso)
-  const backTopQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.135, 0.56, 0.14), furMat);
-  backTopQuill.position.set(0, 0.08, -0.21);
+  const quills: QuillPart[] = [];
+
+  // Dorsal Back Spines (subtle dynamic bounce!)
+  const backTopQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.145, 0.56, 0.15), furMat);
+  backTopQuill.position.set(0, 0.08, -0.22);
   backTopQuill.rotation.set(-1.45, 0, 0);
   backTopQuill.castShadow = true;
   bodyGroup.add(backTopQuill);
+  quills.push({ mesh: backTopQuill, baseRotX: -1.45, baseRotY: 0, baseRotZ: 0, stiffness: 120, damping: 12, weight: 0.65 });
 
-  const backLowQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.11, 0.44, 0.11), furMat);
-  backLowQuill.position.set(0, -0.14, -0.22);
+  const backLowQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.115, 0.42, 0.12), furMat);
+  backLowQuill.position.set(0, -0.14, -0.23);
   backLowQuill.rotation.set(-1.72, 0, 0);
   backLowQuill.castShadow = true;
   bodyGroup.add(backLowQuill);
+  quills.push({ mesh: backLowQuill, baseRotX: -1.72, baseRotY: 0, baseRotZ: 0, stiffness: 130, damping: 13, weight: 0.55 });
 
   // Head Group (authentic larger hero proportions)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.62, 0.04);
+  headGroup.position.set(0, 0.61, 0.04);
   bodyGroup.add(headGroup);
 
-  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.45, 28, 28), furMat);
-  headSphere.scale.set(1.02, 0.98, 1.04);
+  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.475, 36, 30), furMat);
+  headSphere.scale.set(1.03, 0.97, 1.04);
   headSphere.castShadow = true;
   headGroup.add(headSphere);
 
-  // Conjoined Sonic Frontiers Eye Mask (Soft Sclera + Large Expressive Spherical-Cap Irises, zero creepy dark rings)
+  // Conjoined Eye Mask (Sleek continuous curved sclera + bold emerald spherical-cap irises)
   const scleraMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf8fbff,
-    roughness: 0.14,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.08,
+    color: 0xfafcff,
+    roughness: 0.12,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.06,
   });
 
-  // Smooth central bridge connecting both eyes cleanly ahead of the head sphere
-  const eyeBridge = new THREE.Mesh(new THREE.SphereGeometry(0.125, 22, 18), scleraMat);
-  eyeBridge.scale.set(1.02, 1.15, 0.54);
-  eyeBridge.position.set(0, 0.056, 0.402);
+  // Curved continuous sclera bridge blending invisibly between both eyes
+  const eyeBridge = new THREE.Mesh(new THREE.SphereGeometry(0.155, 24, 18), scleraMat);
+  eyeBridge.scale.set(1.12, 1.08, 0.58);
+  eyeBridge.position.set(0, 0.056, 0.405);
   headGroup.add(eyeBridge);
 
   const eyelidMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.sonicFurAlbedo,
-    roughness: 0.52,
-    sheen: 0.8,
-    sheenColor: new THREE.Color(0x4ea8ff),
+    roughness: 0.58,
+    sheen: 0.9,
+    sheenColor: new THREE.Color(0x6ec6ff),
     side: THREE.DoubleSide,
   });
 
-  // Larger friendly oval iris BufferGeometry (maxAlpha 0.62 -> warm iconic proportions)
-  const buildSphericalIrisGeo = (radius: number, maxAlpha: number, rings = 8, segs = 36): THREE.BufferGeometry => {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
+  // Integrated sculpted brow ridge curving across the forehead over the eyes (replaces floating capsule sausages!)
+  const browBridgeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.27, 0.215, 0.36),
+    new THREE.Vector3(-0.14, 0.268, 0.44),
+    new THREE.Vector3(0.0, 0.228, 0.475),
+    new THREE.Vector3(0.14, 0.268, 0.44),
+    new THREE.Vector3(0.27, 0.215, 0.36),
+  ]);
+  const browRidge = new THREE.Mesh(new THREE.TubeGeometry(browBridgeCurve, 28, 0.044, 12, false), furMat);
+  headGroup.add(browRidge);
 
-    for (let r = 0; r <= rings; r++) {
-      const frac = r / rings;
-      const alpha = frac * maxAlpha;
-      const sinA = Math.sin(alpha);
-      const cosA = Math.cos(alpha);
-      for (let a = 0; a <= segs; a++) {
-        const angle = (a / segs) * Math.PI * 2;
-        const ca = Math.cos(angle);
-        const sa = Math.sin(angle);
-        const nx = sinA * ca * 0.96;
-        const ny = sinA * sa * 1.10;
-        const nz = cosA;
-        const len = Math.hypot(nx, ny, nz) || 1;
-        positions.push((nx / len) * radius, (ny / len) * radius, (nz / len) * radius);
-        normals.push(nx / len, ny / len, nz / len);
-        uvs.push(0.5 + frac * ca * 0.5, 0.5 + frac * sa * 0.5);
-      }
-    }
-    const stride = segs + 1;
-    for (let r = 0; r < rings; r++) {
-      for (let a = 0; a < segs; a++) {
-        const i0 = r * stride + a;
-        const i1 = (r + 1) * stride + a;
-        const i2 = (r + 1) * stride + (a + 1);
-        const i3 = r * stride + (a + 1);
-        indices.push(i0, i1, i2, i0, i2, i3);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
-    return geo;
-  };
-  const irisGeo = buildSphericalIrisGeo(0.1515, 0.62);
-
-  // Spherical front-hemisphere eyelid curtain sitting 7mm clear of sclera inside eyeballGroup
-  const lidGeo = new THREE.SphereGeometry(0.155, 24, 16, 0.08, Math.PI - 0.16, 0, Math.PI * 0.96);
-  lidGeo.translate(0, -0.155, 0);
+  const irisGeo = buildSphericalIrisGeo(0.1575, 0.64);
+  const lidGeo = new THREE.SphereGeometry(0.161, 24, 16, 0.08, Math.PI - 0.16, 0, Math.PI * 0.96);
+  lidGeo.translate(0, -0.161, 0);
 
   const irises: THREE.Group[] = [];
   const eyelids: THREE.Group[] = [];
   const brows: THREE.Mesh[] = [];
 
-  [-0.128, 0.128].forEach((ex, idx) => {
+  [-0.132, 0.132].forEach((ex, idx) => {
     const eyeballGroup = new THREE.Group();
-    eyeballGroup.position.set(ex, 0.066, 0.402);
-    eyeballGroup.scale.set(0.92, 1.26, 0.60);
-    eyeballGroup.rotation.y = idx === 0 ? -0.09 : 0.09;
+    eyeballGroup.position.set(ex, 0.068, 0.422);
+    eyeballGroup.scale.set(0.95, 1.24, 0.62);
+    eyeballGroup.rotation.y = idx === 0 ? -0.10 : 0.10;
     headGroup.add(eyeballGroup);
 
-    // Sculpted glossy sclera cleanly proud of headSphere without harsh dark rings
-    const eyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.148, 30, 24), scleraMat);
+    const eyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.154, 30, 24), scleraMat);
     eyeballGroup.add(eyeWhite);
 
-    // Rotatable irisPivot centered at eyeball origin -> pupil ALWAYS glides strictly inside socket!
     const irisPivot = new THREE.Group();
     irisPivot.rotation.y = idx === 0 ? 0.06 : -0.06;
     const irisMesh = new THREE.Mesh(irisGeo, eyeMat);
@@ -269,88 +914,63 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     eyeballGroup.add(irisPivot);
     irises.push(irisPivot);
 
-    // Top-anchored spherical eyelid curtain: scale.y = 0.03 (friendly open), 0.18 (focused), 1.02 (blink)
     const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.155, 0);
+    lidPivot.position.set(0, 0.161, 0);
     lidPivot.scale.set(1, 0.03, 1);
-    const lidCap = new THREE.Mesh(lidGeo, eyelidMat);
-    lidPivot.add(lidCap);
+    lidPivot.add(new THREE.Mesh(lidGeo, eyelidMat));
     eyeballGroup.add(lidPivot);
     eyelids.push(lidPivot);
 
-    // Gentle Expressive Brow Ridges cleanly framing the upper eyes
-    const browSeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.195, 8, 12), furMat);
-    browSeg.rotation.z = idx === 0 ? Math.PI / 2 - 0.08 : Math.PI / 2 + 0.08;
-    browSeg.rotation.x = 0.14;
-    browSeg.position.set(ex * 0.98, 0.258, 0.402);
+    // Subtle integrated animated brow segments recessed into the brow ridge for focus/emotion shifts
+    const browSeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.14, 6, 10), furMat);
+    browSeg.rotation.z = idx === 0 ? Math.PI / 2 - 0.14 : Math.PI / 2 + 0.14;
+    browSeg.position.set(ex * 0.92, 0.254, 0.432);
     headGroup.add(browSeg);
     brows.push(browSeg);
   });
 
-  // Sculpted Muzzle + Peach Cheeks + Shiny Nose + Confident Smirk
-  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.25, 22, 22), skinMat);
-  muzzle.scale.set(1.26, 0.72, 0.84);
-  muzzle.position.set(0, -0.12, 0.345);
+  // Seamless wide smiling cheek-to-muzzle crescent
+  const muzzle = new THREE.Mesh(makeSculptedMuzzleGeometry(1.0), skinMat);
+  muzzle.position.set(0, -0.125, 0.348);
   headGroup.add(muzzle);
 
-  [-0.22, 0.22].forEach((cx) => {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 14), skinMat);
-    cheek.scale.set(1.0, 0.78, 0.76);
-    cheek.position.set(cx, -0.14, 0.295);
-    headGroup.add(cheek);
-  });
-
+  // Glossy black teardrop nose with soft top highlight
   const nose = new THREE.Mesh(
-    new THREE.SphereGeometry(0.062, 16, 16),
-    new THREE.MeshStandardMaterial({ color: 0x0b0b10, roughness: 0.14, metalness: 0.4 })
+    new THREE.SphereGeometry(0.062, 20, 16),
+    new THREE.MeshPhysicalMaterial({ color: 0x090c14, roughness: 0.10, metalness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.04 })
   );
-  nose.scale.set(0.95, 0.82, 1.38);
-  nose.position.set(0, -0.04, 0.555);
+  nose.scale.set(0.96, 0.78, 1.44);
+  nose.position.set(0, -0.042, 0.595);
   headGroup.add(nose);
 
-  // Subtle smirk line on side of muzzle
+  // Confident classic side smirk groove
+  const smirkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.02, -0.182, 0.55),
+    new THREE.Vector3(0.115, -0.172, 0.535),
+    new THREE.Vector3(0.195, -0.132, 0.475),
+  ]);
   const smirk = new THREE.Mesh(
-    new THREE.TorusGeometry(0.08, 0.008, 6, 14, Math.PI * 0.55),
-    new THREE.MeshBasicMaterial({ color: 0x5c3a21 })
+    new THREE.TubeGeometry(smirkCurve, 12, 0.008, 6, false),
+    new THREE.MeshBasicMaterial({ color: 0x5c341d })
   );
-  smirk.position.set(0.11, -0.145, 0.475);
-  smirk.rotation.set(0.2, 0.35, -Math.PI * 0.8);
   headGroup.add(smirk);
 
-  // Expressive Dual-Layer Ears
-  const makeEar = (side: number) => {
-    const earPivot = new THREE.Group();
-    earPivot.position.set(side * 0.28, 0.38, 0.02);
-    earPivot.rotation.z = -side * 0.36;
-    earPivot.rotation.x = 0.18;
+  // Sculpted Rounded Dual-Layer Ears
+  const leftEar = makeSculptedEar(-1, furMat, skinMat, false);
+  const rightEar = makeSculptedEar(1, furMat, skinMat, false);
+  headGroup.add(leftEar, rightEar);
 
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.29, 12), furMat);
-    ear.position.y = 0.08;
-    ear.castShadow = true;
-    earPivot.add(ear);
-
-    const innerEar = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.19, 10), skinMat);
-    innerEar.position.set(0, 0.07, 0.048);
-    earPivot.add(innerEar);
-
-    headGroup.add(earPivot);
-    return earPivot;
-  };
-  const leftEar = makeEar(-1);
-  const rightEar = makeEar(1);
-
-  // 6 Sculpted Curved Aerodynamic Head Quills (Upper, Mid, Lower + Side Cheek Spines)
-  const quills: QuillPart[] = [];
+  // 6 Full Swept Aerodynamic Head Quills with independent spring-damper physics!
   const headQuillSpecs = [
-    { pos: [0, 0.26, -0.22], rot: [-0.72, 0, 0], len: 0.88, r: 0.2, curve: 0.24 },
-    { pos: [0, 0.03, -0.28], rot: [-1.14, 0, 0], len: 0.86, r: 0.19, curve: 0.22 },
-    { pos: [-0.22, 0.13, -0.22], rot: [-0.95, 0.38, 0.24], len: 0.74, r: 0.155, curve: 0.18 },
-    { pos: [0.22, 0.13, -0.22], rot: [-0.95, -0.38, -0.24], len: 0.74, r: 0.155, curve: 0.18 },
-    { pos: [-0.26, -0.08, -0.18], rot: [-1.25, 0.56, 0.32], len: 0.56, r: 0.13, curve: 0.12 },
-    { pos: [0.26, -0.08, -0.18], rot: [-1.25, -0.56, -0.32], len: 0.56, r: 0.13, curve: 0.12 },
+    { pos: [0, 0.25, -0.22], rot: [-0.72, 0, 0], len: 0.96, r: 0.235, curve: 0.28, w: 1.15, k: 82, d: 9.2 },
+    { pos: [0, 0.02, -0.28], rot: [-1.14, 0, 0], len: 0.94, r: 0.22, curve: 0.25, w: 1.05, k: 90, d: 10.0 },
+    { pos: [-0.23, 0.13, -0.22], rot: [-0.94, 0.38, 0.26], len: 0.84, r: 0.185, curve: 0.22, w: 1.25, k: 76, d: 8.8 },
+    { pos: [0.23, 0.13, -0.22], rot: [-0.94, -0.38, -0.26], len: 0.84, r: 0.185, curve: 0.22, w: 1.25, k: 76, d: 8.8 },
+    { pos: [-0.28, -0.07, -0.18], rot: [-1.24, 0.54, 0.32], len: 0.66, r: 0.155, curve: 0.16, w: 1.1, k: 98, d: 10.6 },
+    { pos: [0.28, -0.07, -0.18], rot: [-1.24, -0.54, -0.32], len: 0.66, r: 0.155, curve: 0.16, w: 1.1, k: 98, d: 10.6 },
   ];
-  headQuillSpecs.forEach((q) => {
-    const geom = makeCurvedQuillGeometry(q.r, q.len, q.curve);
+  headQuillSpecs.forEach((q, i) => {
+    const geom = makeCurvedQuillGeometry(q.r, q.len, q.curve, 1.04);
     const mesh = new THREE.Mesh(geom, furMat);
     mesh.position.set(q.pos[0], q.pos[1], q.pos[2]);
     mesh.rotation.set(q.rot[0], q.rot[1], q.rot[2]);
@@ -361,54 +981,25 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
       baseRotX: q.rot[0],
       baseRotY: q.rot[1],
       baseRotZ: q.rot[2],
+      stiffness: q.k,
+      damping: q.d,
+      weight: q.w,
+      phase: i * 1.1,
     });
   });
 
-  // Two-Segment Articulated Arms (Upper Arm + Elbow Forearm + Cuff + Glove)
-  const makeArm = (side: number) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.31, 0.22, 0);
-
-    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.24, 6, 12), skinMat);
-    upperArm.position.set(side * 0.04, -0.13, 0);
-    upperArm.rotation.z = side * 0.22;
-    upperArm.castShadow = true;
-    shoulder.add(upperArm);
-
-    const forearm = new THREE.Group();
-    forearm.position.set(side * 0.08, -0.26, 0);
-    shoulder.add(forearm);
-
-    const lowerArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.22, 6, 12), skinMat);
-    lowerArm.position.set(side * 0.02, -0.12, 0.03);
-    lowerArm.rotation.x = -0.22;
-    lowerArm.castShadow = true;
-    forearm.add(lowerArm);
-
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.045, 8, 16), gloveMat);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.set(side * 0.03, -0.24, 0.05);
-    forearm.add(cuff);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.132, 16, 16), gloveMat);
-    hand.scale.set(0.95, 1.05, 1.15);
-    hand.position.set(side * 0.03, -0.34, 0.08);
-    hand.castShadow = true;
-    forearm.add(hand);
-
-    return { shoulder, forearm };
-  };
-  const leftArmParts = makeArm(-1);
-  const rightArmParts = makeArm(1);
+  // Seamless Articulated Arms (Zero elbow gaps, shoulder socket cuff, plush multi-part gloves)
+  const leftArmParts = buildSeamlessArm(-1, skinMat, furMat, gloveMat, gloveMat);
+  const rightArmParts = buildSeamlessArm(1, skinMat, furMat, gloveMat, gloveMat);
   bodyGroup.add(leftArmParts.shoulder, rightArmParts.shoulder);
 
-  // Two-Segment Articulated Legs (Thigh + Knee Shin + Sock Cuff + Detailed Speed Shoe)
+  // Seamless Articulated Legs (Knee spheres + snug sock cuff + contoured ExtrudeGeometry sneakers!)
   const makeLeg = (side: number) => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.145, -0.28, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.22, 6, 12), furMat);
-    thigh.position.set(0, -0.12, 0);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.18, 8, 14), furMat);
+    thigh.position.set(0, -0.125, 0);
     thigh.castShadow = true;
     hip.add(thigh);
 
@@ -416,42 +1007,24 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     shin.position.set(0, -0.26, 0);
     hip.add(shin);
 
-    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.22, 6, 12), furMat);
-    calf.position.set(0, -0.12, 0);
+    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), furMat);
+    shin.add(kneeJoint);
+
+    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.073, 0.18, 8, 14), furMat);
+    calf.position.set(0, -0.125, 0);
     calf.castShadow = true;
     shin.add(calf);
 
-    const sockCuff = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.042, 8, 16), gloveMat);
+    const sockCuff = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.044, 10, 20), gloveMat);
     sockCuff.rotation.x = Math.PI / 2;
-    sockCuff.position.set(0, -0.24, 0);
+    sockCuff.position.set(0, -0.235, 0);
     shin.add(sockCuff);
 
     const shoeGroup = new THREE.Group();
     shoeGroup.position.set(0, -0.32, 0.02);
     shin.add(shoeGroup);
 
-    const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.132, 0.28, 10, 16), shoeMat);
-    shoeBody.rotation.x = Math.PI / 2;
-    shoeBody.position.set(0, -0.02, 0.09);
-    shoeBody.castShadow = true;
-    shoeGroup.add(shoeBody);
-
-    const shoeTip = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.18, 12), shoeMat);
-    shoeTip.rotation.x = Math.PI / 2 - 0.08;
-    shoeTip.position.set(0, -0.01, 0.28);
-    shoeGroup.add(shoeTip);
-
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.06, 0.52), soleMat);
-    sole.position.set(0, -0.12, 0.1);
-    shoeGroup.add(sole);
-
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.085, 0.11), gloveMat);
-    stripe.position.set(0, 0.0, 0.08);
-    shoeGroup.add(stripe);
-
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.075), goldMat);
-    buckle.position.set(side * 0.14, -0.01, 0.07);
-    shoeGroup.add(buckle);
+    buildChunkySpeedShoe(shoeGroup, side, shoeMat, soleMat, gloveMat, goldMat, midsoleMat);
 
     return { hip, shin, shoeGroup };
   };
@@ -471,10 +1044,7 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     opacity: 0.58,
   });
   const spinOuter = new THREE.Mesh(new THREE.SphereGeometry(0.62, 22, 22), spinOuterMat);
-  const spinCore = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.46, 0),
-    furMat
-  );
+  const spinCore = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), furMat);
   const spinRingMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -573,17 +1143,28 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
   parryRingMesh.visible = false;
   bodyGroup.add(parryRingMesh);
 
+  const origHeroFurMap = furMat.map;
+  const origHeroEyelidMap = eyelidMat.map;
+  let heroSuperApplied = false;
+
   const setSuperMode = (active: boolean) => {
+    if (active === heroSuperApplied) return;
+    heroSuperApplied = active;
     if (active) {
-      furMat.color.setHex(0xffd23f);
-      furMat.emissive.setHex(0x995500);
-      furMat.emissiveIntensity = 0.42;
-      furMat.sheenColor.setHex(0xfef08a);
+      furMat.map = null;
+      furMat.needsUpdate = true;
+      furMat.color.setHex(0xffdf2b);
+      furMat.emissive.setHex(0xea9800);
+      furMat.emissiveIntensity = 0.52;
+      furMat.sheenColor.setHex(0xfff7b2);
+      eyelidMat.map = null;
+      eyelidMat.needsUpdate = true;
+      eyelidMat.color.setHex(0xffdf2b);
+      eyelidMat.emissive.setHex(0xc27800);
+      eyelidMat.emissiveIntensity = 0.42;
       eyeMat.emissive.setHex(0xff1122);
+      eyeMat.emissiveIntensity = 0.38;
       auraLight.color.setHex(0xffd23f);
-      eyelidMat.color.setHex(0xffd23f);
-      eyelidMat.emissive.setHex(0x995500);
-      eyelidMat.emissiveIntensity = 0.35;
       (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0xffdf6b);
       (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(0xffa800);
       (machRing.material as THREE.MeshBasicMaterial).color.setHex(0xfff5b8);
@@ -591,15 +1172,20 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
       spinOuterMat.emissive.setHex(0xff9900);
       spinRingMat.color.setHex(0xfef08a);
     } else {
+      furMat.map = origHeroFurMap;
+      furMat.needsUpdate = true;
       furMat.color.setHex(0xffffff);
       furMat.emissive.setHex(0x000000);
       furMat.emissiveIntensity = 0;
-      furMat.sheenColor.setHex(0x4ea8ff);
-      eyeMat.emissive.setHex(0x059669);
-      auraLight.color.setHex(0x00c8ff);
+      furMat.sheenColor.setHex(0x6ec6ff);
+      eyelidMat.map = origHeroEyelidMap;
+      eyelidMat.needsUpdate = true;
       eyelidMat.color.setHex(0xffffff);
       eyelidMat.emissive.setHex(0x000000);
       eyelidMat.emissiveIntensity = 0;
+      eyeMat.emissive.setHex(0x059669);
+      eyeMat.emissiveIntensity = 0.0;
+      auraLight.color.setHex(0x00c8ff);
       (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0x38f2ff);
       (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(0x00b4ff);
       (machRing.material as THREE.MeshBasicMaterial).color.setHex(0xb8fbff);
@@ -608,6 +1194,8 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
       spinRingMat.color.setHex(0x38bdf8);
     }
   };
+
+  const updatePhysics = attachRigSpringPhysics(quills, leftEar, rightEar, tail, 'sonic');
 
   return {
     root,
@@ -639,9 +1227,11 @@ export function createHeroModel(textures: ProceduralTextures): HeroRig {
     furMat,
     eyeMat,
     auraLight,
+    tailMesh: tail,
     abilityShieldMesh,
     parryRingMesh,
     setSuperMode,
+    updatePhysics,
   };
 }
 
@@ -2044,11 +2634,12 @@ export function createPlayableCharacterRig(
   const eyeCol = new THREE.Color(custom.eyeColor || preset.defaultEye);
   const auraHex = auraCol.getHex();
 
-  // If Sonic keeps default cobalt, use crisp Sonic fur map; otherwise tint cleanly over subtle fur texture
   const useDefaultSonicTex =
     characterId === 'sonic' && custom.primaryColor.toLowerCase() === preset.defaultPrimary.toLowerCase();
   const useDefaultTailsTex =
     characterId === 'tails' && custom.primaryColor.toLowerCase() === preset.defaultPrimary.toLowerCase();
+  const useDefaultSonicIris =
+    characterId === 'sonic' && custom.eyeColor.toLowerCase() === preset.defaultEye.toLowerCase();
 
   const furMat = new THREE.MeshPhysicalMaterial({
     color: useDefaultSonicTex || useDefaultTailsTex ? new THREE.Color(0xffffff) : primaryCol,
@@ -2058,158 +2649,196 @@ export function createPlayableCharacterRig(
       ? textures.tailsFurAlbedo
       : null,
     normalMap: textures.sonicFurNormal,
-    normalScale: new THREE.Vector2(0.75, 0.75),
-    roughness: characterId === 'sage' ? 0.32 : 0.54,
-    metalness: characterId === 'sage' ? 0.48 : 0.04,
-    sheen: 0.95,
-    sheenRoughness: 0.42,
-    sheenColor: primaryCol.clone().lerp(new THREE.Color(0xffffff), 0.35),
+    normalScale: new THREE.Vector2(characterId === 'sage' ? 0.08 : 0.36, characterId === 'sage' ? 0.08 : 0.36),
+    roughness: characterId === 'sage' ? 0.32 : 0.64,
+    metalness: characterId === 'sage' ? 0.35 : 0.02,
+    sheen: 1.0,
+    sheenRoughness: 0.46,
+    sheenColor: primaryCol.clone().lerp(new THREE.Color(0xffffff), 0.44),
   });
 
   const skinColor =
     characterId === 'tails' || characterId === 'silver' || characterId === 'blaze'
-      ? 0xf8fafc
+      ? 0xfaf7f2
       : characterId === 'sage'
-      ? 0xf3e4dc
-      : 0xf7caa8;
-  const skinMat = new THREE.MeshStandardMaterial({
+      ? 0xf5e6de
+      : 0xffdcb8;
+  const skinMat = new THREE.MeshPhysicalMaterial({
     color: skinColor,
     map: characterId === 'sonic' ? textures.sonicSkinAlbedo : null,
-    roughness: 0.6,
-    metalness: 0.02,
+    roughness: 0.72,
+    metalness: 0.0,
+    sheen: 0.3,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffe8d0),
   });
 
   const gloveMat = new THREE.MeshPhysicalMaterial({
-    color: characterId === 'sage' ? 0x161b2a : 0xf8fafc,
-    roughness: 0.42,
-    metalness: characterId === 'sage' ? 0.4 : 0.04,
-    sheen: 0.45,
-    sheenColor: new THREE.Color(0xe2e8f0),
+    color: characterId === 'sage' ? 0x181f32 : 0xf8fafc,
+    map: characterId === 'sage' ? null : textures.sonicGloveAlbedo,
+    roughness: characterId === 'sage' ? 0.36 : 0.56,
+    metalness: characterId === 'sage' ? 0.35 : 0.01,
+    sheen: 0.56,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0xe0f2fe),
   });
 
   const shoeMat = new THREE.MeshPhysicalMaterial({
-    color: accentCol,
-    roughness: 0.28,
-    metalness: 0.16,
-    clearcoat: 0.52,
-    clearcoatRoughness: 0.2,
+    color: useDefaultSonicTex ? new THREE.Color(0xffffff) : accentCol,
+    map: useDefaultSonicTex ? textures.sonicShoeAlbedo : null,
+    roughness: 0.24,
+    metalness: 0.1,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.16,
   });
 
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8, metalness: 0.18 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.92 });
+  const midsoleMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.46,
+    metalness: 0.02,
+  });
+
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.78, metalness: 0.14 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.18, metalness: 0.94 });
   const trimAccentMat = new THREE.MeshStandardMaterial({
     color: accentCol,
     emissive: accentCol,
-    emissiveIntensity: characterId === 'sage' || characterId === 'shadow' ? 0.85 : 0.22,
+    emissiveIntensity: characterId === 'sage' || characterId === 'shadow' ? 0.85 : 0.18,
     roughness: 0.32,
     metalness: 0.35,
   });
 
+  const irisTex = useDefaultSonicIris
+    ? textures.sonicIrisMap
+    : getOrCreateCharacterIrisTexture(
+        custom.eyeColor || preset.defaultEye,
+        characterId === 'blaze' ? 'cat' : characterId === 'sage' ? 'cyber' : 'standard'
+      );
   const eyeMat = new THREE.MeshPhysicalMaterial({
-    color: eyeCol.clone().lerp(new THREE.Color(0xffffff), 0.18),
+    color: 0xffffff,
+    map: irisTex,
     emissive: eyeCol,
-    emissiveIntensity: characterId === 'sage' ? 1.4 : 0.22,
-    roughness: 0.08,
-    metalness: 0.05,
+    emissiveIntensity: characterId === 'sage' ? 0.55 : 0.0,
+    roughness: 0.05,
+    metalness: 0.02,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
   });
 
-  // 1. Torso Silhouette (character-specific coat / fur tuft / Sage cyber kimono)
+  // 1. Torso Silhouette (athletic tapered LatheGeometry + authentic signature details)
   let twinTails: THREE.Group | undefined;
+  let tailMesh: THREE.Object3D | undefined;
   let runeRings: THREE.Mesh[] | undefined;
   let sageOrbs: THREE.Group[] | undefined;
+  const quills: QuillPart[] = [];
 
   if (characterId === 'sage') {
-    // Detailed Cyber-Kimono Bodice, Obi Waist Sash, Layered Pleated Skirt & Circuit Crest
-    const bodice = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.215, 0.44, 18), furMat);
+    const bodice = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.215, 0.44, 20), furMat);
     bodice.position.y = 0.14;
     bodice.castShadow = true;
     bodyGroup.add(bodice);
 
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.025, 8, 20), trimAccentMat);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.178, 0.026, 8, 22), trimAccentMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 0.34, 0.01);
     bodyGroup.add(collar);
 
-    const obi = new THREE.Mesh(new THREE.CylinderGeometry(0.222, 0.238, 0.13, 18), trimAccentMat);
+    const obi = new THREE.Mesh(new THREE.CylinderGeometry(0.224, 0.24, 0.13, 20), trimAccentMat);
     obi.position.y = -0.06;
     bodyGroup.add(obi);
 
-    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), trimAccentMat);
-    crest.scale.set(0.85, 1.25, 0.42);
-    crest.position.set(0, 0.18, 0.2);
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), trimAccentMat);
+    crest.scale.set(0.85, 1.28, 0.42);
+    crest.position.set(0, 0.18, 0.205);
     bodyGroup.add(crest);
 
-    const innerSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.44, 0.64, 20), soleMat);
+    const innerSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.44, 0.64, 22), soleMat);
     innerSkirt.position.y = -0.36;
     bodyGroup.add(innerSkirt);
 
     const outerKimono = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.225, 0.52, 0.68, 20, 1, true, Math.PI * 0.12, Math.PI * 1.76),
+      new THREE.CylinderGeometry(0.225, 0.52, 0.68, 22, 1, true, Math.PI * 0.12, Math.PI * 1.76),
       furMat
     );
     outerKimono.position.y = -0.34;
     outerKimono.castShadow = true;
     bodyGroup.add(outerKimono);
 
-    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.51, 0.026, 8, 28), trimAccentMat);
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.51, 0.026, 8, 30), trimAccentMat);
     hem.rotation.x = Math.PI / 2;
     hem.position.y = -0.66;
     bodyGroup.add(hem);
 
-    // Floating holographic circuit strips down the front skirt
     [-0.14, 0.14].forEach((sx) => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.52, 0.03), trimAccentMat);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.52, 0.028), trimAccentMat);
       strip.position.set(sx, -0.36, 0.34);
       strip.rotation.x = -0.36;
       bodyGroup.add(strip);
     });
   } else {
-    const torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(characterId === 'knuckles' ? 0.285 : 0.275, 0.4, 10, 18),
-      furMat
-    );
-    torso.scale.set(
-      characterId === 'knuckles' ? 1.18 : 1.02,
-      characterId === 'knuckles' ? 1.04 : 1.0,
-      characterId === 'knuckles' ? 0.96 : 0.92
-    );
+    const torsoW = characterId === 'knuckles' ? 1.15 : characterId === 'blaze' ? 0.92 : 1.0;
+    const torso = new THREE.Mesh(makeAthleticTorsoGeometry(torsoW, 1.02), furMat);
+    torso.scale.set(1.0, characterId === 'knuckles' ? 1.02 : 0.98, 0.94);
     torso.castShadow = true;
     bodyGroup.add(torso);
 
     if (characterId === 'shadow' || characterId === 'tails' || characterId === 'silver') {
-      // Fluffy chest fur collar
-      [-0.08, 0, 0.08].forEach((tx, idx) => {
-        const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.21, 8), gloveMat);
-        tuft.position.set(tx, 0.14 - Math.abs(idx - 1) * 0.02, 0.24);
-        tuft.rotation.set(Math.PI * 0.66, 0, -tx * 1.6);
+      // Thick fluffy sculpted layered chest fur patch
+      const chestSpecs = [
+        { pos: [0, 0.12, 0.255], rot: [Math.PI * 0.7, 0, 0], r: 0.105, len: 0.24 },
+        { pos: [-0.088, 0.15, 0.235], rot: [Math.PI * 0.66, 0.18, 0.24], r: 0.086, len: 0.21 },
+        { pos: [0.088, 0.15, 0.235], rot: [Math.PI * 0.66, -0.18, -0.24], r: 0.086, len: 0.21 },
+      ];
+      chestSpecs.forEach((c) => {
+        const tuft = new THREE.Mesh(makeCurvedQuillGeometry(c.r, c.len, -0.04), gloveMat);
+        tuft.position.set(c.pos[0], c.pos[1], c.pos[2]);
+        tuft.rotation.set(c.rot[0], c.rot[1], c.rot[2]);
         bodyGroup.add(tuft);
       });
+      if (characterId === 'tails') {
+        const belly = new THREE.Mesh(makeSculptedBellyGeometry(), gloveMat);
+        belly.position.set(0, -0.04, 0.19);
+        bodyGroup.add(belly);
+      }
+      if (characterId === 'silver') {
+        // Silver's iconic plush neck ruff collar
+        const ruff = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.068, 10, 22), gloveMat);
+        ruff.rotation.x = Math.PI / 2;
+        ruff.position.set(0, 0.25, 0.02);
+        bodyGroup.add(ruff);
+      }
     } else if (characterId === 'knuckles') {
-      // Sculpted shoulders + iconic crisp white crescent chest crest
+      // Iconic white crescent moon chest marking + sculpted shoulder delts
       [-0.27, 0.27].forEach((sx) => {
-        const delt = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), furMat);
-        delt.position.set(sx, 0.22, 0.0);
+        const delt = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), furMat);
+        delt.position.set(sx, 0.20, 0.0);
         bodyGroup.add(delt);
       });
-      const crest = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.044, 10, 20, Math.PI * 0.92), gloveMat);
-      crest.rotation.z = Math.PI + 0.12;
-      crest.position.set(0, 0.16, 0.255);
-      crest.scale.set(1.15, 0.92, 0.65);
+      const crest = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.046, 12, 24, Math.PI * 0.94), gloveMat);
+      crest.rotation.z = Math.PI + 0.1;
+      crest.position.set(0, 0.145, 0.265);
+      crest.scale.set(1.18, 0.94, 0.58);
       bodyGroup.add(crest);
     } else if (characterId === 'blaze') {
-      // Royal imperial coat tails & gold collar trim
-      const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.4, 0.48, 16, 1, true, Math.PI * 0.22, Math.PI * 1.56), furMat);
+      // Royal imperial coat tails + magenta waist trim + standing gold collar
+      const coat = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.25, 0.42, 0.48, 20, 1, true, Math.PI * 0.22, Math.PI * 1.56),
+        trimAccentMat
+      );
       coat.position.set(0, -0.22, -0.02);
       bodyGroup.add(coat);
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.042, 8, 18), goldMat);
+      const hem = new THREE.Mesh(new THREE.TorusGeometry(0.415, 0.026, 8, 24, Math.PI * 1.56), goldMat);
+      hem.rotation.x = Math.PI / 2;
+      hem.rotation.z = Math.PI * 0.22;
+      hem.position.set(0, -0.45, -0.02);
+      bodyGroup.add(hem);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.044, 10, 22), goldMat);
       collar.rotation.x = Math.PI / 2;
-      collar.position.set(0, 0.22, 0.02);
+      collar.position.set(0, 0.24, 0.02);
       bodyGroup.add(collar);
     } else {
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), skinMat);
-      belly.scale.set(0.86, 1.18, 0.54);
-      belly.position.set(0, -0.02, 0.155);
+      const belly = new THREE.Mesh(makeSculptedBellyGeometry(), skinMat);
+      belly.position.set(0, -0.02, 0.195);
       bodyGroup.add(belly);
     }
   }
@@ -2218,18 +2847,18 @@ export function createPlayableCharacterRig(
   if (characterId === 'tails') {
     twinTails = new THREE.Group();
     twinTails.position.set(0, -0.14, -0.22);
-    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), furMat);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 12), furMat);
     twinTails.add(hub);
     [-1, 1].forEach((side) => {
       const bladeGroup = new THREE.Group();
       bladeGroup.rotation.z = side * 0.48;
-      const tailBase = new THREE.Mesh(new THREE.ConeGeometry(0.175, 0.62, 12), furMat);
-      tailBase.position.set(side * 0.14, -0.02, -0.22);
+      const tailBase = new THREE.Mesh(makeCurvedQuillGeometry(0.175, 0.56, 0.06), furMat);
+      tailBase.position.set(side * 0.12, -0.02, -0.18);
       tailBase.rotation.x = -Math.PI * 0.44;
-      const midFluff = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 12), furMat);
-      midFluff.scale.set(0.95, 0.95, 1.45);
+      const midFluff = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 12), furMat);
+      midFluff.scale.set(0.96, 0.96, 1.45);
       midFluff.position.set(side * 0.2, -0.09, -0.44);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.34, 12), gloveMat);
+      const tip = new THREE.Mesh(makeCurvedQuillGeometry(0.14, 0.36, 0.04), gloveMat);
       tip.position.set(side * 0.26, -0.16, -0.66);
       tip.rotation.x = -Math.PI * 0.44;
       bladeGroup.add(tailBase, midFluff, tip);
@@ -2237,21 +2866,23 @@ export function createPlayableCharacterRig(
     });
     bodyGroup.add(twinTails);
   } else if (characterId === 'knuckles') {
-    // Classic angled echidna tail with zigzag kink
-    const tailSeg1 = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.32, 8), furMat);
-    tailSeg1.position.set(0, -0.16, -0.28);
+    const tailGroup = new THREE.Group();
+    tailGroup.position.set(0, -0.18, -0.26);
+    const tailSeg1 = new THREE.Mesh(makeCurvedQuillGeometry(0.088, 0.32, 0.04), furMat);
     tailSeg1.rotation.set(-1.18, 0, 0);
-    const tailSeg2 = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.24, 8), furMat);
-    tailSeg2.position.set(0, -0.06, -0.46);
+    const tailSeg2 = new THREE.Mesh(makeCurvedQuillGeometry(0.058, 0.24, 0.02), furMat);
+    tailSeg2.position.set(0, 0.10, -0.20);
     tailSeg2.rotation.set(-1.85, 0, 0);
-    bodyGroup.add(tailSeg1, tailSeg2);
+    tailGroup.add(tailSeg1, tailSeg2);
+    bodyGroup.add(tailGroup);
+    tailMesh = tailGroup;
   } else if (characterId === 'blaze') {
     twinTails = new THREE.Group();
     twinTails.position.set(0, -0.22, -0.24);
-    const catTail = new THREE.Mesh(makeCurvedQuillGeometry(0.052, 0.72, 0.22), furMat);
+    const catTail = new THREE.Mesh(makeCurvedQuillGeometry(0.058, 0.74, 0.22), furMat);
     catTail.rotation.set(-1.15, 0, 0);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), trimAccentMat);
-    tip.position.set(0, 0.26, -0.56);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 12), trimAccentMat);
+    tip.position.set(0, 0.28, -0.56);
     twinTails.add(catTail, tip);
     bodyGroup.add(twinTails);
   } else if (characterId === 'sage') {
@@ -2278,277 +2909,311 @@ export function createPlayableCharacterRig(
       sageOrbs.push(orbG);
     }
   } else {
-    const backQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.13, 0.54, 0.13), furMat);
-    backQuill.position.set(0, 0.08, -0.21);
+    const backQuill = new THREE.Mesh(makeCurvedQuillGeometry(0.145, 0.56, 0.14), furMat);
+    backQuill.position.set(0, 0.08, -0.22);
     backQuill.rotation.set(-1.45, 0, 0);
     bodyGroup.add(backQuill);
+    quills.push({ mesh: backQuill, baseRotX: -1.45, baseRotY: 0, baseRotZ: 0, stiffness: 120, damping: 12, weight: 0.65 });
+
+    const tail = new THREE.Mesh(makeCurvedQuillGeometry(0.085, 0.34, 0.08), furMat);
+    tail.position.set(0, -0.22, -0.22);
+    tail.rotation.set(-1.32, 0, 0);
+    bodyGroup.add(tail);
+    tailMesh = tail;
   }
 
   // 2. Head, Eyes, Muzzle, Ears & Character-Specific Quills/Hair
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.6, 0.04);
+  headGroup.position.set(0, 0.61, 0.04);
   bodyGroup.add(headGroup);
 
   const headSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(characterId === 'sage' ? 0.33 : 0.43, 24, 24),
+    new THREE.SphereGeometry(characterId === 'sage' ? 0.34 : 0.465, 32, 26),
     characterId === 'sage' ? skinMat : furMat
   );
-  headSphere.scale.set(characterId === 'sage' ? 0.94 : 1.02, characterId === 'sage' ? 1.04 : 0.98, characterId === 'sage' ? 0.92 : 1.03);
+  headSphere.scale.set(
+    characterId === 'sage' ? 0.96 : 1.03,
+    characterId === 'sage' ? 1.04 : 0.97,
+    characterId === 'sage' ? 0.94 : 1.04
+  );
   headSphere.castShadow = true;
   headGroup.add(headSphere);
 
-  const scleraMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fbff, roughness: 0.14, clearcoat: 0.6 });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x090d16 });
-  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const scleraMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfafcff,
+    roughness: 0.12,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.06,
+  });
   const eyelidMat = new THREE.MeshPhysicalMaterial({
-    color: characterId === 'sage' ? 0xf3e4dc : primaryCol,
-    roughness: 0.5,
+    color: characterId === 'sage' ? 0xf5e6de : useDefaultSonicTex ? 0xffffff : primaryCol,
+    map: useDefaultSonicTex ? textures.sonicFurAlbedo : null,
+    roughness: 0.56,
+    sheen: 0.85,
+    sheenColor: primaryCol.clone().lerp(new THREE.Color(0xffffff), 0.44),
     side: THREE.DoubleSide,
   });
 
   if (characterId === 'sonic' || characterId === 'shadow' || characterId === 'silver') {
-    const eyeBridge = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 14), scleraMat);
-    eyeBridge.scale.set(1.0, 1.12, 0.52);
-    eyeBridge.position.set(0, 0.055, 0.38);
+    const eyeBridge = new THREE.Mesh(new THREE.SphereGeometry(0.15, 22, 16), scleraMat);
+    eyeBridge.scale.set(1.12, 1.08, 0.58);
+    eyeBridge.position.set(0, 0.056, 0.398);
     headGroup.add(eyeBridge);
+  }
+
+  // Smooth integrated brow ridge for non-Sage characters (no floating sausage capsules!)
+  if (characterId !== 'sage') {
+    const furrow = characterId === 'shadow' || characterId === 'knuckles' ? 0.185 : characterId === 'blaze' ? 0.21 : 0.228;
+    const ridgeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.265, 0.215, 0.355),
+      new THREE.Vector3(-0.138, 0.268, 0.435),
+      new THREE.Vector3(0.0, furrow, 0.468),
+      new THREE.Vector3(0.138, 0.268, 0.435),
+      new THREE.Vector3(0.265, 0.215, 0.355),
+    ]);
+    const browRidge = new THREE.Mesh(new THREE.TubeGeometry(ridgeCurve, 24, 0.042, 10, false), furMat);
+    headGroup.add(browRidge);
   }
 
   const irises: THREE.Group[] = [];
   const eyelids: THREE.Group[] = [];
   const brows: THREE.Mesh[] = [];
-  const lidGeo = new THREE.SphereGeometry(0.145, 18, 12, 0.08, Math.PI - 0.16, 0, Math.PI * 0.96);
-  lidGeo.translate(0, -0.145, 0);
+  const eyeRadius = characterId === 'sage' ? 0.115 : 0.152;
+  const irisGeo = buildSphericalIrisGeo(eyeRadius * 1.022, characterId === 'sage' ? 0.72 : 0.64);
+  const lidGeo = new THREE.SphereGeometry(eyeRadius * 1.045, 20, 14, 0.08, Math.PI - 0.16, 0, Math.PI * 0.96);
+  lidGeo.translate(0, -eyeRadius * 1.045, 0);
 
-  [-0.125, 0.125].forEach((ex, idx) => {
+  [-0.13, 0.13].forEach((ex, idx) => {
     const eyeballGroup = new THREE.Group();
-    eyeballGroup.position.set(characterId === 'sage' ? ex * 0.88 : ex, characterId === 'sage' ? 0.03 : 0.06, characterId === 'sage' ? 0.28 : 0.38);
-    eyeballGroup.scale.set(characterId === 'sage' ? 0.68 : 0.9, characterId === 'sage' ? 0.82 : 1.22, 0.54);
+    eyeballGroup.position.set(
+      characterId === 'sage' ? ex * 0.9 : ex,
+      characterId === 'sage' ? 0.03 : 0.068,
+      characterId === 'sage' ? 0.285 : 0.415
+    );
+    eyeballGroup.scale.set(
+      characterId === 'sage' ? 0.78 : 0.95,
+      characterId === 'sage' ? 0.92 : 1.24,
+      0.6
+    );
     eyeballGroup.rotation.y = idx === 0 ? -0.1 : 0.1;
     headGroup.add(eyeballGroup);
 
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.14, 20, 18), scleraMat);
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(eyeRadius, 24, 20), scleraMat);
     eyeballGroup.add(sclera);
 
     const irisPivot = new THREE.Group();
-    const irisMesh = new THREE.Mesh(new THREE.SphereGeometry(characterId === 'sage' ? 0.1 : 0.085, 14, 14), eyeMat);
-    irisMesh.scale.set(0.9, 1.12, 0.5);
-    irisMesh.position.set(0, 0, 0.108);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(characterId === 'sage' ? 0.048 : 0.044, 10, 10), pupilMat);
-    pupil.scale.set(0.9, 1.12, 0.4);
-    pupil.position.set(0, 0, 0.13);
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), glintMat);
-    glint.position.set(-0.025, 0.032, 0.145);
-    irisPivot.add(irisMesh, pupil, glint);
+    irisPivot.rotation.y = idx === 0 ? 0.05 : -0.05;
+    const irisMesh = new THREE.Mesh(irisGeo, eyeMat);
+    irisPivot.add(irisMesh);
     eyeballGroup.add(irisPivot);
     irises.push(irisPivot);
 
     const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.145, 0);
+    lidPivot.position.set(0, eyeRadius * 1.045, 0);
     lidPivot.scale.set(1, 0.03, 1);
     lidPivot.add(new THREE.Mesh(lidGeo, eyelidMat));
     eyeballGroup.add(lidPivot);
     eyelids.push(lidPivot);
 
     const brow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(characterId === 'sage' ? 0.018 : 0.032, characterId === 'sage' ? 0.13 : 0.18, 6, 10),
+      new THREE.CapsuleGeometry(characterId === 'sage' ? 0.015 : 0.022, characterId === 'sage' ? 0.12 : 0.135, 6, 10),
       characterId === 'sage' ? soleMat : furMat
     );
-    brow.rotation.z =
-      idx === 0
-        ? Math.PI / 2 - (characterId === 'shadow' || characterId === 'knuckles' ? 0.22 : 0.08)
-        : Math.PI / 2 + (characterId === 'shadow' || characterId === 'knuckles' ? 0.22 : 0.08);
-    brow.position.set(characterId === 'sage' ? ex * 0.88 : ex * 0.98, characterId === 'sage' ? 0.17 : 0.24, characterId === 'sage' ? 0.275 : 0.38);
+    const tilt = characterId === 'shadow' || characterId === 'knuckles' ? 0.28 : 0.12;
+    brow.rotation.z = idx === 0 ? Math.PI / 2 - tilt : Math.PI / 2 + tilt;
+    brow.position.set(
+      characterId === 'sage' ? ex * 0.9 : ex * 0.92,
+      characterId === 'sage' ? 0.165 : 0.252,
+      characterId === 'sage' ? 0.285 : 0.425
+    );
     headGroup.add(brow);
     brows.push(brow);
   });
 
   if (characterId === 'sage') {
-    // Subtle nose & calm digital lips
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), skinMat);
-    nose.position.set(0, -0.05, 0.31);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), skinMat);
+    nose.position.set(0, -0.05, 0.32);
     headGroup.add(nose);
   } else if (characterId === 'knuckles') {
-    // Iconic sculpted echidna muzzle + tapered snout bridge + fierce brow ridge
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 18), skinMat);
-    muzzle.scale.set(1.22, 0.74, 0.94);
-    muzzle.position.set(0, -0.11, 0.34);
+    const muzzle = new THREE.Mesh(makeSculptedMuzzleGeometry(0.98), skinMat);
+    muzzle.position.set(0, -0.118, 0.345);
     headGroup.add(muzzle);
 
-    const snoutBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.16, 8, 12), furMat);
+    const snoutBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.15, 10, 14), furMat);
     snoutBridge.rotation.x = 0.72;
-    snoutBridge.position.set(0, 0.025, 0.415);
+    snoutBridge.position.set(0, 0.022, 0.425);
     headGroup.add(snoutBridge);
 
     const nose = new THREE.Mesh(
-      new THREE.SphereGeometry(0.058, 14, 14),
-      new THREE.MeshStandardMaterial({ color: 0x09090d, roughness: 0.12, metalness: 0.42 })
+      new THREE.SphereGeometry(0.06, 18, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0x090b12, roughness: 0.1, metalness: 0.22, clearcoat: 1.0 })
     );
-    nose.scale.set(1.05, 0.8, 1.38);
-    nose.position.set(0, -0.038, 0.545);
+    nose.scale.set(1.06, 0.78, 1.42);
+    nose.position.set(0, -0.038, 0.565);
     headGroup.add(nose);
   } else {
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.23, 18, 18), skinMat);
-    muzzle.scale.set(1.24, 0.7, 0.82);
-    muzzle.position.set(0, -0.11, 0.33);
+    const muzzle = new THREE.Mesh(makeSculptedMuzzleGeometry(characterId === 'blaze' ? 0.9 : 1.0), skinMat);
+    muzzle.position.set(0, -0.122, 0.342);
     headGroup.add(muzzle);
 
     if (characterId === 'tails') {
-      [-0.23, 0.23].forEach((cx, ci) => {
-        const cheek = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.22, 8), gloveMat);
-        cheek.position.set(cx, -0.12, 0.18);
-        cheek.rotation.z = ci === 0 ? 1.15 : -1.15;
-        cheek.rotation.x = 0.25;
-        headGroup.add(cheek);
+      // Fluffy multi-tuft cheek whiskers on both sides
+      [-1, 1].forEach((side) => {
+        [0, 1, 2].forEach((wi) => {
+          const whisker = new THREE.Mesh(makeCurvedQuillGeometry(0.072 - wi * 0.012, 0.24 - wi * 0.03, 0.04), gloveMat);
+          whisker.position.set(side * 0.28, -0.095 - wi * 0.048, 0.25 - wi * 0.025);
+          whisker.rotation.z = -side * (1.28 + wi * 0.18);
+          whisker.rotation.x = 0.18;
+          headGroup.add(whisker);
+        });
       });
     }
 
     const nose = new THREE.Mesh(
-      new THREE.SphereGeometry(0.056, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0x0b0b10, roughness: 0.14, metalness: 0.38 })
+      new THREE.SphereGeometry(0.058, 18, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0x090b12, roughness: 0.1, metalness: 0.2, clearcoat: 1.0 })
     );
-    nose.scale.set(0.95, 0.8, 1.32);
-    nose.position.set(0, -0.04, 0.52);
+    nose.scale.set(0.96, 0.78, 1.42);
+    nose.position.set(0, -0.042, 0.565);
     headGroup.add(nose);
+
+    if (characterId === 'sonic' || characterId === 'tails') {
+      const smirkCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.02, -0.175, 0.525),
+        new THREE.Vector3(0.11, -0.165, 0.51),
+        new THREE.Vector3(0.185, -0.128, 0.455),
+      ]);
+      headGroup.add(
+        new THREE.Mesh(new THREE.TubeGeometry(smirkCurve, 10, 0.008, 6, false), new THREE.MeshBasicMaterial({ color: 0x5c341d }))
+      );
+    }
   }
 
   // Blaze ruby forehead gem
   if (characterId === 'blaze') {
     const gem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.06, 0),
-      new THREE.MeshStandardMaterial({ color: 0xff1e42, emissive: 0xd90429, emissiveIntensity: 1.2 })
+      new THREE.OctahedronGeometry(0.062, 0),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xff1e42,
+        emissive: 0xd90429,
+        emissiveIntensity: 0.9,
+        roughness: 0.08,
+        clearcoat: 1.0,
+      })
     );
-    gem.position.set(0, 0.22, 0.41);
+    gem.position.set(0, 0.22, 0.425);
     headGroup.add(gem);
   }
 
-  // Ears
-  const makeEar = (side: number) => {
-    const earPivot = new THREE.Group();
-    if (characterId === 'knuckles' || characterId === 'sage') {
-      return earPivot;
-    }
+  // Sculpted Dual-Layer Ears
+  let leftEar: THREE.Group;
+  let rightEar: THREE.Group;
+  if (characterId === 'knuckles' || characterId === 'sage') {
+    leftEar = new THREE.Group();
+    rightEar = new THREE.Group();
+  } else {
     const tall = characterId === 'tails' || characterId === 'blaze';
-    earPivot.position.set(side * 0.27, 0.36, 0.02);
-    earPivot.rotation.z = -side * (tall ? 0.28 : 0.38);
-    earPivot.rotation.x = 0.14;
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(tall ? 0.12 : 0.125, tall ? 0.34 : 0.27, 10), furMat);
-    outer.position.y = 0.09;
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.068, tall ? 0.22 : 0.18, 8), skinMat);
-    inner.position.set(0, 0.08, 0.046);
-    earPivot.add(outer, inner);
-    headGroup.add(earPivot);
-    return earPivot;
-  };
-  const leftEar = makeEar(-1);
-  const rightEar = makeEar(1);
+    const innerMat =
+      characterId === 'blaze'
+        ? new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.75 })
+        : skinMat;
+    leftEar = makeSculptedEar(-1, furMat, innerMat, tall);
+    rightEar = makeSculptedEar(1, furMat, innerMat, tall);
+    headGroup.add(leftEar, rightEar);
+  }
 
-  // Character-Distinctive Quills / Hair / Dreadlocks
-  const quills: QuillPart[] = [];
+  // Character-Distinctive Quills / Hair / Dreadlocks (all spring-physics enabled!)
   if (characterId === 'shadow') {
     const specs = [
-      { pos: [0, 0.3, -0.16], rot: [-0.36, 0, 0], len: 0.94, r: 0.2, curve: -0.18 },
-      { pos: [-0.22, 0.22, -0.16], rot: [-0.52, 0.36, 0.34], len: 0.86, r: 0.17, curve: -0.16 },
-      { pos: [0.22, 0.22, -0.16], rot: [-0.52, -0.36, -0.34], len: 0.86, r: 0.17, curve: -0.16 },
-      { pos: [-0.26, -0.02, -0.16], rot: [-1.02, 0.52, 0.38], len: 0.68, r: 0.14, curve: 0.12 },
-      { pos: [0.26, -0.02, -0.16], rot: [-1.02, -0.52, -0.38], len: 0.68, r: 0.14, curve: 0.12 },
+      { pos: [0, 0.3, -0.16], rot: [-0.36, 0, 0], len: 0.98, r: 0.23, curve: -0.2 },
+      { pos: [-0.23, 0.22, -0.16], rot: [-0.52, 0.36, 0.34], len: 0.92, r: 0.195, curve: -0.18 },
+      { pos: [0.23, 0.22, -0.16], rot: [-0.52, -0.36, -0.34], len: 0.92, r: 0.195, curve: -0.18 },
+      { pos: [-0.27, -0.02, -0.16], rot: [-1.02, 0.52, 0.38], len: 0.72, r: 0.165, curve: 0.14 },
+      { pos: [0.27, -0.02, -0.16], rot: [-1.02, -0.52, -0.38], len: 0.72, r: 0.165, curve: 0.14 },
     ];
     specs.forEach((q, idx) => {
-      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(q.r, q.len, q.curve), furMat);
+      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(q.r, q.len, q.curve, 1.05), furMat);
       mesh.position.set(q.pos[0], q.pos[1], q.pos[2]);
       mesh.rotation.set(q.rot[0], q.rot[1], q.rot[2]);
+      mesh.castShadow = true;
       headGroup.add(mesh);
-      if (idx < 3) {
-        const stripe = new THREE.Mesh(makeCurvedQuillGeometry(q.r * 0.52, q.len * 0.88, q.curve), trimAccentMat);
-        stripe.position.set(0, 0.04, 0.065);
-        mesh.add(stripe);
-      }
-      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2] });
+      const stripe = new THREE.Mesh(makeCurvedQuillGeometry(q.r * 0.54, q.len * 0.88, q.curve), trimAccentMat);
+      stripe.position.set(0, 0.04, 0.072);
+      mesh.add(stripe);
+      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2], stiffness: 92, damping: 10, phase: idx * 0.95 });
     });
   } else if (characterId === 'knuckles') {
-    // Full Echidna Dreadlocks Redesign: temple side-locks, crown sweep, and thick layered rear dreads with gold rings
     const dreadSpecs = [
-      // Prominent cheek/temple framing locks (left & right)
-      { pos: [-0.36, -0.08, 0.14], rot: [0.22, 0.18, 0.38], r: 0.135, len: 0.76, curve: -0.14, ring: true },
-      { pos: [0.36, -0.08, 0.14], rot: [0.22, -0.18, -0.38], r: 0.135, len: 0.76, curve: -0.14, ring: true },
-      // Mid-side swept dreadlocks
-      { pos: [-0.41, 0.02, -0.06], rot: [-0.14, 0.22, 0.44], r: 0.13, len: 0.84, curve: 0.08, ring: true },
-      { pos: [0.41, 0.02, -0.06], rot: [-0.14, -0.22, -0.44], r: 0.13, len: 0.84, curve: 0.08, ring: true },
-      // Rear thick echidna dreadlocks fanning cleanly down the neck & shoulders
-      { pos: [-0.26, 0.06, -0.26], rot: [-0.55, 0.28, 0.26], r: 0.135, len: 0.88, curve: 0.16, ring: false },
-      { pos: [0.26, 0.06, -0.26], rot: [-0.55, -0.28, -0.26], r: 0.135, len: 0.88, curve: 0.16, ring: false },
-      { pos: [-0.1, 0.12, -0.31], rot: [-0.62, 0.1, 0.08], r: 0.14, len: 0.9, curve: 0.18, ring: true },
-      { pos: [0.1, 0.12, -0.31], rot: [-0.62, -0.1, -0.08], r: 0.14, len: 0.9, curve: 0.18, ring: true },
-      // Crown-top sweeping dreadlocks
-      { pos: [-0.16, 0.34, -0.12], rot: [-0.95, 0.16, 0.24], r: 0.125, len: 0.82, curve: 0.2, ring: false },
-      { pos: [0.16, 0.34, -0.12], rot: [-0.95, -0.16, -0.24], r: 0.125, len: 0.82, curve: 0.2, ring: false },
+      { pos: [-0.36, -0.06, 0.14], rot: [0.22, 0.18, 0.38], r: 0.148, len: 0.78, curve: -0.14, ring: true },
+      { pos: [0.36, -0.06, 0.14], rot: [0.22, -0.18, -0.38], r: 0.148, len: 0.78, curve: -0.14, ring: true },
+      { pos: [-0.41, 0.02, -0.06], rot: [-0.14, 0.22, 0.44], r: 0.145, len: 0.86, curve: 0.08, ring: true },
+      { pos: [0.41, 0.02, -0.06], rot: [-0.14, -0.22, -0.44], r: 0.145, len: 0.86, curve: 0.08, ring: true },
+      { pos: [-0.26, 0.06, -0.26], rot: [-0.55, 0.28, 0.26], r: 0.15, len: 0.92, curve: 0.16, ring: false },
+      { pos: [0.26, 0.06, -0.26], rot: [-0.55, -0.28, -0.26], r: 0.15, len: 0.92, curve: 0.16, ring: false },
+      { pos: [-0.1, 0.12, -0.31], rot: [-0.62, 0.1, 0.08], r: 0.155, len: 0.94, curve: 0.18, ring: true },
+      { pos: [0.1, 0.12, -0.31], rot: [-0.62, -0.1, -0.08], r: 0.155, len: 0.94, curve: 0.18, ring: true },
+      { pos: [-0.16, 0.34, -0.12], rot: [-0.95, 0.16, 0.24], r: 0.14, len: 0.84, curve: 0.2, ring: false },
+      { pos: [0.16, 0.34, -0.12], rot: [-0.95, -0.16, -0.24], r: 0.14, len: 0.84, curve: 0.2, ring: false },
     ];
-    dreadSpecs.forEach((d) => {
+    dreadSpecs.forEach((d, idx) => {
       const mesh = new THREE.Mesh(makeCurvedQuillGeometry(d.r, d.len, d.curve), furMat);
       mesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
       mesh.rotation.set(d.rot[0], d.rot[1], d.rot[2]);
-      // Flip cone orientation downward so thick root attaches at crown/temples and tapered tips hang down/back
       mesh.rotateX(Math.PI);
-      const tipCap = new THREE.Mesh(new THREE.SphereGeometry(d.r * 0.72, 10, 10), furMat);
+      const tipCap = new THREE.Mesh(new THREE.SphereGeometry(d.r * 0.72, 12, 12), furMat);
       tipCap.position.set(0, d.len * 0.18, 0);
       mesh.add(tipCap);
       if (d.ring) {
-        const band = new THREE.Mesh(new THREE.TorusGeometry(d.r * 0.94, 0.022, 6, 14), goldMat);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(d.r * 0.95, 0.025, 8, 16), goldMat);
         band.rotation.x = Math.PI / 2;
         band.position.y = d.len * 0.36;
         mesh.add(band);
       }
       headGroup.add(mesh);
-      quills.push({
-        mesh,
-        baseRotX: mesh.rotation.x,
-        baseRotY: mesh.rotation.y,
-        baseRotZ: mesh.rotation.z,
-      });
+      quills.push({ mesh, baseRotX: mesh.rotation.x, baseRotY: mesh.rotation.y, baseRotZ: mesh.rotation.z, stiffness: 74, damping: 9.2, phase: idx * 0.8 });
     });
   } else if (characterId === 'silver') {
-    // Swept-up 5-crest Maple-leaf forehead quills + back quills
     const crests = [
-      { pos: [0, 0.36, 0.14], rot: [0.22, 0, 0], len: 0.64 },
-      { pos: [-0.14, 0.32, 0.12], rot: [0.2, 0, 0.42], len: 0.58 },
-      { pos: [0.14, 0.32, 0.12], rot: [0.2, 0, -0.42], len: 0.58 },
-      { pos: [-0.22, 0.14, -0.18], rot: [-0.85, 0.35, 0.3], len: 0.72 },
-      { pos: [0.22, 0.14, -0.18], rot: [-0.85, -0.35, -0.3], len: 0.72 },
+      { pos: [0, 0.37, 0.14], rot: [0.22, 0, 0], len: 0.68, r: 0.165 },
+      { pos: [-0.15, 0.33, 0.12], rot: [0.2, 0, 0.44], len: 0.62, r: 0.15 },
+      { pos: [0.15, 0.33, 0.12], rot: [0.2, 0, -0.44], len: 0.62, r: 0.15 },
+      { pos: [-0.23, 0.14, -0.18], rot: [-0.85, 0.35, 0.3], len: 0.78, r: 0.165 },
+      { pos: [0.23, 0.14, -0.18], rot: [-0.85, -0.35, -0.3], len: 0.78, r: 0.165 },
     ];
-    crests.forEach((q) => {
-      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(0.14, q.len, 0.08), furMat);
+    crests.forEach((q, idx) => {
+      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(q.r, q.len, 0.08), furMat);
       mesh.position.set(q.pos[0], q.pos[1], q.pos[2]);
       mesh.rotation.set(q.rot[0], q.rot[1], q.rot[2]);
       headGroup.add(mesh);
-      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2] });
+      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2], stiffness: 96, damping: 10.2, phase: idx * 1.1 });
     });
   } else if (characterId === 'tails') {
-    [-0.055, 0, 0.055].forEach((bx, idx) => {
-      const bang = new THREE.Mesh(makeCurvedQuillGeometry(0.055, 0.24 - Math.abs(idx - 1) * 0.03, 0.06), furMat);
-      bang.position.set(bx, 0.26, 0.3);
-      bang.rotation.set(0.65, 0, -bx * 2.0);
+    [-0.06, 0, 0.06].forEach((bx, idx) => {
+      const bang = new THREE.Mesh(makeCurvedQuillGeometry(0.064, 0.27 - Math.abs(idx - 1) * 0.03, 0.06), furMat);
+      bang.position.set(bx, 0.27, 0.32);
+      bang.rotation.set(0.62, 0, -bx * 2.2);
       headGroup.add(bang);
-      quills.push({ mesh: bang, baseRotX: 0.65, baseRotY: 0, baseRotZ: -bx * 2.0 });
+      quills.push({ mesh: bang, baseRotX: 0.62, baseRotY: 0, baseRotZ: -bx * 2.2, stiffness: 88, damping: 9.0, phase: idx * 1.2 });
     });
   } else if (characterId === 'blaze') {
-    const ponytail = new THREE.Mesh(makeCurvedQuillGeometry(0.14, 0.75, 0.16), furMat);
-    ponytail.position.set(0, 0.28, -0.26);
-    ponytail.rotation.set(-0.85, 0, 0);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 8, 16), goldMat);
+    const ponytail = new THREE.Mesh(makeCurvedQuillGeometry(0.165, 0.8, 0.2), furMat);
+    ponytail.position.set(0, 0.29, -0.26);
+    ponytail.rotation.set(-0.82, 0, 0);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.036, 10, 18), goldMat);
     band.rotation.x = Math.PI / 2;
     band.position.y = 0.12;
     ponytail.add(band);
     headGroup.add(ponytail);
-    quills.push({ mesh: ponytail, baseRotX: -0.85, baseRotY: 0, baseRotZ: 0 });
+    quills.push({ mesh: ponytail, baseRotX: -0.82, baseRotY: 0, baseRotZ: 0, stiffness: 72, damping: 8.4, weight: 1.25 });
   } else if (characterId === 'sage') {
-    // Detailed Silver-White Asymmetrical Bob Hair with Sweeping Bangs & Back Layers
     const hairMat = new THREE.MeshPhysicalMaterial({
       color: 0xf1f5f9,
-      roughness: 0.28,
-      sheen: 0.85,
+      roughness: 0.32,
+      sheen: 0.9,
       sheenColor: new THREE.Color(0xffffff),
     });
     const hairCrown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.355, 22, 18, 0, Math.PI * 2, 0, Math.PI * 0.65),
+      new THREE.SphereGeometry(0.365, 24, 20, 0, Math.PI * 2, 0, Math.PI * 0.65),
       hairMat
     );
     hairCrown.position.set(0, 0.05, -0.02);
@@ -2556,110 +3221,239 @@ export function createPlayableCharacterRig(
     headGroup.add(hairCrown);
 
     const backBob = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.33, 0.38, 0.48, 20, 1, false, Math.PI * 0.56, Math.PI * 0.88),
+      new THREE.CylinderGeometry(0.335, 0.39, 0.48, 22, 1, false, Math.PI * 0.56, Math.PI * 0.88),
       hairMat
     );
     backBob.position.set(0, -0.15, -0.05);
     headGroup.add(backBob);
 
     const bangSpecs = [
-      { pos: [-0.11, 0.17, 0.26], rot: [0.46, 0.18, 0.34], len: 0.42, r: 0.092, curve: 0.09 },
-      { pos: [0.02, 0.2, 0.28], rot: [0.54, -0.12, 0.26], len: 0.36, r: 0.088, curve: 0.08 },
-      { pos: [0.18, 0.08, 0.21], rot: [0.32, -0.4, -0.22], len: 0.48, r: 0.092, curve: 0.09 },
-      { pos: [-0.24, 0.02, 0.12], rot: [0.22, 0.42, 0.24], len: 0.5, r: 0.095, curve: 0.08 },
-      { pos: [0, 0.06, -0.28], rot: [-1.18, 0, 0], len: 0.45, r: 0.12, curve: 0.06 },
+      { pos: [-0.11, 0.17, 0.26], rot: [0.46, 0.18, 0.34], len: 0.42, r: 0.095, curve: 0.09 },
+      { pos: [0.02, 0.2, 0.28], rot: [0.54, -0.12, 0.26], len: 0.36, r: 0.09, curve: 0.08 },
+      { pos: [0.18, 0.08, 0.21], rot: [0.32, -0.4, -0.22], len: 0.48, r: 0.095, curve: 0.09 },
+      { pos: [-0.24, 0.02, 0.12], rot: [0.22, 0.42, 0.24], len: 0.5, r: 0.098, curve: 0.08 },
+      { pos: [0, 0.06, -0.28], rot: [-1.18, 0, 0], len: 0.46, r: 0.125, curve: 0.06 },
     ];
-    bangSpecs.forEach((b) => {
+    bangSpecs.forEach((b, idx) => {
       const strand = new THREE.Mesh(makeCurvedQuillGeometry(b.r, b.len, b.curve), hairMat);
       strand.position.set(b.pos[0], b.pos[1], b.pos[2]);
       strand.rotation.set(b.rot[0], b.rot[1], b.rot[2]);
       headGroup.add(strand);
-      quills.push({ mesh: strand, baseRotX: b.rot[0], baseRotY: b.rot[1], baseRotZ: b.rot[2] });
+      quills.push({ mesh: strand, baseRotX: b.rot[0], baseRotY: b.rot[1], baseRotZ: b.rot[2], stiffness: 62, damping: 7.6, phase: idx * 0.9 });
     });
 
     const hairPin = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.032, 0.035), trimAccentMat);
-    hairPin.position.set(-0.24, 0.2, 0.16);
+    hairPin.position.set(-0.24, 0.2, 0.17);
     hairPin.rotation.z = 0.42;
     headGroup.add(hairPin);
   } else {
     const specs = [
-      { pos: [0, 0.25, -0.22], rot: [-0.72, 0, 0], len: 0.86, r: 0.19, curve: 0.22 },
-      { pos: [0, 0.03, -0.28], rot: [-1.14, 0, 0], len: 0.82, r: 0.18, curve: 0.2 },
-      { pos: [-0.22, 0.13, -0.22], rot: [-0.95, 0.38, 0.24], len: 0.72, r: 0.15, curve: 0.16 },
-      { pos: [0.22, 0.13, -0.22], rot: [-0.95, -0.38, -0.24], len: 0.72, r: 0.15, curve: 0.16 },
+      { pos: [0, 0.25, -0.22], rot: [-0.72, 0, 0], len: 0.96, r: 0.235, curve: 0.28 },
+      { pos: [0, 0.02, -0.28], rot: [-1.14, 0, 0], len: 0.94, r: 0.22, curve: 0.25 },
+      { pos: [-0.23, 0.13, -0.22], rot: [-0.94, 0.38, 0.26], len: 0.84, r: 0.185, curve: 0.22 },
+      { pos: [0.23, 0.13, -0.22], rot: [-0.94, -0.38, -0.26], len: 0.84, r: 0.185, curve: 0.22 },
+      { pos: [-0.28, -0.07, -0.18], rot: [-1.24, 0.54, 0.32], len: 0.66, r: 0.155, curve: 0.16 },
+      { pos: [0.28, -0.07, -0.18], rot: [-1.24, -0.54, -0.32], len: 0.66, r: 0.155, curve: 0.16 },
     ];
-    specs.forEach((q) => {
-      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(q.r, q.len, q.curve), furMat);
+    specs.forEach((q, idx) => {
+      const mesh = new THREE.Mesh(makeCurvedQuillGeometry(q.r, q.len, q.curve, 1.04), furMat);
       mesh.position.set(q.pos[0], q.pos[1], q.pos[2]);
       mesh.rotation.set(q.rot[0], q.rot[1], q.rot[2]);
+      mesh.castShadow = true;
       headGroup.add(mesh);
-      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2] });
+      quills.push({ mesh, baseRotX: q.rot[0], baseRotY: q.rot[1], baseRotZ: q.rot[2], stiffness: 84, damping: 9.4, phase: idx * 1.1 });
     });
   }
 
-  // 3. Customizable Head Accessories (Goggles, Cyber Visor, Crown, Headphones)
+  // 3. Customizable Head Accessories (calibrated to headSphere radii: 0.465*(1.03,0.97,1.04) or Sage 0.34)
+  const hs = characterId === 'sage' ? 0.74 : 1.0;
   if (custom.hat === 'goggles') {
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.025, 8, 24), soleMat);
-    strap.rotation.x = Math.PI / 2 - 0.32;
-    strap.position.set(0, 0.2, 0);
+    // Sleek Aviator Goggles: strap wraps cleanly behind temples so it NEVER cuts across the lenses!
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(0.47 * hs, 0.028 * hs, 8, 28, Math.PI * 1.48),
+      soleMat
+    );
+    strap.rotation.set(Math.PI / 2 - 0.16, 0, Math.PI * 0.76);
+    strap.position.set(0, 0.21 * hs, 0.01 * hs);
     headGroup.add(strap);
+
     const lensMat = new THREE.MeshPhysicalMaterial({
       color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.5,
-      roughness: 0.1,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.75,
+      roughness: 0.06,
+      metalness: 0.25,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
     });
-    [-0.13, 0.13].forEach((gx) => {
-      const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.055, 14), goldMat);
-      frame.rotation.x = Math.PI / 2 - 0.3;
-      frame.position.set(gx, 0.28, 0.31);
-      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.062, 14), lensMat);
-      lens.rotation.x = Math.PI / 2 - 0.3;
-      lens.position.set(gx, 0.28, 0.314);
-      headGroup.add(frame, lens);
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      metalness: 0.88,
+      roughness: 0.18,
+    });
+    // Gold bridge connecting both lenses cleanly
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.016 * hs, 0.016 * hs, 0.11 * hs, 8), rimMat);
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(0, 0.285 * hs, 0.405 * hs);
+    headGroup.add(bridge);
+
+    [-0.135 * hs, 0.135 * hs].forEach((gx) => {
+      const gGroup = new THREE.Group();
+      gGroup.position.set(gx, 0.285 * hs, 0.365 * hs);
+      gGroup.rotation.set(-0.24, gx > 0 ? 0.2 : -0.2, 0);
+
+      const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.105 * hs, 0.108 * hs, 0.075 * hs, 20), rimMat);
+      frame.rotation.x = Math.PI / 2;
+      const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.095 * hs, 0.016 * hs, 8, 22), rimMat);
+      lensRim.position.z = 0.036 * hs;
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.088 * hs, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), lensMat);
+      lens.rotation.x = Math.PI / 2;
+      lens.scale.set(1, 0.55, 1);
+      lens.position.z = 0.032 * hs;
+      gGroup.add(frame, lensRim, lens);
+      headGroup.add(gGroup);
     });
   } else if (custom.hat === 'visor') {
+    // Sleek Cyber Visor positioned cleanly IN FRONT of the eyes (zero clipping into sclera!)
     const visorMat = new THREE.MeshPhysicalMaterial({
       color: auraCol,
       emissive: auraCol,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 1.05,
       transparent: true,
       opacity: 0.72,
-      roughness: 0.08,
+      roughness: 0.06,
+      metalness: 0.15,
+      clearcoat: 1.0,
+      side: THREE.DoubleSide,
     });
+    const visorR = 0.515 * hs;
     const visor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.44, 0.44, 0.16, 20, 1, true, -Math.PI * 0.32, Math.PI * 0.64),
+      new THREE.CylinderGeometry(visorR, visorR, 0.155 * hs, 26, 1, true, -Math.PI * 0.29, Math.PI * 0.58),
       visorMat
     );
-    visor.position.set(0, 0.08, 0.06);
-    headGroup.add(visor);
+    visor.position.set(0, 0.115 * hs, 0.135 * hs);
+    const topRim = new THREE.Mesh(
+      new THREE.TorusGeometry(visorR, 0.015 * hs, 8, 26, Math.PI * 0.58),
+      soleMat
+    );
+    topRim.rotation.set(Math.PI / 2, 0, -Math.PI * 0.29);
+    topRim.position.set(0, 0.192 * hs, 0.135 * hs);
+    const botRim = new THREE.Mesh(
+      new THREE.TorusGeometry(visorR, 0.012 * hs, 8, 26, Math.PI * 0.58),
+      soleMat
+    );
+    botRim.rotation.set(Math.PI / 2, 0, -Math.PI * 0.29);
+    botRim.position.set(0, 0.038 * hs, 0.135 * hs);
+    headGroup.add(visor, topRim, botRim);
   } else if (custom.hat === 'crown') {
+    // Royal Crown lifted proudly onto the top of the skull (zero sinking!)
     const crownGroup = new THREE.Group();
-    crownGroup.position.set(0, 0.52, 0.02);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.03, 8, 20), goldMat);
+    crownGroup.position.set(0, 0.455 * hs, 0.01 * hs);
+    crownGroup.rotation.x = -0.06;
+    const cr = 0.22 * hs;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(cr, 0.032 * hs, 10, 26), goldMat);
     band.rotation.x = Math.PI / 2;
     crownGroup.add(band);
+    const jewelMat = new THREE.MeshStandardMaterial({
+      color: auraHex,
+      emissive: auraHex,
+      emissiveIntensity: 1.5,
+      roughness: 0.1,
+    });
     for (let s = 0; s < 5; s++) {
       const ang = (s / 5) * Math.PI * 2;
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.14, 4), goldMat);
-      spike.position.set(Math.cos(ang) * 0.19, 0.07, Math.sin(ang) * 0.19);
-      crownGroup.add(spike);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.052 * hs, 0.175 * hs, 4), goldMat);
+      spike.position.set(Math.cos(ang) * cr, 0.09 * hs, Math.sin(ang) * cr);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.026 * hs, 10, 10), jewelMat);
+      orb.position.set(Math.cos(ang) * cr, 0.178 * hs, Math.sin(ang) * cr);
+      crownGroup.add(spike, orb);
     }
     headGroup.add(crownGroup);
   } else if (custom.hat === 'headphones') {
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.032, 8, 24, Math.PI), soleMat);
-    arc.position.set(0, 0.06, 0);
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.505 * hs, 0.034 * hs, 8, 28, Math.PI), soleMat);
+    arc.position.set(0, 0.08 * hs, 0);
     headGroup.add(arc);
-    [-0.45, 0.45].forEach((hx) => {
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.09, 14), soleMat);
+    [-0.505 * hs, 0.505 * hs].forEach((hx) => {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.142 * hs, 0.142 * hs, 0.095 * hs, 18), soleMat);
       cup.rotation.z = Math.PI / 2;
-      cup.position.set(hx, 0.06, 0.02);
-      const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 6, 16), trimAccentMat);
+      cup.position.set(hx, 0.08 * hs, 0.02 * hs);
+      const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.112 * hs, 0.018 * hs, 6, 18), trimAccentMat);
       glowRing.rotation.y = Math.PI / 2;
-      glowRing.position.set(hx + (hx > 0 ? 0.048 : -0.048), 0.06, 0.02);
+      glowRing.position.set(hx + (hx > 0 ? 0.05 * hs : -0.05 * hs), 0.08 * hs, 0.02 * hs);
       headGroup.add(cup, glowRing);
     });
+  } else if (custom.hat === 'halo') {
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.85,
+      roughness: 0.15,
+      metalness: 0.35,
+    });
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.32 * hs, 0.03 * hs, 8, 28), haloMat);
+    halo.rotation.x = Math.PI / 2 - 0.12;
+    halo.position.set(0, 0.62 * hs, -0.02 * hs);
+    headGroup.add(halo);
+    quills.push({ mesh: halo, baseRotX: Math.PI / 2 - 0.12, baseRotY: 0, baseRotZ: 0, stiffness: 36, damping: 6.2, weight: 0.6 });
+  } else if (custom.hat === 'horns') {
+    // Bold Chaos Horns rising clearly ABOVE the upper skull and ears!
+    const hornMat = new THREE.MeshStandardMaterial({
+      color: auraHex,
+      emissive: auraHex,
+      emissiveIntensity: 1.65,
+      roughness: 0.18,
+      metalness: 0.55,
+    });
+    const hornBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    [-1, 1].forEach((side) => {
+      const hg = new THREE.Group();
+      hg.position.set(side * 0.22 * hs, 0.415 * hs, 0.05 * hs);
+      hg.rotation.set(-0.22, 0, -side * 0.42);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.088 * hs, 0.105 * hs, 0.07 * hs, 12), hornBaseMat);
+      collar.position.y = 0.02 * hs;
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.082 * hs, 0.48 * hs, 12), hornMat);
+      horn.position.y = 0.25 * hs;
+      hg.add(collar, horn);
+      headGroup.add(hg);
+    });
+  } else if (custom.hat === 'aura_crown') {
+    const tiaraMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.15,
+      metalness: 0.8,
+      roughness: 0.18,
+    });
+    const gemMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.6,
+      clearcoat: 1.0,
+      roughness: 0.06,
+    });
+    // Seat the Star Tiara directly against the upper forehead curve of the skull!
+    const tiaraGroup = new THREE.Group();
+    tiaraGroup.position.set(0, 0.285 * hs, 0.02 * hs);
+    tiaraGroup.rotation.x = -0.24;
+    const tiaraR = 0.365 * hs;
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(tiaraR, 0.022 * hs, 8, 28, Math.PI), tiaraMat);
+    arc.rotation.x = Math.PI / 2;
+    tiaraGroup.add(arc);
+    for (let i = -2; i <= 2; i++) {
+      const ang = Math.PI * 0.5 + i * 0.28;
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry((i === 0 ? 0.066 : 0.044) * hs, 0), gemMat);
+      gem.position.set(
+        Math.cos(ang) * tiaraR,
+        (0.042 + (2 - Math.abs(i)) * 0.032) * hs,
+        Math.sin(ang) * tiaraR
+      );
+      tiaraGroup.add(gem);
+    }
+    headGroup.add(tiaraGroup);
   }
 
   // 4. Customizable Back Gear (Jetpack, Energy Wings, Heroic Scarf)
@@ -2702,210 +3496,255 @@ export function createPlayableCharacterRig(
     scarfTail.position.set(0.06, 0.14, -0.46);
     scarfTail.rotation.x = -0.24;
     bodyGroup.add(scarfCollar, scarfTail);
+    quills.push({ mesh: scarfTail, baseRotX: -0.24, baseRotY: 0, baseRotZ: 0, stiffness: 58, damping: 7.2, weight: 1.4 });
+  } else if (custom.backGear === 'chaos_cape') {
+    const capeMat = new THREE.MeshStandardMaterial({
+      color: trimAccentMat.color,
+      emissive: auraHex,
+      emissiveIntensity: 0.35,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.055, 8, 20), goldMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0.28, -0.02);
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.96, 0.045), capeMat);
+    cape.position.set(0, -0.18, -0.34);
+    cape.rotation.x = 0.24;
+    const goldHem = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.052), goldMat);
+    goldHem.position.set(0, -0.46, 0);
+    cape.add(goldHem);
+    bodyGroup.add(collar, cape);
+    quills.push({ mesh: cape, baseRotX: 0.24, baseRotY: 0, baseRotZ: 0, stiffness: 48, damping: 6.8, weight: 1.65 });
+  } else if (custom.backGear === 'twin_blades') {
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: auraHex,
+      emissiveIntensity: 1.55,
+      roughness: 0.14,
+      metalness: 0.72,
+    });
+    [-1, 1].forEach((side) => {
+      const sword = new THREE.Group();
+      sword.position.set(0, 0.12, -0.31);
+      sword.rotation.z = side * 0.68;
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.24, 8), soleMat);
+      hilt.position.y = 0.36;
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.045, 0.06), goldMat);
+      guard.position.y = 0.24;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.92, 0.026), bladeMat);
+      blade.position.y = -0.24;
+      sword.add(hilt, guard, blade);
+      bodyGroup.add(sword);
+    });
+  } else if (custom.backGear === 'emerald_ring') {
+    const emeraldColors = [0x10b981, 0x3b82f6, 0xef4444, 0xfbbf24, 0xa855f7, 0x22d3ee, 0xf8fafc];
+    const emGroup = new THREE.Group();
+    emGroup.position.set(0, 0.18, -0.44);
+    for (let i = 0; i < emeraldColors.length; i++) {
+      const ang = (i / emeraldColors.length) * Math.PI * 2;
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.085, 0),
+        new THREE.MeshStandardMaterial({
+          color: emeraldColors[i],
+          emissive: emeraldColors[i],
+          emissiveIntensity: 1.45,
+          roughness: 0.12,
+          metalness: 0.4,
+        })
+      );
+      gem.position.set(Math.cos(ang) * 0.48, Math.sin(ang) * 0.48, 0);
+      emGroup.add(gem);
+    }
+    bodyGroup.add(emGroup);
+    quills.push({ mesh: emGroup, baseRotX: 0, baseRotY: 0, baseRotZ: 0, stiffness: 28, damping: 5.5, weight: 0.8 });
   }
 
-  // 5. Two-Segment Articulated Arms + Character Gloves / Inhibitor Rings
-  const armMat = characterId === 'sonic' ? skinMat : furMat;
-  const makeArm = (side: number) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.31, 0.22, 0);
+  // 5. Seamless Articulated Arms + Character-Authentic Gloves & Inhibitor Rings
+  const armMat = characterId === 'sonic' ? skinMat : characterId === 'sage' ? soleMat : furMat;
+  const shoulderRimMat = characterId === 'sage' ? trimAccentMat : furMat;
+  const cuffMat =
+    characterId === 'sage'
+      ? trimAccentMat
+      : characterId === 'blaze'
+      ? gloveMat
+      : gloveMat;
+  const hasGoldRing =
+    characterId === 'shadow'
+      ? goldMat
+      : characterId === 'silver'
+      ? new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.9, roughness: 0.2 })
+      : undefined;
+  const knucklesStripeMat =
+    characterId === 'knuckles'
+      ? new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.42 })
+      : undefined;
 
-    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.066, 0.24, 6, 10), armMat);
-    upperArm.position.set(side * 0.04, -0.13, 0);
-    upperArm.rotation.z = side * 0.22;
-    shoulder.add(upperArm);
-
-    const forearm = new THREE.Group();
-    forearm.position.set(side * 0.08, -0.26, 0);
-    shoulder.add(forearm);
-
-    const lowerArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.22, 6, 10), armMat);
-    lowerArm.position.set(side * 0.02, -0.12, 0.03);
-    lowerArm.rotation.x = -0.22;
-    forearm.add(lowerArm);
-
-    const cuffMat = characterId === 'shadow' ? goldMat : characterId === 'silver' ? trimAccentMat : gloveMat;
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.044, 8, 14), cuffMat);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.set(side * 0.03, -0.24, 0.05);
-    forearm.add(cuff);
-
-    if (characterId === 'knuckles') {
-      // Iconic oversized echidna boxing-mitten gloves with thumb pod & sharp twin knuckle spikes
-      const mitten = new THREE.Mesh(new THREE.SphereGeometry(0.195, 16, 16), gloveMat);
-      mitten.scale.set(1.06, 1.02, 1.24);
-      mitten.position.set(side * 0.03, -0.36, 0.09);
-      forearm.add(mitten);
-
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.1, 6, 10), gloveMat);
-      thumb.position.set(-side * 0.13 + side * 0.03, -0.33, 0.12);
-      thumb.rotation.z = side * 0.65;
-      forearm.add(thumb);
-
-      [-0.07, 0.07].forEach((kx) => {
-        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.145, 10), gloveMat);
-        spike.rotation.x = Math.PI / 2;
-        spike.position.set(side * 0.03 + kx, -0.36, 0.32);
-        forearm.add(spike);
-      });
-    } else {
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 14), gloveMat);
-      hand.scale.set(0.95, 1.05, 1.15);
-      hand.position.set(side * 0.03, -0.34, 0.08);
-      forearm.add(hand);
-    }
-
-    return { shoulder, forearm };
-  };
-  const leftArmParts = makeArm(-1);
-  const rightArmParts = makeArm(1);
+  const leftArmParts = buildSeamlessArm(-1, armMat, shoulderRimMat, gloveMat, cuffMat, {
+    isKnuckles: characterId === 'knuckles',
+    hasCuffStripe: knucklesStripeMat,
+    hasGoldRing,
+  });
+  const rightArmParts = buildSeamlessArm(1, armMat, shoulderRimMat, gloveMat, cuffMat, {
+    isKnuckles: characterId === 'knuckles',
+    hasCuffStripe: knucklesStripeMat,
+    hasGoldRing,
+  });
   bodyGroup.add(leftArmParts.shoulder, rightArmParts.shoulder);
 
-  // 6. Two-Segment Articulated Legs + Character-Unique Shoes (Shadow Air Shoes & Knuckles Cleats)
+  // 6. Seamless Articulated Legs + Contoured ExtrudeGeometry Character Shoes (ZERO black block soles!)
   const jetFlames: THREE.Mesh[] = [];
   const makeLeg = (side: number) => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.145, -0.28, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.22, 6, 10), characterId === 'sage' ? soleMat : furMat);
-    thigh.position.set(0, -0.12, 0);
+    const legMat = characterId === 'sage' ? soleMat : furMat;
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.076, 0.18, 8, 14), legMat);
+    thigh.position.set(0, -0.125, 0);
+    thigh.castShadow = true;
     hip.add(thigh);
 
     const shin = new THREE.Group();
     shin.position.set(0, -0.26, 0);
     hip.add(shin);
 
-    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.22, 6, 10), characterId === 'sage' ? soleMat : furMat);
-    calf.position.set(0, -0.12, 0);
+    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.074, 14, 12), legMat);
+    shin.add(kneeJoint);
+
+    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.18, 8, 14), legMat);
+    calf.position.set(0, -0.125, 0);
+    calf.castShadow = true;
     shin.add(calf);
 
-    const sockCuff = new THREE.Mesh(
-      new THREE.TorusGeometry(0.115, 0.042, 8, 14),
-      characterId === 'shadow'
+    const sockCuffMat =
+      characterId === 'shadow' || characterId === 'knuckles'
         ? goldMat
-        : characterId === 'knuckles'
-        ? goldMat
-        : characterId === 'silver'
+        : characterId === 'silver' || characterId === 'sage'
         ? trimAccentMat
-        : gloveMat
-    );
+        : gloveMat;
+    const sockCuff = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.044, 10, 20), sockCuffMat);
     sockCuff.rotation.x = Math.PI / 2;
-    sockCuff.position.set(0, -0.24, 0);
+    sockCuff.position.set(0, -0.235, 0);
     shin.add(sockCuff);
 
     const shoeGroup = new THREE.Group();
     shoeGroup.position.set(0, -0.32, 0.02);
     shin.add(shoeGroup);
 
-    if (characterId === 'shadow') {
-      // Shadow's Iconic Rocket Air Shoes (White aero hull, black tongue, crimson jet trim, side thrusters & underside flames)
+    const chosenShoe = custom.shoeStyle || 'classic';
+    if (chosenShoe === 'soap') {
+      const soapWhite = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.2, clearcoat: 0.85 });
+      const soapRed = new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.22, clearcoat: 0.8 });
+      const grindSteel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.18, metalness: 0.92 });
+      buildChunkySpeedShoe(shoeGroup, side, soapWhite, grindSteel, soapRed, goldMat, soapRed, soapRed, { hasHeelTab: true });
+    } else if (chosenShoe === 'cyber') {
+      const carbonMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.65, clearcoat: 0.7 });
+      const neonSoleMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 1.45, roughness: 0.2 });
+      buildChunkySpeedShoe(shoeGroup, side, carbonMat, neonSoleMat, trimAccentMat, neonSoleMat, neonSoleMat, neonSoleMat);
+    } else if (chosenShoe === 'royal') {
+      const velvetMat = new THREE.MeshPhysicalMaterial({ color: 0x312e81, roughness: 0.38, sheen: 0.8, sheenColor: new THREE.Color(0x818cf8) });
+      const royalSole = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.5, metalness: 0.35 });
+      buildChunkySpeedShoe(shoeGroup, side, velvetMat, royalSole, goldMat, goldMat, goldMat, goldMat);
+    } else if (chosenShoe === 'flame') {
+      const flameUpper = new THREE.MeshPhysicalMaterial({ color: 0xea580c, emissive: 0x9a3412, emissiveIntensity: 0.45, roughness: 0.24, clearcoat: 0.8 });
+      const emberSole = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf97316, emissiveIntensity: 1.35, roughness: 0.22 });
+      buildChunkySpeedShoe(shoeGroup, side, flameUpper, emberSole, goldMat, goldMat, emberSole, emberSole);
+    } else if (chosenShoe === 'ice') {
+      const iceUpper = new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.38, roughness: 0.08, metalness: 0.15, clearcoat: 1.0 });
+      const frostSole = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.95, roughness: 0.14 });
+      buildChunkySpeedShoe(shoeGroup, side, iceUpper, frostSole, gloveMat, frostSole, gloveMat, frostSole);
+    } else if (chosenShoe === 'gold') {
+      const champGold = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xb45309, emissiveIntensity: 0.35, roughness: 0.16, metalness: 0.94 });
+      buildChunkySpeedShoe(shoeGroup, side, champGold, soleMat, gloveMat, goldMat, goldMat, gloveMat);
+    } else if (characterId === 'shadow') {
+      // Shadow's Iconic Rocket Air Shoes with contoured sole & twin thruster jets
       const airShellMat = new THREE.MeshPhysicalMaterial({
         color: 0xf8fafc,
         roughness: 0.2,
-        metalness: 0.18,
+        metalness: 0.14,
         clearcoat: 0.85,
       });
       const crimsonJetMat = new THREE.MeshStandardMaterial({
         color: 0xdc2626,
         emissive: 0x991b1b,
-        emissiveIntensity: 0.45,
-        roughness: 0.28,
-        metalness: 0.45,
+        emissiveIntensity: 0.42,
+        roughness: 0.26,
+        metalness: 0.42,
       });
 
-      const shoeUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.34, 10, 16), airShellMat);
-      shoeUpper.rotation.x = Math.PI / 2;
-      shoeUpper.scale.set(1.08, 1.0, 0.96);
-      shoeUpper.position.set(0, 0.0, 0.09);
-      shoeGroup.add(shoeUpper);
+      const sole = new THREE.Mesh(makeContouredSoleGeometry(0.158, -0.165, 0.355, 0.056), soleMat);
+      sole.position.set(0, -0.116, 0.02);
+      sole.castShadow = true;
+      shoeGroup.add(sole);
 
-      const blackTongue = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.14, 0.26), soleMat);
-      blackTongue.position.set(0, 0.06, -0.02);
-      shoeGroup.add(blackTongue);
+      const upper = new THREE.Mesh(makeSculptedSneakerUpperGeometry(0.152, 0.46), airShellMat);
+      upper.position.set(0, -0.018, 0.095);
+      upper.castShadow = true;
+      shoeGroup.add(upper);
 
-      const crimsonStripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.42), crimsonJetMat);
-      crimsonStripe.position.set(0, -0.01, 0.08);
-      shoeGroup.add(crimsonStripe);
+      const crimsonBand = new THREE.Mesh(
+        new THREE.TorusGeometry(0.146, 0.028, 10, 22, Math.PI * 1.15),
+        crimsonJetMat
+      );
+      crimsonBand.rotation.z = -Math.PI * 0.075;
+      crimsonBand.position.set(0, -0.036, 0.095);
+      crimsonBand.scale.set(1.06, 1.1, 1.35);
+      shoeGroup.add(crimsonBand);
 
-      // Twin lateral hover turbine pods
-      [-0.17, 0.17].forEach((tx) => {
-        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.28, 12), soleMat);
+      const tongue = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.14, 8, 12), soleMat);
+      tongue.rotation.x = 0.88;
+      tongue.position.set(0, 0.062, -0.01);
+      shoeGroup.add(tongue);
+
+      [-0.175, 0.175].forEach((tx) => {
+        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.08, 0.28, 14), soleMat);
         pod.rotation.x = Math.PI / 2 + 0.22;
-        pod.position.set(tx, -0.04, 0.04);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.018, 6, 14), crimsonJetMat);
-        rim.position.set(tx, -0.07, -0.1);
+        pod.position.set(tx, -0.035, 0.035);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.018, 8, 16), crimsonJetMat);
+        rim.position.set(tx, -0.065, -0.1);
         shoeGroup.add(pod, rim);
       });
 
-      // Heavy hover sole + underside twin jet nozzles & animated plasma flame cones
-      const hoverSole = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.075, 0.56), soleMat);
-      hoverSole.position.set(0, -0.13, 0.09);
-      shoeGroup.add(hoverSole);
-
       [-0.08, 0.08].forEach((nx) => {
-        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.08, 10), goldMat);
-        nozzle.position.set(nx, -0.17, 0.02);
+        const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 0.075, 12), goldMat);
+        nozzle.position.set(nx, -0.16, 0.02);
         shoeGroup.add(nozzle);
 
-        const flameMat = new THREE.MeshBasicMaterial({
-          color: 0xff7b29,
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.44, 10), flameMat);
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.095, 0.44, 10),
+          new THREE.MeshBasicMaterial({
+            color: 0xff7b29,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
         flame.rotation.x = Math.PI + 0.38;
-        flame.position.set(nx, -0.34, -0.12);
+        flame.position.set(nx, -0.33, -0.12);
         flame.visible = false;
         shoeGroup.add(flame);
         jetFlames.push(flame);
       });
     } else if (characterId === 'knuckles') {
-      // Iconic Knuckles Boots: Red upper, Yellow ankle collar, Green mid-band, Grey Lego-plate sole & silver rivets
-      const greenBandMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.35, metalness: 0.12 });
-      const silverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 });
-      const heavySoleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.35 });
-
-      const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.3, 8, 14), shoeMat);
-      shoeBody.rotation.x = Math.PI / 2;
-      shoeBody.position.set(0, -0.015, 0.09);
-      shoeGroup.add(shoeBody);
-
-      const greenBand = new THREE.Mesh(new THREE.BoxGeometry(0.295, 0.11, 0.16), greenBandMat);
-      greenBand.position.set(0, 0.01, 0.05);
-      shoeGroup.add(greenBand);
-
-      const yellowToeCap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.16), goldMat);
-      yellowToeCap.position.set(0, 0.01, 0.21);
-      shoeGroup.add(yellowToeCap);
-
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.075, 0.54), heavySoleMat);
-      sole.position.set(0, -0.125, 0.09);
-      shoeGroup.add(sole);
-
-      [-0.07, 0.07].forEach((rx) => {
-        const rivet = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.04, 6), silverMat);
-        rivet.position.set(rx, 0.11, 0.12);
-        shoeGroup.add(rivet);
+      const greenBandMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.38, metalness: 0.1 });
+      const heavySoleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.32 });
+      buildChunkySpeedShoe(shoeGroup, side, shoeMat, heavySoleMat, greenBandMat, goldMat, midsoleMat, goldMat, {
+        isKnuckles: true,
       });
+    } else if (characterId === 'tails') {
+      const whiteToeMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.25, clearcoat: 0.65 });
+      buildChunkySpeedShoe(shoeGroup, side, shoeMat, soleMat, gloveMat, goldMat, midsoleMat, whiteToeMat);
+    } else if (characterId === 'silver') {
+      const navyMat = new THREE.MeshPhysicalMaterial({ color: 0x1e293b, roughness: 0.26, clearcoat: 0.72 });
+      const cyanBandMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65 });
+      buildChunkySpeedShoe(shoeGroup, side, navyMat, soleMat, cyanBandMat, goldMat, midsoleMat, gloveMat);
+    } else if (characterId === 'blaze') {
+      buildChunkySpeedShoe(shoeGroup, side, trimAccentMat, soleMat, gloveMat, goldMat, goldMat);
+    } else if (characterId === 'sage') {
+      buildChunkySpeedShoe(shoeGroup, side, soleMat, trimAccentMat, trimAccentMat, trimAccentMat, soleMat);
     } else {
-      const shoeBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.28, 8, 14), shoeMat);
-      shoeBody.rotation.x = Math.PI / 2;
-      shoeBody.position.set(0, -0.02, 0.09);
-      shoeGroup.add(shoeBody);
-
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.5), soleMat);
-      sole.position.set(0, -0.12, 0.1);
-      shoeGroup.add(sole);
-
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.08, 0.11), gloveMat);
-      stripe.position.set(0, 0, 0.08);
-      shoeGroup.add(stripe);
-
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.075), goldMat);
-      buckle.position.set(side * 0.138, -0.01, 0.07);
-      shoeGroup.add(buckle);
+      buildChunkySpeedShoe(shoeGroup, side, shoeMat, soleMat, gloveMat, goldMat, midsoleMat);
     }
 
     return { hip, shin, shoeGroup };
@@ -3023,15 +3862,30 @@ export function createPlayableCharacterRig(
   bodyGroup.add(parryRingMesh);
 
   const origFurColor = furMat.color.clone();
+  const origFurMap = furMat.map;
+  const origEyelidColor = eyelidMat.color.clone();
+  const origEyelidMap = eyelidMat.map;
   const origSheenColor = furMat.sheenColor.clone();
+  const origEyeEmissiveIntensity = eyeMat.emissiveIntensity;
+  let customSuperApplied = false;
 
   const setSuperMode = (active: boolean) => {
+    if (active === customSuperApplied) return;
+    customSuperApplied = active;
     if (active) {
-      furMat.color.setHex(0xffd23f);
-      furMat.emissive.setHex(0x995500);
-      furMat.emissiveIntensity = 0.42;
-      furMat.sheenColor.setHex(0xfef08a);
+      furMat.map = null;
+      furMat.needsUpdate = true;
+      furMat.color.setHex(0xffdf2b);
+      furMat.emissive.setHex(0xea9800);
+      furMat.emissiveIntensity = 0.52;
+      furMat.sheenColor.setHex(0xfff7b2);
+      eyelidMat.map = null;
+      eyelidMat.needsUpdate = true;
+      eyelidMat.color.setHex(0xffdf2b);
+      eyelidMat.emissive.setHex(0xc27800);
+      eyelidMat.emissiveIntensity = 0.42;
       eyeMat.emissive.setHex(0xff1122);
+      eyeMat.emissiveIntensity = 0.38;
       auraLight.color.setHex(0xffd23f);
       (boostCone.material as THREE.MeshBasicMaterial).color.setHex(0xffdf6b);
       (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(0xffa800);
@@ -3040,11 +3894,19 @@ export function createPlayableCharacterRig(
       spinOuterMat.emissive.setHex(0xff9900);
       spinRingMat.color.setHex(0xfef08a);
     } else {
+      furMat.map = origFurMap;
+      furMat.needsUpdate = true;
       furMat.color.copy(origFurColor);
       furMat.emissive.setHex(0x000000);
       furMat.emissiveIntensity = 0;
       furMat.sheenColor.copy(origSheenColor);
+      eyelidMat.map = origEyelidMap;
+      eyelidMat.needsUpdate = true;
+      eyelidMat.color.copy(origEyelidColor);
+      eyelidMat.emissive.setHex(0x000000);
+      eyelidMat.emissiveIntensity = 0;
       eyeMat.emissive.copy(eyeCol);
+      eyeMat.emissiveIntensity = origEyeEmissiveIntensity;
       auraLight.color.setHex(auraHex);
       (boostCone.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
       (boostConeOuter.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
@@ -3054,6 +3916,8 @@ export function createPlayableCharacterRig(
       spinRingMat.color.setHex(auraHex);
     }
   };
+
+  const updatePhysics = attachRigSpringPhysics(quills, leftEar, rightEar, tailMesh, characterId);
 
   return {
     root,
@@ -3086,6 +3950,7 @@ export function createPlayableCharacterRig(
     eyeMat,
     auraLight,
     twinTails,
+    tailMesh,
     runeRings,
     sageOrbs,
     abilityShieldMesh,
@@ -3093,6 +3958,8 @@ export function createPlayableCharacterRig(
     jetFlames: jetFlames.length > 0 ? jetFlames : undefined,
     customAuraHex: auraHex,
     setSuperMode,
+    updatePhysics,
   };
 }
+
 

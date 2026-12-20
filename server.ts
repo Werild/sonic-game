@@ -17,8 +17,9 @@ type PlayableCharacterId =
   | 'blaze'
   | 'sage';
 
-type HatAccessory = 'none' | 'goggles' | 'visor' | 'crown' | 'headphones';
-type BackGear = 'none' | 'jetpack' | 'wings' | 'scarf';
+type HatAccessory = 'none' | 'goggles' | 'visor' | 'crown' | 'headphones' | 'halo' | 'horns' | 'aura_crown';
+type BackGear = 'none' | 'jetpack' | 'wings' | 'scarf' | 'chaos_cape' | 'twin_blades' | 'emerald_ring';
+type ShoeStyle = 'classic' | 'soap' | 'cyber' | 'royal' | 'flame' | 'ice' | 'gold';
 
 interface CharacterCustomization {
   playerName: string;
@@ -28,6 +29,7 @@ interface CharacterCustomization {
   eyeColor: string;
   hat: HatAccessory;
   backGear: BackGear;
+  shoeStyle?: ShoeStyle;
   scale: number;
 }
 
@@ -77,9 +79,30 @@ interface RoomRaceState {
   countdownTimer: ReturnType<typeof setInterval> | null;
 }
 
+interface RoomWorldBossState {
+  id: string;
+  archetypeId: 'chrono_colossus' | 'neon_leviathan' | 'chaos_behemoth';
+  name: string;
+  title: string;
+  spotLabel: string;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  rewardIndex: number;
+  rewardSummary: string;
+  lastHitterName: string;
+  winnerId: string | null;
+  winnerName: string | null;
+  spawnedAt: number;
+}
+
 interface RoomRuntimeMeta {
   race: RoomRaceState;
   brawlKills: Map<string, number>;
+  worldBoss: RoomWorldBossState | null;
+  nextBossSpawnAt: number;
 }
 
 const VALID_CHARACTERS = new Set<PlayableCharacterId>([
@@ -92,8 +115,36 @@ const VALID_CHARACTERS = new Set<PlayableCharacterId>([
   'sage',
 ]);
 
-const VALID_HATS = new Set<HatAccessory>(['none', 'goggles', 'visor', 'crown', 'headphones']);
-const VALID_BACK_GEAR = new Set<BackGear>(['none', 'jetpack', 'wings', 'scarf']);
+const VALID_HATS = new Set<HatAccessory>(['none', 'goggles', 'visor', 'crown', 'headphones', 'halo', 'horns', 'aura_crown']);
+const VALID_BACK_GEAR = new Set<BackGear>(['none', 'jetpack', 'wings', 'scarf', 'chaos_cape', 'twin_blades', 'emerald_ring']);
+const VALID_SHOES = new Set<ShoeStyle>(['classic', 'soap', 'cyber', 'royal', 'flame', 'ice', 'gold']);
+
+const BOSS_ARCHETYPES = [
+  { id: 'chrono_colossus' as const, name: 'ХРОНО-КОЛОСС', title: 'Древний Титан Пустоши', maxHp: 3200 },
+  { id: 'neon_leviathan' as const, name: 'НЕОНОВЫЙ ЛЕВИАФАН', title: 'Кибер-Дредноут Ареса', maxHp: 2800 },
+  { id: 'chaos_behemoth' as const, name: 'ГОЛЕМ ХАОСА', title: 'Багровый Разрушитель', maxHp: 3800 },
+];
+
+const BOSS_SPOTS = [
+  { label: 'Дальний Запад Кроноса', x: -455, z: -90 },
+  { label: 'Восточный Хребет Кроноса', x: 420, z: -120 },
+  { label: 'Юго-Западный Мыс', x: -395, z: 365 },
+  { label: 'Юго-Восточная Бухта', x: 405, z: 350 },
+  { label: 'Южные Скалы Кроноса', x: -40, z: 465 },
+  { label: 'Северо-Западный Утёс', x: -410, z: -420 },
+  { label: 'Северо-Восточное Плато', x: 410, z: -430 },
+  { label: 'Восточная Окраина Ареса', x: 355, z: -2680 },
+  { label: 'Западная Окраина Ареса', x: -365, z: -2710 },
+  { label: 'Северная Пустошь Ареса', x: 25, z: -3080 },
+];
+
+const BOSS_REWARD_SUMMARIES = [
+  '+350 колец · +14 000 очков · Рога Хаоса + Золотые ботинки',
+  '+300 колец · +12 000 очков · Энерго-Клинки + Огненные ботинки',
+  '+400 колец · +16 000 очков · Корона Хаоса + Плащ Хаоса',
+  '+320 колец · +13 000 очков · Звёздная Тиара + Кибер-ботинки',
+  '+450 колец · +18 000 очков · Кольцо Изумрудов + Королевские ботинки',
+];
 
 function sanitizeHex(val: unknown, fallback: string): string {
   if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) {
@@ -127,6 +178,10 @@ function sanitizeCustomization(raw: unknown): CharacterCustomization {
     typeof obj.backGear === 'string' && VALID_BACK_GEAR.has(obj.backGear as BackGear)
       ? (obj.backGear as BackGear)
       : 'none';
+  const shoeStyle =
+    typeof obj.shoeStyle === 'string' && VALID_SHOES.has(obj.shoeStyle as ShoeStyle)
+      ? (obj.shoeStyle as ShoeStyle)
+      : 'classic';
   const rawScale = typeof obj.scale === 'number' && Number.isFinite(obj.scale) ? obj.scale : 1.0;
   const scale = Math.min(1.18, Math.max(0.86, rawScale));
 
@@ -138,6 +193,7 @@ function sanitizeCustomization(raw: unknown): CharacterCustomization {
     eyeColor: sanitizeHex(obj.eyeColor, '#10b981'),
     hat,
     backGear,
+    shoeStyle,
     scale,
   };
 }
@@ -199,9 +255,43 @@ async function startServer() {
       roomMeta.set(roomId, {
         race: createDefaultRace(),
         brawlKills: new Map(),
+        worldBoss: null,
+        // First world boss arrives soon (~14s) so players can find & battle it right away
+        nextBossSpawnAt: Date.now() + 14000,
       });
     }
     return room;
+  };
+
+  const spawnRoomWorldBoss = (roomId: string): RoomWorldBossState | null => {
+    const meta = roomMeta.get(roomId);
+    const room = rooms.get(roomId);
+    if (!meta || !room || room.size === 0) return null;
+    const arch = BOSS_ARCHETYPES[Math.floor(Math.random() * BOSS_ARCHETYPES.length)];
+    const spot = BOSS_SPOTS[Math.floor(Math.random() * BOSS_SPOTS.length)];
+    const rewardIndex = Math.floor(Math.random() * BOSS_REWARD_SUMMARIES.length);
+    const boss: RoomWorldBossState = {
+      id: `wb_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
+      archetypeId: arch.id,
+      name: arch.name,
+      title: arch.title,
+      spotLabel: spot.label,
+      x: spot.x,
+      z: spot.z,
+      hp: arch.maxHp,
+      maxHp: arch.maxHp,
+      alive: true,
+      rewardIndex,
+      rewardSummary: BOSS_REWARD_SUMMARIES[rewardIndex],
+      lastHitterName: '',
+      winnerId: null,
+      winnerName: null,
+      spawnedAt: Date.now(),
+    };
+    meta.worldBoss = boss;
+    meta.nextBossSpawnAt = Date.now() + 600000;
+    broadcastToRoom(roomId, { type: 'boss:state', boss });
+    return boss;
   };
 
   const serializeRaceState = (roomId: string) => {
@@ -423,6 +513,7 @@ async function startServer() {
             players: existingPlayers,
             race: serializeRaceState(roomId),
             brawlKills: serializeBrawlKills(roomId),
+            worldBoss: roomMeta.get(roomId)?.worldBoss ?? null,
           })
         );
 
@@ -630,6 +721,19 @@ async function startServer() {
         return;
       }
 
+      if (type === 'ring:pick') {
+        const idx = Number(msg.i);
+        if (Number.isInteger(idx) && idx >= 0) {
+          const payload = JSON.stringify({ type: 'ring:pick', i: idx });
+          for (const [peerId, peer] of room.entries()) {
+            if (peerId !== session.player.id && peer.ws.readyState === WebSocket.OPEN) {
+              peer.ws.send(payload);
+            }
+          }
+        }
+        return;
+      }
+
       if (type === 'brawl:hit' && typeof msg.targetId === 'string') {
         const targetSess = room.get(msg.targetId);
         if (targetSess && targetSess.ws.readyState === WebSocket.OPEN) {
@@ -645,6 +749,40 @@ async function startServer() {
               kind: typeof msg.kind === 'string' ? msg.kind.slice(0, 20) : 'melee',
             })
           );
+        }
+        return;
+      }
+
+      if (type === 'boss:hit') {
+        const boss = meta.worldBoss;
+        if (!boss || !boss.alive || boss.id !== msg.bossId) return;
+        const dmg = Math.round(clampNum(msg.damage, 45, 5, 220));
+        boss.hp = Math.max(0, boss.hp - dmg);
+        boss.lastHitterName = session.player.custom.playerName;
+        if (boss.hp <= 0) {
+          boss.alive = false;
+          boss.winnerId = session.player.id;
+          boss.winnerName = session.player.custom.playerName;
+          meta.nextBossSpawnAt = Date.now() + (48000 + Math.floor(Math.random() * 25000));
+          broadcastToRoom(roomId, {
+            type: 'boss:killed',
+            boss: { ...boss },
+            winnerId: session.player.id,
+            winnerName: session.player.custom.playerName,
+            rewardIndex: boss.rewardIndex,
+          });
+        } else {
+          broadcastToRoom(roomId, {
+            type: 'boss:state',
+            boss: { ...boss },
+          });
+        }
+        return;
+      }
+
+      if (type === 'boss:request_spawn') {
+        if (!meta.worldBoss || !meta.worldBoss.alive) {
+          spawnRoomWorldBoss(roomId);
         }
         return;
       }
@@ -692,7 +830,23 @@ async function startServer() {
     }
   }, 15000);
 
-  wss.on('close', () => clearInterval(heartbeat));
+  // Periodic World Boss spawner across active rooms
+  const bossTick = setInterval(() => {
+    const now = Date.now();
+    for (const [roomId, room] of rooms.entries()) {
+      if (room.size === 0) continue;
+      const meta = roomMeta.get(roomId);
+      if (!meta) continue;
+      if ((!meta.worldBoss || !meta.worldBoss.alive) && now >= meta.nextBossSpawnAt) {
+        spawnRoomWorldBoss(roomId);
+      }
+    }
+  }, 2000);
+
+  wss.on('close', () => {
+    clearInterval(heartbeat);
+    clearInterval(bossTick);
+  });
   wss.on('error', (err) => {
     console.error('[WSS] error:', err);
   });

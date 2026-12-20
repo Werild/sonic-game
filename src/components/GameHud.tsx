@@ -32,6 +32,7 @@ import {
 import { DialogueEntry, GraphicsQuality, HudSnapshot, WeatherType } from '../game/types';
 import { getCharacterAbilityMeta, getCharacterPreset } from '../game/characters';
 import { CYBER_STAGES } from '../game/cyberspace';
+import { WORLD_ACTIVITY_DEFS } from '../game/worldActivities';
 import { Minimap } from './Minimap';
 import { MobileControls } from './MobileControls';
 
@@ -86,6 +87,9 @@ interface GameHudProps {
   onTeleportWorldEvent?: (eventId: string) => void;
   onOpenShop?: () => void;
   onLaunchAresEvent?: (kind: 'ares_capture' | 'drone_surge' | 'ring_blitz') => void;
+  onLaunchActivity?: (kind: string) => void;
+  onTeleportToWorldBoss?: () => void;
+  completedActivities?: string[];
 }
 
 const PORTRAIT_MAP: Record<string, string> = {
@@ -153,10 +157,14 @@ export function GameHud({
   onTeleportWorldEvent,
   onOpenShop,
   onLaunchAresEvent,
+  onLaunchActivity,
+  onTeleportToWorldBoss,
+  completedActivities = [],
 }: GameHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [questsExpanded, setQuestsExpanded] = useState(false);
   const [mpTab, setMpTab] = useState<'none' | 'players' | 'race' | 'chat'>('none');
+  const [feedTab, setFeedTab] = useState<'events' | 'missions'>('events');
   const [selectedRaceStage, setSelectedRaceStage] = useState<string>(CYBER_STAGES[0]?.id ?? 'portal_1_1');
   const [chatInput, setChatInput] = useState('');
 
@@ -352,7 +360,7 @@ export function GameHud({
                 </button>
               </div>
 
-              {/* Ares City Multiplayer Modes */}
+              {/* Ares City Event Triggers */}
               {onLaunchAresEvent && (
                 <div className="grid grid-cols-3 gap-1">
                   <button
@@ -782,37 +790,128 @@ export function GameHud({
             </>
           )}
 
-          {/* Live Dynamic World Events Strip */}
-          {!hud.cyberStage && hud.worldEvents.length > 0 && (
-            <div className={`hidden sm:block px-3 py-2 rounded-2xl ${GLASS} space-y-1 ${TX}`}>
-              <div className="flex items-center gap-1.5 text-[10px] font-medium text-amber-100/90">
-                <Sparkles className="w-3 h-3" />
-                <span>События мира</span>
+          {/* Tabbed Missions & Live World Events Menu */}
+          {!hud.cyberStage && (hud.worldEvents.length > 0 || hud.multiplayer.active) && (
+            <div className={`hidden sm:block pointer-events-auto px-3 py-2 rounded-2xl ${GLASS} space-y-1.5 ${TX}`}>
+              <div className="flex items-center gap-1 bg-white/6 p-0.5 rounded-xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setFeedTab('events')}
+                  className={`flex-1 flex items-center justify-center gap-1 min-h-[24px] px-2 rounded-lg text-[10px] font-medium transition-colors cursor-pointer ${
+                    feedTab === 'events'
+                      ? 'bg-amber-200/24 text-amber-100 border border-amber-200/35'
+                      : 'text-white/65 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>События</span>
+                  {hud.worldEvents.length > 0 && (
+                    <span className="text-[9px] opacity-80 tabular-nums">{hud.worldEvents.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedTab('missions')}
+                  className={`flex-1 flex items-center justify-center gap-1 min-h-[24px] px-2 rounded-lg text-[10px] font-medium transition-colors cursor-pointer ${
+                    feedTab === 'missions'
+                      ? 'bg-sky-200/24 text-sky-100 border border-sky-200/35'
+                      : 'text-white/65 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Flag className="w-3 h-3 shrink-0" />
+                  <span>Миссии</span>
+                  <span className="text-[9px] opacity-80 tabular-nums">
+                    {completedActivities.length}/{WORLD_ACTIVITY_DEFS.length}
+                  </span>
+                </button>
               </div>
-              <div className="divide-y divide-white/10">
-                {hud.worldEvents.map((ev) => (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={() => onTeleportWorldEvent?.(ev.id)}
-                    className="w-full flex items-center justify-between gap-2 py-1 hover:bg-white/8 rounded-lg px-1 -mx-1 text-left transition-colors cursor-pointer"
-                    title={ev.description}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-white/92 truncate">{ev.title}</div>
-                      <div className="text-[10px] text-white/60 truncate">{ev.description}</div>
+
+              {feedTab === 'events' ? (
+                <div className="divide-y divide-white/10 max-h-56 overflow-y-auto pr-0.5">
+                  {hud.worldEvents.length === 0 ? (
+                    <div className="text-[10.5px] text-white/60 py-1.5 leading-snug">
+                      Сейчас нет активных событий — открой вкладку «Миссии», чтобы запустить любое задание вручную.
                     </div>
-                    <div className="text-right shrink-0 tabular-nums">
-                      <div className="text-[10px] font-medium text-amber-200">
-                        {ev.progress}/{ev.target}
-                      </div>
-                      <div className="text-[9px] text-white/55">
-                        {Math.max(0, Math.ceil(ev.timeLeft))}с
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
+                  ) : (
+                    hud.worldEvents.map((ev) => (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => onTeleportWorldEvent?.(ev.id)}
+                        className="w-full flex items-center justify-between gap-2 py-1 hover:bg-white/8 rounded-lg px-1 -mx-1 text-left transition-colors cursor-pointer"
+                        title={ev.description}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-white/92 truncate">{ev.title}</div>
+                          <div className="text-[10px] text-white/60 truncate">{ev.description}</div>
+                          {ev.rewardLabel && (
+                            <div className="text-[9px] font-medium text-amber-200/85 truncate">
+                              🎁 {ev.rewardLabel}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <div className="text-[10px] font-medium text-amber-200">
+                            {ev.progress}/{ev.target}
+                          </div>
+                          <div className="text-[9px] text-white/55">
+                            {Math.max(0, Math.ceil(ev.timeLeft))}с
+                          </div>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-white/10 max-h-60 overflow-y-auto pr-0.5">
+                  {WORLD_ACTIVITY_DEFS.map((mission) => {
+                    const done = completedActivities.includes(mission.id);
+                    const liveEv = hud.worldEvents.find((e) => e.kind === mission.id);
+                    const regionTag =
+                      mission.region === 'ares' ? 'Арес' : mission.region === 'bridge' ? 'Мост' : 'Кронос';
+                    return (
+                      <button
+                        key={mission.id}
+                        type="button"
+                        onClick={() => onLaunchActivity?.(mission.id)}
+                        className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-white/8 rounded-lg px-1 -mx-1 text-left transition-colors cursor-pointer"
+                        title={mission.description}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: mission.color }}
+                            />
+                            <span className="text-[11px] font-medium text-white/92 truncate">
+                              {mission.title}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-white/60 truncate">{mission.description}</div>
+                          <div className="text-[9px] font-medium text-amber-200/85 truncate">
+                            🎁 {mission.reward.summary}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums space-y-0.5">
+                          <div className="text-[9px] text-white/60 font-medium">{regionTag}</div>
+                          {done ? (
+                            <div className="inline-flex items-center gap-0.5 text-[9.5px] font-medium text-emerald-200">
+                              <Check className="w-2.5 h-2.5" />
+                              <span>Готово</span>
+                            </div>
+                          ) : liveEv ? (
+                            <div className="text-[9.5px] font-medium text-amber-200">
+                              {liveEv.progress}/{liveEv.target}
+                            </div>
+                          ) : (
+                            <div className="text-[9.5px] font-medium text-sky-200">Старт →</div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1179,6 +1278,76 @@ export function GameHud({
           </div>
           <div className="mt-1 text-[10px] font-medium text-amber-100/90 truncate">
             {hud.bossShielded ? 'Щит: пробей в Супер-Форме [T]' : `Фаза ${hud.bossPhase} · Щит пробит`}
+          </div>
+        </div>
+      )}
+
+      {/* Roaming Multiplayer World Boss Banner (visible anywhere in the world!) */}
+      {hud.worldBoss && (
+        <div
+          className={`fixed top-14 sm:top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(420px,92vw)] px-3.5 py-2 rounded-2xl border ${
+            hud.worldBoss.alive
+              ? 'bg-slate-950/78 border-rose-400/55 shadow-[0_12px_36px_rgba(225,29,72,0.28)]'
+              : 'bg-slate-950/78 border-amber-300/60 shadow-[0_12px_36px_rgba(251,191,36,0.28)]'
+          } ${TX}`}
+        >
+          {hud.worldBoss.alive ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-semibold">
+                <div className="min-w-0">
+                  <span className="text-rose-300">⚔ {hud.worldBoss.name}</span>
+                  <span className="text-white/65 font-normal ml-1.5">
+                    · {hud.worldBoss.spotLabel} ({hud.worldBoss.distance ?? 0}м)
+                  </span>
+                </div>
+                {onTeleportToWorldBoss && (
+                  <button
+                    type="button"
+                    onClick={onTeleportToWorldBoss}
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-500/30 hover:bg-rose-500/50 border border-rose-300/45 text-[10px] font-semibold text-rose-50 cursor-pointer transition-colors"
+                  >
+                    К боссу
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5 w-full h-2 bg-white/15 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300 transition-[width] duration-150"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (hud.worldBoss.hp / Math.max(1, hud.worldBoss.maxHp)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-amber-100/90">
+                <span className="truncate">Первый добивший заберёт: {hud.worldBoss.rewardSummary}</span>
+                <span className="tabular-nums shrink-0 font-mono text-white/90">
+                  {hud.worldBoss.hp}/{hud.worldBoss.maxHp} HP
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="text-center py-0.5">
+              <div className="text-xs font-bold text-amber-200">
+                «{hud.worldBoss.name}» повержен игроком {hud.worldBoss.winnerName || 'Игрок'}!
+              </div>
+              <div className="text-[10px] text-white/80 mt-0.5">
+                Весь лут забрал победитель: {hud.worldBoss.rewardSummary}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Classic Sonic Zero-Ring Death Overlay */}
+      {hud.playerDeath?.active && (
+        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-rose-950/32">
+          <div className="px-7 py-4 rounded-3xl bg-slate-950/86 border border-rose-400/60 text-center shadow-[0_20px_60px_rgba(225,29,72,0.42)]">
+            <div className="font-display text-2xl sm:text-3xl font-extrabold tracking-wider text-rose-300">
+              ПОРАЖЕНИЕ · 0 КОЛЕЦ
+            </div>
+            <div className="text-xs sm:text-sm text-white/85 mt-1">
+              {hud.playerDeath.reason} · Возрождение через {hud.playerDeath.countdown.toFixed(1)}с
+            </div>
           </div>
         </div>
       )}

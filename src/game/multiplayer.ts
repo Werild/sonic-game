@@ -5,6 +5,7 @@ import {
   PlayableCharacterId,
   RemotePlayerInfo,
   RemotePlayerStatePayload,
+  WorldBossArchetypeId,
 } from './types';
 import {
   GamePushCustomMessage,
@@ -84,7 +85,34 @@ export interface MultiplayerCallbacks {
     attackerName: string;
     victimName: string;
   }) => void;
+  onRingCollected?: (ringIndex: number) => void;
+  onWorldBossState?: (boss: WorldBossSyncPayload | null) => void;
+  onWorldBossKilled?: (data: {
+    boss: WorldBossSyncPayload;
+    winnerId: string;
+    winnerName: string;
+    rewardIndex: number;
+  }) => void;
+  onWorldBossHitRequest?: (fromId: string, fromName: string, bossId: string, damage: number) => void;
   onError?: (message: string) => void;
+}
+
+export interface WorldBossSyncPayload {
+  id: string;
+  archetypeId: WorldBossArchetypeId;
+  name: string;
+  title: string;
+  spotLabel: string;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  rewardIndex: number;
+  rewardSummary: string;
+  lastHitterName?: string;
+  winnerId?: string | null;
+  winnerName?: string | null;
 }
 
 function createEmptyRaceState(): CyberRaceLobbyState {
@@ -414,6 +442,46 @@ export class MultiplayerClient {
           text,
           ts: msg.timestamp || Date.now(),
         });
+        break;
+      }
+
+      case 'ring:pick': {
+        if (senderId === this.selfId) return;
+        const idx = Number(data.i);
+        if (Number.isInteger(idx) && idx >= 0) {
+          this.callbacks.onRingCollected?.(idx);
+        }
+        break;
+      }
+
+      case 'boss:state': {
+        if (data.boss && typeof data.boss === 'object') {
+          this.callbacks.onWorldBossState?.(data.boss as WorldBossSyncPayload);
+        }
+        break;
+      }
+
+      case 'boss:hit': {
+        if (typeof data.bossId === 'string') {
+          this.callbacks.onWorldBossHitRequest?.(
+            senderId,
+            String(data.fromName || 'Игрок'),
+            data.bossId,
+            Number(data.damage ?? 45)
+          );
+        }
+        break;
+      }
+
+      case 'boss:killed': {
+        if (data.boss && typeof data.boss === 'object') {
+          this.callbacks.onWorldBossKilled?.({
+            boss: data.boss as WorldBossSyncPayload,
+            winnerId: String(data.winnerId || ''),
+            winnerName: String(data.winnerName || 'Игрок'),
+            rewardIndex: Number(data.rewardIndex ?? 0),
+          });
+        }
         break;
       }
 
@@ -1324,6 +1392,9 @@ export class MultiplayerClient {
           msg.race as CyberRaceLobbyState | undefined,
           msg.brawlKills as Record<string, number> | undefined
         );
+        if (msg.worldBoss) {
+          this.callbacks.onWorldBossState?.(msg.worldBoss as WorldBossSyncPayload);
+        }
       } else if (type === 'player:joined' && msg.player) {
         this.callbacks.onPlayerJoined(msg.player as RemotePlayerInfo);
       } else if (type === 'player:updated' && msg.player) {
@@ -1348,6 +1419,20 @@ export class MultiplayerClient {
         this.callbacks.onRaceGo?.(msg.stageId, readyIds);
       } else if (type === 'race:error' && typeof msg.message === 'string') {
         this.callbacks.onRaceError?.(msg.message);
+      } else if (type === 'ring:pick') {
+        const idx = Number(msg.i);
+        if (Number.isInteger(idx) && idx >= 0) {
+          this.callbacks.onRingCollected?.(idx);
+        }
+      } else if (type === 'boss:state') {
+        this.callbacks.onWorldBossState?.((msg.boss as WorldBossSyncPayload) ?? null);
+      } else if (type === 'boss:killed' && msg.boss) {
+        this.callbacks.onWorldBossKilled?.({
+          boss: msg.boss as WorldBossSyncPayload,
+          winnerId: String(msg.winnerId ?? ''),
+          winnerName: String(msg.winnerName ?? 'Игрок'),
+          rewardIndex: Number(msg.rewardIndex ?? 0),
+        });
       } else if (type === 'brawl:hit' && typeof msg.fromId === 'string') {
         this.callbacks.onBrawlHit?.({
           fromId: msg.fromId,
@@ -1484,6 +1569,56 @@ export class MultiplayerClient {
       return;
     }
     this.sendJson({ type: 'chat', text: trimmed });
+  }
+
+  public sendRingCollected(ringIndex: number): void {
+    if (!Number.isInteger(ringIndex) || ringIndex < 0) return;
+    if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
+      this.safeGpSendMessage('ring:pick', { i: ringIndex });
+      return;
+    }
+    this.sendJson({ type: 'ring:pick', i: ringIndex });
+  }
+
+  public isGamePushHost(): boolean {
+    if (this.mode === 'gamepush') {
+      return Boolean(this.gp?.multiplayer.isHost);
+    }
+    return false;
+  }
+
+  public sendBossHit(bossId: string, damage: number): void {
+    if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
+      this.safeGpSendMessage(
+        'boss:hit',
+        { bossId, damage: Math.round(damage), fromName: this.custom.playerName },
+        { echo: true }
+      );
+      return;
+    }
+    this.sendJson({ type: 'boss:hit', bossId, damage: Math.round(damage) });
+  }
+
+  public broadcastGpBossState(boss: WorldBossSyncPayload): void {
+    if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
+      this.safeGpSendMessage('boss:state', { boss }, { echo: true });
+    }
+  }
+
+  public broadcastGpBossKilled(
+    boss: WorldBossSyncPayload,
+    winnerId: string,
+    winnerName: string,
+    rewardIndex: number
+  ): void {
+    if (this.mode === 'gamepush' && this.gp?.multiplayer.isConnected) {
+      this.safeGpSendMessage('boss:killed', { boss, winnerId, winnerName, rewardIndex }, { echo: true });
+    }
+  }
+
+  public requestBossSpawn(): void {
+    if (this.mode === 'gamepush') return;
+    this.sendJson({ type: 'boss:request_spawn' });
   }
 
   public proposeCyberRace(stageId: string, stageCode: string, stageTitle: string): void {

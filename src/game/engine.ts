@@ -48,6 +48,11 @@ import {
   TornadoPlaneRig,
 } from './characters';
 import {
+  WORLD_ACTIVITY_BY_ID,
+  WORLD_ACTIVITY_DEFS,
+  WorldActivityReward,
+} from './worldActivities';
+import {
   ARES_COMBINED_OFFSET_Z,
   aresGroundHeightAt,
   aresGroundNormalAt,
@@ -58,6 +63,7 @@ import {
   combinedGroundNormalAt,
   getBiomeName,
   groundHeightAt,
+  hyperBridgeCurveY,
   renderedGroundHeightAt,
   renderedGroundNormalAt,
   SKY_ARENA_COMBINED_Z,
@@ -69,8 +75,16 @@ import {
 } from './world';
 import { buildCyberStage, CYBER_STAGES, CyberStageInstance } from './cyberspace';
 import { CharacterPhysics, CyloopEvent, InputState } from './physics';
-import { MultiplayerClient } from './multiplayer';
+import { MultiplayerClient, WorldBossSyncPayload } from './multiplayer';
 import { soundEngine } from './audio';
+import {
+  buildWorldBossModel,
+  getBossArchetype,
+  WORLD_BOSS_ARCHETYPES,
+  WORLD_BOSS_REWARDS,
+  WORLD_BOSS_SPAWN_SPOTS,
+  WorldBossRig,
+} from './worldBosses';
 
 export const STORY_CHAPTERS: StoryChapter[] = [
   {
@@ -274,6 +288,8 @@ interface RemotePlayerVisual {
   meleeSwingTimer: number;
   meleeSwingKind: string;
   hitFlashTimer: number;
+  lastSuperMode?: boolean;
+  animFrame?: number;
 }
 
 const _projVec = new THREE.Vector3();
@@ -464,6 +480,8 @@ export class StarfallGameEngine {
   private activeCustom: CharacterCustomization = createDefaultCustomization('sonic', 'Игрок');
   private previewLobbyMode = false;
   private previewYaw = 0.28;
+  private prevPreviewYaw = 0.28;
+  private prevHeroYaw = 0;
   private mpChatLog: MultiplayerChatMessage[] = [];
   private remotePlayers = new Map<string, RemotePlayerVisual>();
 
@@ -516,6 +534,46 @@ export class StarfallGameEngine {
     runPhase: number;
   }> = [];
 
+  // Scattered Sonic Rings (authentic bouncing ring-loss physics!)
+  private scatteredRings: Array<{
+    mesh: THREE.Mesh;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    life: number;
+    maxLife: number;
+    pickupDelay: number;
+    rotSpeed: number;
+  }> = [];
+  private scatteredRingGeo = new THREE.TorusGeometry(0.56, 0.14, 8, 18);
+  private scatteredRingMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.72,
+    metalness: 0.85,
+    roughness: 0.18,
+  });
+
+  // Classic Sonic Zero-Ring Death Animation State
+  private playerDeathState: {
+    active: boolean;
+    timer: number;
+    reason: string;
+    velY: number;
+    hitStop: number;
+  } | null = null;
+
+  // Roaming Multiplayer World Boss State
+  private worldBossSync: WorldBossSyncPayload | null = null;
+  private worldBossRig: WorldBossRig | null = null;
+  private worldBossAttackState: 'idle' | 'stomp' | 'laser' = 'idle';
+  private worldBossAttackTimer = 0;
+  private worldBossHitFlash = 0;
+  private worldBossLocalHitCooldown = 0;
+  private gpNextBossSpawnAt = 0;
+  private bossShockwaveFired = false;
+  private lastWinnerBannerUntil = 0;
+  private lastWinnerBannerBoss: WorldBossSyncPayload | null = null;
+
   // Dynamic Open-World Events
   private activeWorldEvents: Array<{
     id: string;
@@ -527,6 +585,7 @@ export class StarfallGameEngine {
     progress: number;
     target: number;
     completed: boolean;
+    rewardLabel?: string;
     group: THREE.Group;
     beaconMesh: THREE.Mesh;
     nodes: Array<{
@@ -550,6 +609,7 @@ export class StarfallGameEngine {
   private onCyberRaceLaunch?: () => void;
   private onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
   private onCutsceneFinish?: () => void;
+  private onActivityReward?: (reward: WorldActivityReward, activityId: WorldEventKind, title: string) => void;
 
   // Loop & timing
   private lastTime = 0;
@@ -576,6 +636,7 @@ export class StarfallGameEngine {
       onCyberRaceLaunch?: () => void;
       onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
       onCutsceneFinish?: () => void;
+      onActivityReward?: (reward: WorldActivityReward, activityId: WorldEventKind, title: string) => void;
     }
   ) {
     this.container = container;
@@ -588,6 +649,7 @@ export class StarfallGameEngine {
     this.onCyberRaceLaunch = callbacks.onCyberRaceLaunch;
     this.onCutsceneUpdate = callbacks.onCutsceneUpdate;
     this.onCutsceneFinish = callbacks.onCutsceneFinish;
+    this.onActivityReward = callbacks.onActivityReward;
 
     this.initRendererAndScene();
     this.initMultiplayerClient();
@@ -1545,6 +1607,42 @@ export class StarfallGameEngine {
           }
         }
       },
+      onRingCollected: (ringIndex) => {
+        if (!this.multiplayerActive || this.activeCyberStage) return;
+        const r = this.world.rings[ringIndex];
+        if (!r || r.collected) return;
+        r.collected = true;
+        r.respawnTimer = 45;
+        this.spawnVfxBurst(r.position.x, r.position.y, r.position.z, 5, 0xffd700, 5, 0.75);
+      },
+      onWorldBossState: (boss) => {
+        this.syncWorldBossFromNetwork(boss);
+      },
+      onWorldBossKilled: (data) => {
+        this.handleWorldBossKilledEvent(data.boss, data.winnerId, data.winnerName, data.rewardIndex);
+      },
+      onWorldBossHitRequest: (fromId, fromName, bossId, damage) => {
+        // Used in GamePush transport where the host holds authoritative boss HP & kill lock
+        if (!this.mpClient.isGamePushHost()) return;
+        if (!this.worldBossSync || !this.worldBossSync.alive || this.worldBossSync.id !== bossId) return;
+        const clamped = Math.max(5, Math.min(220, Math.round(damage)));
+        this.worldBossSync.hp = Math.max(0, this.worldBossSync.hp - clamped);
+        this.worldBossSync.lastHitterName = fromName;
+        if (this.worldBossSync.hp <= 0) {
+          this.worldBossSync.alive = false;
+          this.worldBossSync.winnerId = fromId;
+          this.worldBossSync.winnerName = fromName;
+          this.gpNextBossSpawnAt = performance.now() + 50000 + Math.random() * 25000;
+          this.mpClient.broadcastGpBossKilled(
+            { ...this.worldBossSync },
+            fromId,
+            fromName,
+            this.worldBossSync.rewardIndex
+          );
+        } else {
+          this.mpClient.broadcastGpBossState({ ...this.worldBossSync });
+        }
+      },
       onRaceState: (race) => {
         this.cyberRaceState = race;
       },
@@ -1693,13 +1791,17 @@ export class StarfallGameEngine {
     this.mpRoomId = roomId.trim().toUpperCase() || 'OPEN-WORLD-1';
     this.mpChatLog = [];
 
-    // Rebuild combined world (Kronos + Ares City + Trans-Oceanic Hyper-Bridge)
+    // Rebuild combined world (Kronos + Ares City + Trans-Oceanic Hyper-Bridge + Interactive Flanks)
     if (this.currentWorldZone !== 'combined') {
       this.scene.remove(this.world.kronosGroup);
       this.world = buildCombinedMultiplayerWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
       this.currentWorldZone = 'combined';
       this.cachedTitanWorldRef = null;
       this.cachedTitanEnemy = null;
+      // Pre-compile combined world shaders once to eliminate first-frame stutter when turning toward Ares or flanks
+      if (!this.isSoftwareGl) {
+        this.renderer.compile(this.scene, this.camera);
+      }
     }
 
     this.oceanMesh.scale.set(1.55, 1.55, 1);
@@ -2126,7 +2228,15 @@ export class StarfallGameEngine {
 
       rp.rig.root.position.copy(rp.currentPos);
       rp.rig.root.rotation.set(0, rp.currentYaw, 0);
-      rp.rig.setSuperMode(rp.isSuperForm);
+      if (rp.lastSuperMode !== rp.isSuperForm) {
+        rp.lastSuperMode = rp.isSuperForm;
+        rp.rig.setSuperMode(rp.isSuperForm);
+      }
+
+      const camDistSq = rp.currentPos.distanceToSquared(this.camera.position);
+      const isNear = camDistSq < 8100; // < 90m: full 60Hz animation & spring physics
+      const isMid = camDistSq < 36100; // 90m..190m: throttled secondary updates
+      rp.animFrame = (rp.animFrame ?? 0) + 1;
 
       const speedRatio = THREE.MathUtils.clamp(rp.smoothSpeed / 48, 0, 1);
       const isTailsFlight = rp.characterId === 'tails' && rp.abilityActive && rp.abilityKind === 'flight';
@@ -2255,6 +2365,18 @@ export class StarfallGameEngine {
         rp.rig.bodyGroup.rotation.x -= Math.sin((rp.hitFlashTimer / 0.25) * Math.PI) * 0.42;
       }
 
+      if (isNear || (isMid && (rp.animFrame & 1) === 0)) {
+        rp.rig.updatePhysics(
+          isNear ? dt : dt * 2,
+          rp.speed,
+          rp.currentPos.y > 0.2 && isAir ? 6 : 0,
+          0,
+          !isAir,
+          this.elapsed,
+          false
+        );
+      }
+
       if (rp.rig.twinTails) {
         if (rp.characterId === 'tails') {
           const wantY = isTailsFlight ? 0.38 : -0.14;
@@ -2264,7 +2386,7 @@ export class StarfallGameEngine {
           rp.rig.twinTails.position.z = THREE.MathUtils.damp(rp.rig.twinTails.position.z, wantZ, 14, dt);
           rp.rig.twinTails.rotation.x = THREE.MathUtils.damp(rp.rig.twinTails.rotation.x, wantRotX, 14, dt);
           rp.rig.twinTails.rotation.z += dt * (isTailsFlight ? 40 : isAir || rp.isBoosting ? 18 : 2.8);
-        } else {
+        } else if (isMid) {
           rp.rig.twinTails.rotation.y = Math.sin(this.elapsed * 3.6) * 0.24;
         }
       }
@@ -2273,17 +2395,17 @@ export class StarfallGameEngine {
         for (let ji = 0; ji < rp.rig.jetFlames.length; ji++) {
           const jf = rp.rig.jetFlames[ji];
           jf.visible = showJet;
-          if (showJet) {
+          if (showJet && isMid) {
             const flicker = 0.85 + Math.sin(this.elapsed * 52 + ji * 1.4) * 0.26 + speedRatio * 0.55;
             jf.scale.set(0.95, flicker, 0.95);
           }
         }
       }
-      if (rp.rig.runeRings) {
+      if (rp.rig.runeRings && isMid) {
         rp.rig.runeRings[0].rotation.z += dt * (rp.abilityActive ? 4.8 : 2.4);
         if (rp.rig.runeRings[1]) rp.rig.runeRings[1].rotation.x -= dt * (rp.abilityActive ? 4.2 : 1.9);
       }
-      if (rp.rig.sageOrbs) {
+      if (rp.rig.sageOrbs && isMid) {
         for (let oi = 0; oi < rp.rig.sageOrbs.length; oi++) {
           const orb = rp.rig.sageOrbs[oi];
           const ang = this.elapsed * (rp.abilityActive ? 3.2 : 1.8) + (oi / rp.rig.sageOrbs.length) * Math.PI * 2;
@@ -2462,6 +2584,10 @@ export class StarfallGameEngine {
       supernova: 0xfb923c,
       emerald_storm: 0x34d399,
       neon_sakura: 0xf472b6,
+      kronos_cyclone: 0x22d3ee,
+      solar_breeze: 0xfbbf24,
+      ares_plasma: 0xa855f7,
+      absolute_chaos: 0xf97316,
     };
     if (upgrades.activeAura) {
       const mapped = auraColorMap[upgrades.activeAura];
@@ -3779,6 +3905,9 @@ export class StarfallGameEngine {
     this.oceanMesh.visible = stage.meta.showOcean;
     this.ambientParticles.visible = false;
     this.scene.fog = new THREE.FogExp2(stage.meta.fogHex, stage.meta.fogDensity);
+    this.scene.background = new THREE.Color(stage.meta.fogHex);
+    this.skyDome.visible =
+      stageId === 'portal_1_2' || stageId === 'portal_1_6' || stageId === 'portal_1_8';
 
     const z2d = stage.is2DAt(stage.startPos.z);
     this.currentIn2D = z2d.active;
@@ -3828,6 +3957,8 @@ export class StarfallGameEngine {
     this.world.kronosGroup.visible = true;
     this.oceanMesh.visible = true;
     this.ambientParticles.visible = true;
+    this.skyDome.visible = true;
+    this.scene.background = null;
     this.scene.fog = new THREE.FogExp2(0x3b485c, 0.00048 + this.weatherBlend.overcast * 0.0008);
     this.updateWeatherSystem(0.016);
 
@@ -4120,7 +4251,8 @@ export class StarfallGameEngine {
     // 1. Collect Golden Rings (larger magnet radius when Boosting, Super, or upgraded!)
     const baseMagnetRad = this.physics.isSuperForm ? 7.5 : this.physics.isBoosting ? 4.4 : 2.3;
     const magnetRad = baseMagnetRad * this.ringMagnetMult;
-    for (const r of activeRings) {
+    for (let i = 0; i < activeRings.length; i++) {
+      const r = activeRings[i];
       if (r.collected) continue;
       if (r.position.distanceToSquared(pPos) <= magnetRad * magnetRad) {
         r.collected = true;
@@ -4129,6 +4261,9 @@ export class StarfallGameEngine {
         this.score += 25;
         this.physics.boostEnergy = Math.min(this.physics.maxBoostEnergy, this.physics.boostEnergy + 4.5);
         soundEngine.playRing();
+        if (this.multiplayerActive && !cyber) {
+          this.mpClient?.sendRingCollected(i);
+        }
       }
     }
 
@@ -4616,12 +4751,14 @@ export class StarfallGameEngine {
     }
 
     for (const dr of activeDashRings) {
-      if (dr.cooldown <= 0 && dr.position.distanceTo(pPos) < 2.95) {
+      const hitRadius = dr.id.startsWith('dr_') ? 5.8 : 3.4;
+      if (dr.cooldown <= 0 && dr.position.distanceTo(pPos) < hitRadius) {
         dr.cooldown = 0.4;
         this.physics.activeWall = null;
         this.physics.activeRail = null;
         this.physics.grounded = false;
         this.physics.canAirBoost = true;
+        this.physics.springTimer = Math.max(this.physics.springTimer, 0.55);
         this.physics.velocity.copy(dr.direction).multiplyScalar(dr.speed);
         this.physics.facingYaw = Math.atan2(dr.direction.x, dr.direction.z);
         this.spawnShockwave(dr.position, 0xffaa00, 5.2);
@@ -4779,15 +4916,7 @@ export class StarfallGameEngine {
                 if (this.physics.parryTimer > 0) {
                   this.triggerParryCounter(e);
                 } else {
-                  this.physics.invulnTimer = 1.2;
-                  const lost = Math.min(this.rings, 8);
-                  if (lost > 0) {
-                    this.rings -= lost;
-                    this.onToast(`Ударная волна Гиганто! Потеряно ${lost} колец!`);
-                  }
-                  const away = pPos.clone().sub(e.position).setY(0).normalize();
-                  this.physics.velocity.set(away.x * 22, 15, away.z * 22);
-                  this.physics.grounded = false;
+                  this.applyPlayerDamage(e.position, 'Ударная волна Гиганто', 23);
                 }
               }
             }
@@ -4817,16 +4946,7 @@ export class StarfallGameEngine {
                 if (this.physics.parryTimer > 0) {
                   this.triggerParryCounter(e);
                 } else {
-                  this.physics.invulnTimer = 1.3;
-                  soundEngine.playDamage();
-                  this.cameraShake = 0.45;
-                  const lost = Math.min(this.rings, 10);
-                  if (lost > 0) {
-                    this.rings -= lost;
-                    this.onToast(`Лазер Гиганто! Потеряно ${lost} колец!`);
-                  }
-                  this.physics.velocity.set(-bz * 16, 12, bx * 16);
-                  this.physics.grounded = false;
+                  this.applyPlayerDamage(e.position, 'Лазер Колосса', 22);
                 }
               }
             }
@@ -4856,34 +4976,11 @@ export class StarfallGameEngine {
         if (this.physics.parryTimer > 0) {
           this.triggerParryCounter(e);
         } else {
-          this.physics.invulnTimer = 1.4;
-          soundEngine.playDamage();
-          this.cameraShake = 0.5;
-          if (this.rings > 0) {
-            const lost = Math.min(this.rings, 10);
-            this.rings -= lost;
-            this.onToast(`Потеряно ${lost} колец!`);
-          } else {
-            this.hp = Math.max(0, this.hp - 25);
-            if (this.hp <= 0) {
-              this.hp = 100;
-              this.rings = 10;
-              if (cyber) {
-                this.restartCyberStage();
-              } else {
-                this.physics.resetPosition();
-                this.physics.position.y = this.sampleWorldGroundHeight(0, 48) + 0.52;
-                this.onToast(
-                  this.currentWorldZone === 'ares_city'
-                    ? 'Возрождение на Центральной Плазе Ареса'
-                    : 'Возрождение в лагере Кроноса'
-                );
-              }
-            }
-          }
-          const away = pPos.clone().sub(e.position).setY(0).normalize();
-          this.physics.velocity.set(away.x * 20, 13, away.z * 20);
-          this.physics.grounded = false;
+          this.applyPlayerDamage(
+            e.position,
+            e.kind === 'titan' ? 'Титан' : 'Враг',
+            20
+          );
         }
       }
     }
@@ -5636,16 +5733,21 @@ export class StarfallGameEngine {
       }
     }
 
-    // Secondary motion: Quills & Ears subtly trail wind speed & stride
-    const windTrail = speedRatio * 0.24;
-    for (let i = 0; i < this.hero.quills.length; i++) {
-      const q = this.hero.quills[i];
-      const flutter = Math.sin(this.elapsed * (4 + speedRatio * 18) + i * 0.9) * (0.02 + speedRatio * 0.045);
-      q.mesh.rotation.x = THREE.MathUtils.damp(q.mesh.rotation.x, q.baseRotX - windTrail + flutter, 14, dt);
-    }
-    const earFlop = Math.sin(this.elapsed * 3.1) * 0.03 - speedRatio * 0.14;
-    this.hero.leftEar.rotation.x = THREE.MathUtils.damp(this.hero.leftEar.rotation.x, 0.18 + earFlop, 12, dt);
-    this.hero.rightEar.rotation.x = THREE.MathUtils.damp(this.hero.rightEar.rotation.x, 0.18 - earFlop * 0.5, 12, dt);
+    // Secondary motion: live spring-damper physics for quills, dreadlocks, hair, ears & tail
+    let heroYawDelta = p.facingYaw - this.prevHeroYaw;
+    while (heroYawDelta > Math.PI) heroYawDelta -= Math.PI * 2;
+    while (heroYawDelta < -Math.PI) heroYawDelta += Math.PI * 2;
+    this.prevHeroYaw = p.facingYaw;
+    const heroYawRate = dt > 0.0001 ? heroYawDelta / dt : 0;
+    this.hero.updatePhysics(
+      dt,
+      p.speed,
+      p.velocity.y,
+      heroYawRate,
+      p.grounded,
+      this.elapsed,
+      this.hero.spinBall.visible
+    );
 
     if (this.hero.twinTails) {
       if (this.activeCharacterId === 'tails') {
@@ -5890,6 +5992,26 @@ export class StarfallGameEngine {
     this.activeWorldEvents = [];
   }
 
+  public launchWorldActivity(kind: string): void {
+    const activityKind = kind as WorldEventKind;
+    const def = WORLD_ACTIVITY_BY_ID.get(activityKind);
+    if (!def) return;
+    if (this.activeCyberStage) {
+      this.exitCyberStage(false);
+    }
+    const existing = this.activeWorldEvents.find((ev) => ev.kind === activityKind);
+    if (existing) {
+      this.teleportToWorldEvent(existing.id);
+      return;
+    }
+    this.spawnWorldEvent(activityKind, def.region === 'ares');
+    const created = this.activeWorldEvents[this.activeWorldEvents.length - 1];
+    if (created) {
+      this.teleportToWorldEvent(created.id);
+      this.onToast(`${created.title} · Награда: ${def.reward.summary}`);
+    }
+  }
+
   public launchAresEvent(kind: 'ares_capture' | 'drone_surge' | 'ring_blitz'): void {
     if (this.activeCyberStage) {
       this.exitCyberStage(false);
@@ -5914,19 +6036,34 @@ export class StarfallGameEngine {
     if (this.activeCyberStage || this.cutsceneActive || this.previewLobbyMode) return;
 
     const kinds: WorldEventKind[] =
-      zone === 'ares_city' || forceAres
-        ? ['ares_capture', 'drone_surge', 'ring_blitz', 'meteor_shower']
-        : ['meteor_shower', 'ring_blitz', 'drone_surge', 'arena_bounty', 'ares_capture'];
+      zone === 'combined' && !forceAres
+        ? [
+            'west_kronos_trial',
+            'east_kronos_hunt',
+            'sw_kronos_blitz',
+            'se_kronos_siege',
+            'bridge_express',
+            'ares_neon_raid',
+            'ares_core_hack',
+            'ares_boss_rush',
+            'ares_capture',
+            'arena_bounty',
+          ]
+        : zone === 'ares_city' || forceAres
+        ? ['ares_capture', 'ares_neon_raid', 'ares_core_hack', 'ares_boss_rush', 'drone_surge', 'ring_blitz']
+        : ['meteor_shower', 'ring_blitz', 'drone_surge', 'arena_bounty'];
     const existingKinds = new Set(this.activeWorldEvents.map((e) => e.kind));
     const available = kinds.filter((k) => !existingKinds.has(k));
     const pool = available.length > 0 ? available : kinds;
     const kind: WorldEventKind = preferredKind || pool[Math.floor(Math.random() * pool.length)];
 
+    const actDef = WORLD_ACTIVITY_BY_ID.get(kind);
     const useAresCoords =
       forceAres ||
       kind === 'ares_capture' ||
       zone === 'ares_city' ||
-      (zone === 'combined' && kind !== 'arena_bounty' && Math.random() < 0.55);
+      actDef?.region === 'ares' ||
+      (zone === 'combined' && !actDef && kind !== 'arena_bounty' && Math.random() < 0.55);
     const zBase = zone === 'combined' && useAresCoords ? ARES_COMBINED_OFFSET_Z : 0;
 
     let cx = 0;
@@ -5937,6 +6074,7 @@ export class StarfallGameEngine {
     let target = 6;
     let timeLeft = 95;
     let colorHex = 0x38bdf8;
+    let rewardLabel: string | undefined;
 
     const group = new THREE.Group();
     const nodes: Array<{
@@ -5948,7 +6086,133 @@ export class StarfallGameEngine {
       hitCooldown: number;
     }> = [];
 
-    if (kind === 'arena_bounty') {
+    if (actDef) {
+      cx = actDef.x;
+      cz = actDef.region === 'ares' && zone !== 'combined' ? actDef.z - ARES_COMBINED_OFFSET_Z : actDef.z;
+      cy =
+        actDef.region === 'bridge'
+          ? hyperBridgeCurveY(cz) + 3
+          : this.sampleWorldGroundHeight(cx, cz) + 2.5;
+      title = actDef.title;
+      description = actDef.description;
+      target = actDef.target;
+      timeLeft = actDef.timeLeft;
+      colorHex = actDef.colorHex;
+      rewardLabel = actDef.reward.summary;
+
+      if (actDef.mode === 'rings') {
+        const ringGeo = new THREE.TorusGeometry(2.5, 0.28, 8, 24);
+        const ringMat = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: colorHex,
+          emissiveIntensity: 1.65,
+          roughness: 0.2,
+        });
+        for (let i = 0; i < target; i++) {
+          let nx = cx;
+          let nz = cz;
+          let ny = cy + 2.5;
+          let ry = 0;
+          if (actDef.region === 'bridge') {
+            const t = (i + 0.5) / target;
+            nz = THREE.MathUtils.lerp(-920, -1870, t);
+            nx = (i % 2 === 0 ? -3.4 : 3.4);
+            ny = hyperBridgeCurveY(nz) + 3.2;
+            ry = 0;
+          } else {
+            const ang = (i / target) * Math.PI * 2;
+            nx = cx + Math.cos(ang) * actDef.radius * 0.72;
+            nz = cz + Math.sin(ang) * actDef.radius * 0.72;
+            ny = this.sampleWorldGroundHeight(nx, nz) + 3.0 + (i % 2) * 1.6;
+            ry = -ang;
+          }
+          const m = new THREE.Mesh(ringGeo, ringMat);
+          m.position.set(nx, ny, nz);
+          m.rotation.y = ry;
+          group.add(m);
+          nodes.push({ id: `act_ring_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: m, collected: false, hp: 1, hitCooldown: 0 });
+        }
+      } else if (actDef.mode === 'crystals') {
+        const shardGeo = new THREE.OctahedronGeometry(1.35, 0);
+        const shardMat = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: colorHex,
+          emissiveIntensity: 1.6,
+          roughness: 0.18,
+          metalness: 0.55,
+        });
+        for (let i = 0; i < target; i++) {
+          const ang = (i / target) * Math.PI * 2;
+          const rad = 16 + (i % 2) * (actDef.radius * 0.45);
+          const nx = cx + Math.cos(ang) * rad;
+          const nz = cz + Math.sin(ang) * rad;
+          const ny = this.sampleWorldGroundHeight(nx, nz) + 2.2;
+          const m = new THREE.Mesh(shardGeo, shardMat);
+          m.position.set(nx, ny, nz);
+          group.add(m);
+          nodes.push({ id: `act_cry_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: m, collected: false, hp: 1, hitCooldown: 0 });
+        }
+      } else if (actDef.mode === 'drones') {
+        const bodyGeo = new THREE.SphereGeometry(1.35, 12, 10);
+        const ringGeo = new THREE.TorusGeometry(1.8, 0.18, 6, 18);
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          emissive: colorHex,
+          emissiveIntensity: 0.95,
+          metalness: 0.72,
+          roughness: 0.24,
+        });
+        const haloMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
+        for (let i = 0; i < target; i++) {
+          const ang = (i / target) * Math.PI * 2;
+          const nx = cx + Math.cos(ang) * 20;
+          const nz = cz + Math.sin(ang) * 20;
+          const ny = this.sampleWorldGroundHeight(nx, nz) + 2.4;
+          const drone = new THREE.Group();
+          const core = new THREE.Mesh(bodyGeo, bodyMat);
+          const halo = new THREE.Mesh(ringGeo, haloMat);
+          halo.rotation.x = Math.PI / 2;
+          drone.add(core, halo);
+          drone.position.set(nx, ny, nz);
+          group.add(drone);
+          nodes.push({ id: `act_drone_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: drone, collected: false, hp: 35, hitCooldown: 0 });
+        }
+      } else if (actDef.mode === 'capture') {
+        const ringGeo = new THREE.TorusGeometry(8.5, 0.45, 10, 32);
+        const pillarGeo = new THREE.CylinderGeometry(0.45, 0.95, 22, 12, 1, true);
+        const orbGeo = new THREE.OctahedronGeometry(1.75, 0);
+        for (let i = 0; i < target; i++) {
+          const ang = (i / target) * Math.PI * 2;
+          const sx = cx + Math.cos(ang) * (actDef.radius * 0.62);
+          const sz = cz + Math.sin(ang) * (actDef.radius * 0.62);
+          const sy = this.sampleWorldGroundHeight(sx, sz) + 0.35;
+          const zg = new THREE.Group();
+          const padRing = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 }));
+          padRing.rotation.x = Math.PI / 2;
+          const pillar = new THREE.Mesh(
+            pillarGeo,
+            new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.32,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            })
+          );
+          pillar.position.y = 11;
+          const orb = new THREE.Mesh(
+            orbGeo,
+            new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 1.5 })
+          );
+          orb.position.y = 6;
+          zg.add(padRing, pillar, orb);
+          zg.position.set(sx, sy, sz);
+          group.add(zg);
+          nodes.push({ id: `act_cap_${i}`, pos: new THREE.Vector3(sx, sy, sz), mesh: zg, collected: false, hp: 100, hitCooldown: 0 });
+        }
+      }
+    } else if (kind === 'arena_bounty') {
       const az = this.getActiveSkyArenaZ() ?? SKY_ARENA_KRONOS_Z;
       cx = 0;
       cy = SKY_ARENA_Y + 2;
@@ -5996,7 +6260,7 @@ export class StarfallGameEngine {
         const nx = cx + Math.cos(ang) * rad;
         const nz = cz + Math.sin(ang) * rad;
         const ny = this.sampleWorldGroundHeight(nx, nz) + 1.8;
-        const m = new THREE.Mesh(shardGeo, shardMat.clone());
+        const m = new THREE.Mesh(shardGeo, shardMat);
         m.position.set(nx, ny, nz);
         group.add(m);
         nodes.push({ id: `shard_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: m, collected: false, hp: 1, hitCooldown: 0 });
@@ -6029,14 +6293,13 @@ export class StarfallGameEngine {
         const nx = cx + Math.cos(ang) * rad;
         const nz = cz + Math.sin(ang) * rad;
         const ny = this.sampleWorldGroundHeight(nx, nz) + 2.4 + (i % 3) * 1.2;
-        const m = new THREE.Mesh(ringGeo, ringMat.clone());
+        const m = new THREE.Mesh(ringGeo, ringMat);
         m.position.set(nx, ny, nz);
         m.rotation.y = -ang;
         group.add(m);
         nodes.push({ id: `blitz_${i}`, pos: new THREE.Vector3(nx, ny, nz), mesh: m, collected: false, hp: 1, hitCooldown: 0 });
       }
     } else if (kind === 'drone_surge') {
-      // drone_surge
       const spots: Array<[number, number]> = [
         [52, -28],
         [-62, 18],
@@ -6146,6 +6409,7 @@ export class StarfallGameEngine {
       progress: 0,
       target,
       completed: false,
+      rewardLabel,
       group,
       beaconMesh,
       nodes,
@@ -6155,12 +6419,17 @@ export class StarfallGameEngine {
   private updateWorldEvents(dt: number, attackPressed: boolean): void {
     if (this.activeCyberStage || this.cutsceneActive || this.previewLobbyMode) return;
 
-    const maxEvents = this.currentWorldZone === 'combined' ? 3 : 2;
+    const maxEvents = this.currentWorldZone === 'combined' ? 4 : 2;
     this.worldEventSpawnTimer -= dt;
     if (this.activeWorldEvents.length < maxEvents && this.worldEventSpawnTimer <= 0) {
       const hasAresEvent = this.activeWorldEvents.some((ev) => ev.center.z < ARES_COMBINED_OFFSET_Z * 0.5);
+      const hasOuterKronosEvent = this.activeWorldEvents.some(
+        (ev) => ev.center.z >= ARES_COMBINED_OFFSET_Z * 0.5 && Math.hypot(ev.center.x, ev.center.z) > 260
+      );
       if (this.currentWorldZone === 'combined' && !hasAresEvent) {
-        this.spawnWorldEvent('ares_capture', true);
+        this.spawnWorldEvent('ares_neon_raid', true);
+      } else if (this.currentWorldZone === 'combined' && !hasOuterKronosEvent) {
+        this.spawnWorldEvent('west_kronos_trial', false);
       } else {
         this.spawnWorldEvent();
       }
@@ -6175,6 +6444,18 @@ export class StarfallGameEngine {
       const ev = this.activeWorldEvents[ei];
       ev.timeLeft -= dt;
       ev.beaconMesh.rotation.y += dt * 1.4;
+      const actDef = WORLD_ACTIVITY_BY_ID.get(ev.kind);
+      const effectiveMode = actDef
+        ? actDef.mode
+        : ev.kind === 'meteor_shower'
+        ? 'crystals'
+        : ev.kind === 'ring_blitz'
+        ? 'rings'
+        : ev.kind === 'ares_capture'
+        ? 'capture'
+        : ev.kind === 'drone_surge'
+        ? 'drones'
+        : null;
 
       if (ev.kind === 'arena_bounty') {
         const node = ev.nodes[0];
@@ -6184,38 +6465,38 @@ export class StarfallGameEngine {
             ev.progress = 1;
           }
         }
-      } else {
+      } else if (effectiveMode) {
         for (let ni = 0; ni < ev.nodes.length; ni++) {
           const n = ev.nodes[ni];
           if (n.collected) continue;
           if (n.hitCooldown > 0) n.hitCooldown -= dt;
 
-          if (ev.kind === 'meteor_shower') {
+          if (effectiveMode === 'crystals') {
             n.mesh.rotation.y += dt * 2.4;
             n.mesh.position.y = n.pos.y + Math.sin(this.elapsed * 3.2 + ni) * 0.45;
-            if (n.pos.distanceTo(p.position) < 3.4) {
+            if (n.pos.distanceTo(p.position) < 4.0) {
               n.collected = true;
               n.mesh.visible = false;
               ev.progress += 1;
-              this.rings += 4;
-              this.score += 200;
-              soundEngine.playRing();
-              this.spawnShockwave(n.pos, 0xfbbf24, 5.5);
-              this.spawnVfxBurst(n.pos.x, n.pos.y, n.pos.z, 14, 0xfde047, 9, 1.1);
-            }
-          } else if (ev.kind === 'ring_blitz') {
-            n.mesh.rotation.z += dt * 2.2;
-            if (n.pos.distanceTo(p.position) < 3.8) {
-              n.collected = true;
-              n.mesh.visible = false;
-              ev.progress += 1;
-              this.rings += 4;
+              this.rings += 5;
               this.score += 240;
-              p.boostEnergy = Math.min(p.maxBoostEnergy, p.boostEnergy + 22);
               soundEngine.playRing();
-              this.spawnShockwave(n.pos, 0x22e8ff, 6.2);
+              this.spawnShockwave(n.pos, actDef?.colorHex ?? 0xfbbf24, 5.8);
+              this.spawnVfxBurst(n.pos.x, n.pos.y, n.pos.z, 14, actDef?.colorHex ?? 0xfde047, 9, 1.1);
             }
-          } else if (ev.kind === 'ares_capture') {
+          } else if (effectiveMode === 'rings') {
+            n.mesh.rotation.z += dt * 2.2;
+            if (n.pos.distanceTo(p.position) < 4.6) {
+              n.collected = true;
+              n.mesh.visible = false;
+              ev.progress += 1;
+              this.rings += 5;
+              this.score += 260;
+              p.boostEnergy = Math.min(p.maxBoostEnergy, p.boostEnergy + 24);
+              soundEngine.playRing();
+              this.spawnShockwave(n.pos, actDef?.colorHex ?? 0x22e8ff, 6.4);
+            }
+          } else if (effectiveMode === 'capture') {
             const padRing = n.mesh.children[0] as THREE.Mesh | undefined;
             const pillar = n.mesh.children[1] as THREE.Mesh | undefined;
             const orb = n.mesh.children[2] as THREE.Mesh | undefined;
@@ -6225,11 +6506,11 @@ export class StarfallGameEngine {
             }
             let capturers = 0;
             const localDist = Math.hypot(p.position.x - n.pos.x, p.position.z - n.pos.z);
-            if (localDist < 9.4 && Math.abs(p.position.y - n.pos.y) < 12) capturers += 1;
+            if (localDist < 9.8 && Math.abs(p.position.y - n.pos.y) < 12) capturers += 1;
             if (this.multiplayerActive) {
               for (const rp of this.remotePlayers.values()) {
                 const rd = Math.hypot(rp.currentPos.x - n.pos.x, rp.currentPos.z - n.pos.z);
-                if (rd < 9.4 && Math.abs(rp.currentPos.y - n.pos.y) < 12) capturers += 1;
+                if (rd < 9.8 && Math.abs(rp.currentPos.y - n.pos.y) < 12) capturers += 1;
               }
             }
             if (capturers > 0) {
@@ -6252,7 +6533,7 @@ export class StarfallGameEngine {
                 n.collected = true;
                 ev.progress += 1;
                 this.rings += 15;
-                this.score += 400;
+                this.score += 420;
                 p.boostEnergy = Math.min(p.maxBoostEnergy, p.boostEnergy + 35);
                 if (padRing) {
                   (padRing.material as THREE.MeshBasicMaterial).color.setHex(0x10b981);
@@ -6272,37 +6553,38 @@ export class StarfallGameEngine {
                 soundEngine.playCyloopSuccess();
                 this.spawnShockwave(n.pos, 0x10b981, 10.5);
                 this.spawnVfxBurst(n.pos.x, n.pos.y + 4, n.pos.z, 20, 0x34d399, 12, 1.3);
-                this.onToast(`Точка Ареса ${ev.progress}/${ev.target} захвачена! +15 Колец`);
+                this.onToast(`Точка ${ev.progress}/${ev.target} захвачена! +15 Колец`);
               }
             } else {
               n.hp = Math.min(100, n.hp + dt * 6);
               if (padRing) {
-                (padRing.material as THREE.MeshBasicMaterial).color.setHex(0xf472b6);
+                (padRing.material as THREE.MeshBasicMaterial).color.setHex(actDef?.colorHex ?? 0xf472b6);
                 padRing.scale.setScalar(1.0);
               }
               if (orb) orb.scale.setScalar(1.0);
             }
-          } else if (ev.kind === 'drone_surge') {
-            const ang = this.elapsed * 1.1 + ni * 1.57;
-            const px = ev.center.x + Math.cos(ang) * 14;
-            const pz = ev.center.z + Math.sin(ang) * 14;
+          } else if (effectiveMode === 'drones') {
+            const ang = this.elapsed * 1.1 + ni * ((Math.PI * 2) / Math.max(1, ev.nodes.length));
+            const orbitR = actDef ? 20 : 14;
+            const px = ev.center.x + Math.cos(ang) * orbitR;
+            const pz = ev.center.z + Math.sin(ang) * orbitR;
             const py = this.sampleWorldGroundHeight(px, pz) + 2.2 + Math.sin(this.elapsed * 3 + ni) * 0.45;
             n.pos.set(px, py, pz);
             n.mesh.position.copy(n.pos);
             n.mesh.rotation.y += dt * 2.5;
 
-            if (isAttacking && n.hitCooldown <= 0 && n.pos.distanceTo(p.position) < 4.5) {
+            if (isAttacking && n.hitCooldown <= 0 && n.pos.distanceTo(p.position) < 4.9) {
               n.hitCooldown = 0.25;
               n.hp -= 35 * this.attackDamageMult;
               soundEngine.playHomingHit();
-              this.spawnShockwave(n.pos, 0xf97316, 6.0);
-              this.spawnVfxBurst(n.pos.x, n.pos.y, n.pos.z, 18, 0xf97316, 11, 1.25);
+              this.spawnShockwave(n.pos, actDef?.colorHex ?? 0xf97316, 6.0);
+              this.spawnVfxBurst(n.pos.x, n.pos.y, n.pos.z, 18, actDef?.colorHex ?? 0xf97316, 11, 1.25);
               if (n.hp <= 0) {
                 n.collected = true;
                 n.mesh.visible = false;
                 ev.progress += 1;
-                this.rings += 6;
-                this.score += 350;
+                this.rings += 8;
+                this.score += 380;
               }
             }
           }
@@ -6311,15 +6593,20 @@ export class StarfallGameEngine {
 
       if (ev.progress >= ev.target && !ev.completed) {
         ev.completed = true;
-        const ringReward = ev.kind === 'ares_capture' ? 40 : 25;
-        const scoreReward = ev.kind === 'ares_capture' ? 2000 : 1500;
+        const ringReward = actDef ? actDef.reward.rings : ev.kind === 'ares_capture' ? 40 : 25;
+        const scoreReward = actDef ? actDef.reward.score : ev.kind === 'ares_capture' ? 2000 : 1500;
         this.rings += ringReward;
         this.score += scoreReward;
         p.boostEnergy = p.maxBoostEnergy;
         p.boostExhausted = false;
         soundEngine.playCyloopSuccess();
         this.spawnShockwave(p.position, 0xffd700, 14);
-        this.onToast(`СОБЫТИЕ ЗАВЕРШЕНО: ${ev.title}! +${ringReward} Колец и +${scoreReward} очков!`);
+        if (actDef) {
+          this.onActivityReward?.(actDef.reward, actDef.id, actDef.title);
+          this.onToast(`НАГРАДА: ${actDef.title}! +${ringReward} колец · ${actDef.reward.summary}`);
+        } else {
+          this.onToast(`СОБЫТИЕ ЗАВЕРШЕНО: ${ev.title}! +${ringReward} Колец и +${scoreReward} очков!`);
+        }
         this.scene.remove(ev.group);
         this.disposeObject3D(ev.group);
         this.activeWorldEvents.splice(ei, 1);
@@ -6333,6 +6620,460 @@ export class StarfallGameEngine {
         this.activeWorldEvents.splice(ei, 1);
         this.worldEventSpawnTimer = 4.0;
       }
+    }
+  }
+
+  // ================== AUTHENTIC SONIC RING SCATTER & ZERO-RING DEATH ==================
+  private applyPlayerDamage(sourcePos: THREE.Vector3, sourceLabel: string, knockSpeed = 21): void {
+    const p = this.physics;
+    if (this.playerDeathState?.active || p.invulnTimer > 0 || p.isSuperForm) return;
+
+    if (this.rings > 0) {
+      const lostCount = this.rings;
+      const visualBurst = Math.min(32, lostCount);
+      this.rings = 0;
+      p.invulnTimer = 2.15;
+      this.cameraShake = Math.max(this.cameraShake, 0.55);
+      soundEngine.playRingScatter();
+      this.scatterRings(p.position, visualBurst);
+      this.spawnVfxBurst(p.position.x, p.position.y + 1.0, p.position.z, 18, 0xffd700, 12, 1.1);
+      this.onToast(`${sourceLabel}! Потеряны все кольца (${lostCount}) — собери их обратно!`);
+
+      const away = p.position.clone().sub(sourcePos).setY(0);
+      if (away.lengthSq() < 0.001) {
+        away.set(-Math.sin(p.facingYaw), 0, -Math.cos(p.facingYaw));
+      } else {
+        away.normalize();
+      }
+      p.velocity.set(away.x * knockSpeed, 14.5, away.z * knockSpeed);
+      p.grounded = false;
+    } else {
+      this.triggerPlayerDeath(sourceLabel);
+    }
+  }
+
+  private scatterRings(origin: THREE.Vector3, count: number): void {
+    while (this.scatteredRings.length + count > 48 && this.scatteredRings.length > 0) {
+      const old = this.scatteredRings.shift()!;
+      this.scene.remove(old.mesh);
+    }
+    const layers = count > 16 ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      const layer = layers === 2 ? (i < 16 ? 0 : 1) : 0;
+      const ringIdx = layer === 0 ? i : i - 16;
+      const layerTotal = layer === 0 ? Math.min(16, count) : Math.max(1, count - 16);
+      const angle = (ringIdx / layerTotal) * Math.PI * 2 + layer * 0.25;
+      const speedH = layer === 0 ? 10.5 + (i % 3) * 1.6 : 16.5 + (i % 3) * 1.8;
+      const speedV = layer === 0 ? 14.5 + (i % 2) * 2.2 : 18.0 + (i % 2) * 2.5;
+
+      const mesh = new THREE.Mesh(this.scatteredRingGeo, this.scatteredRingMat);
+      mesh.position.set(origin.x, origin.y + 1.35, origin.z);
+      this.scene.add(mesh);
+
+      this.scatteredRings.push({
+        mesh,
+        pos: mesh.position.clone(),
+        vel: new THREE.Vector3(Math.cos(angle) * speedH, speedV, Math.sin(angle) * speedH),
+        life: 7.6,
+        maxLife: 7.6,
+        pickupDelay: 0.65,
+        rotSpeed: 8.5 + (i % 4) * 2.1,
+      });
+    }
+  }
+
+  private updateScatteredRings(dt: number): void {
+    if (this.scatteredRings.length === 0) return;
+    const pPos = this.physics.position;
+    const canPickup = !this.playerDeathState?.active;
+
+    for (let i = this.scatteredRings.length - 1; i >= 0; i--) {
+      const sr = this.scatteredRings[i];
+      sr.life -= dt;
+      if (sr.pickupDelay > 0) sr.pickupDelay -= dt;
+
+      sr.vel.y -= 31.0 * dt;
+      sr.pos.addScaledVector(sr.vel, dt);
+
+      const floorY = this.activeCyberStage
+        ? this.activeCyberStage.floorHeightAt(sr.pos.x, sr.pos.z, sr.pos.y)
+        : this.sampleWorldGroundHeight(sr.pos.x, sr.pos.z, sr.pos.y);
+
+      if (Number.isFinite(floorY) && sr.pos.y < floorY + 0.56) {
+        sr.pos.y = floorY + 0.56;
+        if (Math.abs(sr.vel.y) > 2.2) {
+          sr.vel.y = Math.abs(sr.vel.y) * 0.68;
+          sr.vel.x *= 0.88;
+          sr.vel.z *= 0.88;
+        } else {
+          sr.vel.y = 0;
+          sr.vel.x *= 0.9;
+          sr.vel.z *= 0.9;
+        }
+      }
+
+      sr.mesh.position.copy(sr.pos);
+      sr.mesh.rotation.y += sr.rotSpeed * dt;
+      sr.mesh.rotation.x += sr.rotSpeed * 0.35 * dt;
+
+      if (sr.life < 2.3) {
+        sr.mesh.visible = Math.floor(sr.life * 14) % 2 === 0;
+      } else {
+        sr.mesh.visible = true;
+      }
+
+      if (canPickup && sr.pickupDelay <= 0) {
+        const dx = sr.pos.x - pPos.x;
+        const dy = sr.pos.y - (pPos.y + 0.9);
+        const dz = sr.pos.z - pPos.z;
+        if (dx * dx + dy * dy + dz * dz < 6.8) {
+          this.rings += 1;
+          this.score += 10;
+          soundEngine.playRing();
+          this.spawnVfxBurst(sr.pos.x, sr.pos.y, sr.pos.z, 4, 0xffd700, 4.5, 0.7);
+          this.scene.remove(sr.mesh);
+          this.scatteredRings.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (sr.life <= 0) {
+        this.scene.remove(sr.mesh);
+        this.scatteredRings.splice(i, 1);
+      }
+    }
+  }
+
+  private triggerPlayerDeath(reason: string): void {
+    if (this.playerDeathState?.active) return;
+    this.playerDeathState = {
+      active: true,
+      timer: 2.25,
+      reason,
+      velY: 20.0,
+      hitStop: 0.16,
+    };
+    this.physics.velocity.set(0, 0, 0);
+    this.physics.grounded = false;
+    this.physics.isBoosting = false;
+    this.physics.isSuperForm = false;
+    this.cameraShake = 0.75;
+    soundEngine.playDeath();
+    this.spawnShockwave(this.physics.position, 0xff2244, 12);
+    this.onToast(`ГИБЕЛЬ (0 колец): ${reason}!`);
+  }
+
+  private updatePlayerDeath(dt: number): boolean {
+    if (!this.playerDeathState || !this.playerDeathState.active) return false;
+    const ds = this.playerDeathState;
+    if (ds.hitStop > 0) {
+      ds.hitStop -= dt;
+      return true;
+    }
+    ds.timer -= dt;
+    ds.velY -= 36 * dt;
+    this.physics.position.y += ds.velY * dt;
+    this.hero.root.visible = true;
+    this.hero.root.position.copy(this.physics.position);
+    const tElapsed = 2.25 - ds.timer;
+    this.hero.root.rotation.set(0.18 + tElapsed * 1.4, this.cameraYaw, Math.sin(tElapsed * 12) * 0.2);
+
+    if (ds.timer <= 0) {
+      this.playerDeathState = null;
+      this.hp = 100;
+      this.physics.invulnTimer = 2.4;
+      this.hero.root.rotation.set(0, this.physics.facingYaw, 0);
+      if (this.activeCyberStage) {
+        const cp =
+          this.activeCyberStage.checkpoints[this.cyberCheckpointIdx] ??
+          this.activeCyberStage.startPos;
+        this.physics.resetPosition(cp.x, cp.z, this.activeCyberStage.startYaw);
+        this.onToast('Возрождение на контрольной точке!');
+      } else {
+        this.physics.resetPosition(0, 48, Math.PI);
+        this.physics.position.y = this.sampleWorldGroundHeight(0, 48) + 0.55;
+        this.onToast(
+          this.currentWorldZone === 'ares_city'
+            ? 'Возрождение на Плазе Ареса!'
+            : 'Возрождение у Алтаря Кроноса!'
+        );
+      }
+    }
+    return true;
+  }
+
+  // ================== ROAMING MULTIPLAYER WORLD BOSSES ==================
+  public requestWorldBossSpawn(): void {
+    if (!this.multiplayerActive) {
+      this.onToast('Мировые боссы появляются в режиме мультиплеера!');
+      return;
+    }
+    if (this.mpClient.isGamePushHost()) {
+      this.spawnGpWorldBoss();
+    } else {
+      this.mpClient.requestBossSpawn();
+    }
+  }
+
+  public teleportToWorldBoss(): void {
+    if (!this.worldBossSync || !this.worldBossSync.alive) {
+      this.onToast('Сейчас на карте нет активного мирового босса');
+      return;
+    }
+    const bx = this.worldBossSync.x;
+    const bz = this.worldBossSync.z + 36;
+    const by = this.sampleWorldGroundHeight(bx, bz) + 0.6;
+    this.physics.resetPosition(bx, bz, Math.PI);
+    this.physics.position.set(bx, by, bz);
+    this.cameraYaw = Math.PI;
+    this.onToast(`Телепорт к боссу «${this.worldBossSync.name}»!`);
+  }
+
+  private spawnGpWorldBoss(): void {
+    const arch = WORLD_BOSS_ARCHETYPES[Math.floor(Math.random() * WORLD_BOSS_ARCHETYPES.length)];
+    const spot = WORLD_BOSS_SPAWN_SPOTS[Math.floor(Math.random() * WORLD_BOSS_SPAWN_SPOTS.length)];
+    const rewardIndex = Math.floor(Math.random() * WORLD_BOSS_REWARDS.length);
+    const boss: WorldBossSyncPayload = {
+      id: `wb_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
+      archetypeId: arch.id,
+      name: arch.name,
+      title: arch.title,
+      spotLabel: spot.label,
+      x: spot.x,
+      z: spot.z,
+      hp: arch.maxHp,
+      maxHp: arch.maxHp,
+      alive: true,
+      rewardIndex,
+      rewardSummary: WORLD_BOSS_REWARDS[rewardIndex].summary,
+      lastHitterName: '',
+      winnerId: null,
+      winnerName: null,
+    };
+    this.mpClient.broadcastGpBossState(boss);
+  }
+
+  private syncWorldBossFromNetwork(boss: WorldBossSyncPayload | null): void {
+    if (!boss || !boss.alive) {
+      if (this.worldBossRig) {
+        this.scene.remove(this.worldBossRig.root);
+        this.disposeObject3D(this.worldBossRig.root);
+        this.worldBossRig = null;
+      }
+      this.worldBossSync = boss;
+      return;
+    }
+    const isNewSpawn = !this.worldBossSync || this.worldBossSync.id !== boss.id || !this.worldBossRig;
+    if (isNewSpawn) {
+      if (this.worldBossRig) {
+        this.scene.remove(this.worldBossRig.root);
+        this.disposeObject3D(this.worldBossRig.root);
+      }
+      const arch = getBossArchetype(boss.archetypeId);
+      const rig = buildWorldBossModel(arch);
+      const gy = this.sampleWorldGroundHeight(boss.x, boss.z);
+      rig.root.position.set(boss.x, gy, boss.z);
+      this.scene.add(rig.root);
+      this.worldBossRig = rig;
+      this.worldBossAttackState = 'idle';
+      this.worldBossAttackTimer = 0;
+      this.bossShockwaveFired = false;
+      soundEngine.playThunder();
+      this.onToast(`МИРОВОЙ БОСС «${boss.name}» появился: ${boss.spotLabel}! Кто добьёт первым — заберёт награду!`);
+    } else if (boss.hp < (this.worldBossSync?.hp ?? boss.hp)) {
+      this.worldBossHitFlash = 0.14;
+    }
+    this.worldBossSync = boss;
+  }
+
+  private handleWorldBossKilledEvent(
+    boss: WorldBossSyncPayload,
+    winnerId: string,
+    winnerName: string,
+    rewardIndex: number
+  ): void {
+    if (this.worldBossRig) {
+      const pos = this.worldBossRig.root.position.clone();
+      this.spawnShockwave(pos, 0xfbbf24, 34);
+      this.spawnVfxBurst(pos.x, pos.y + 12, pos.z, 40, 0xfbbf24, 24, 1.8);
+      this.scene.remove(this.worldBossRig.root);
+      this.disposeObject3D(this.worldBossRig.root);
+      this.worldBossRig = null;
+    }
+    soundEngine.playThunder();
+    this.worldBossSync = { ...boss, alive: false, winnerId, winnerName };
+    this.lastWinnerBannerBoss = this.worldBossSync;
+    this.lastWinnerBannerUntil = performance.now() + 7000;
+
+    const reward = WORLD_BOSS_REWARDS[rewardIndex % WORLD_BOSS_REWARDS.length] ?? WORLD_BOSS_REWARDS[0];
+    if (winnerId && winnerId === this.mpSelfId) {
+      this.rings += reward.rings;
+      this.score += reward.score;
+      this.onActivityReward?.(
+        {
+          rings: reward.rings,
+          score: reward.score,
+          hat: reward.hat,
+          hatLabel: reward.hatLabel,
+          backGear: reward.backGear,
+          backGearLabel: reward.backGearLabel,
+          badge: `Убийца ${boss.name}`,
+          summary: reward.summary,
+        },
+        'ares_boss_rush',
+        `Победа: ${boss.name}`
+      );
+      this.onToast(`ТЫ ДОБИЛ «${boss.name}»! Награда твоя: ${reward.summary}`);
+    } else {
+      this.onToast(`«${boss.name}» повержен игроком ${winnerName}! Весь лут забрал он.`);
+    }
+  }
+
+  private updateWorldBoss(dt: number, attackPressed: boolean, abilityBurst: boolean): void {
+    if (!this.multiplayerActive || this.activeCyberStage) return;
+
+    if (this.mpClient.isGamePushHost()) {
+      if (this.gpNextBossSpawnAt === 0) {
+        this.gpNextBossSpawnAt = performance.now() + 14000;
+      }
+      if ((!this.worldBossSync || !this.worldBossSync.alive) && performance.now() >= this.gpNextBossSpawnAt) {
+        this.gpNextBossSpawnAt = performance.now() + 600000;
+        this.spawnGpWorldBoss();
+      }
+    }
+
+    if (this.worldBossLocalHitCooldown > 0) this.worldBossLocalHitCooldown -= dt;
+
+    const boss = this.worldBossSync;
+    const rig = this.worldBossRig;
+    if (!boss || !boss.alive || !rig) return;
+
+    const arch = getBossArchetype(boss.archetypeId);
+    const p = this.physics;
+    const bPos = rig.root.position;
+    const dx = p.position.x - bPos.x;
+    const dz = p.position.z - bPos.z;
+    const distHoriz = Math.hypot(dx, dz);
+
+    const t = this.elapsed;
+    rig.haloMesh.rotation.z += dt * 0.9;
+    rig.coreMesh.rotation.y += dt * 2.2;
+    rig.coreMesh.rotation.x += dt * 1.4;
+    rig.bodyGroup.position.y = Math.sin(t * 2.0) * 0.45;
+    rig.wingsGroup.rotation.x = Math.sin(t * 2.8) * 0.14;
+
+    if (this.worldBossHitFlash > 0) {
+      this.worldBossHitFlash -= dt;
+      rig.hitMats.forEach((m) => m.color.setHex(0xffffff));
+    } else {
+      rig.hitMats.forEach((m, idx) => m.color.setHex(rig.baseColors[idx]));
+    }
+
+    if (distHoriz < 78) {
+      const targetYaw = Math.atan2(dx, dz);
+      let diff = targetYaw - rig.bodyGroup.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rig.bodyGroup.rotation.y += diff * Math.min(1, dt * 1.9);
+
+      this.worldBossAttackTimer += dt;
+      const teleMat = rig.telegraphRing.material as THREE.MeshBasicMaterial;
+
+      if (this.worldBossAttackState === 'idle') {
+        rig.laserMesh.visible = false;
+        teleMat.opacity = 0;
+        rig.leftArm.rotation.x = Math.sin(t * 1.8) * 0.15;
+        rig.rightArm.rotation.x = -Math.sin(t * 1.8) * 0.15;
+        if (this.worldBossAttackTimer >= 2.6) {
+          this.worldBossAttackTimer = 0;
+          this.worldBossAttackState = Math.random() > 0.45 ? 'stomp' : 'laser';
+          this.bossShockwaveFired = false;
+        }
+      } else if (this.worldBossAttackState === 'stomp') {
+        const k = Math.min(1, this.worldBossAttackTimer / 1.5);
+        rig.leftArm.rotation.x = -k * 1.9;
+        rig.rightArm.rotation.x = -k * 1.9;
+        teleMat.opacity = 0.25 + k * 0.45;
+        rig.telegraphRing.scale.setScalar(0.5 + k * 0.55);
+
+        if (k >= 0.78 && !this.bossShockwaveFired) {
+          this.bossShockwaveFired = true;
+          this.spawnShockwave(bPos, arch.emissiveColor, 29);
+          soundEngine.playThunder();
+          this.cameraShake = Math.max(this.cameraShake, 0.5);
+          if (distHoriz < 28 && p.position.y - bPos.y < 3.6) {
+            if (p.parryTimer > 0) {
+              p.parryTimer = 0;
+              p.invulnTimer = 0.7;
+              this.spawnVfxBurst(p.position.x, p.position.y + 1.2, p.position.z, 22, 0xfbbf24, 14, 1.4);
+              this.mpClient.sendBossHit(boss.id, 130);
+              this.onToast(`ПАРИРОВАНИЕ! Критический контрудар по «${boss.name}»!`);
+            } else {
+              this.applyPlayerDamage(bPos, `Ударная волна: ${boss.name}`, 24);
+            }
+          }
+        }
+        if (this.worldBossAttackTimer >= 1.8) {
+          this.worldBossAttackState = 'idle';
+          this.worldBossAttackTimer = 0;
+          teleMat.opacity = 0;
+        }
+      } else if (this.worldBossAttackState === 'laser') {
+        const warmup = 0.75;
+        const active = this.worldBossAttackTimer >= warmup;
+        rig.laserMesh.visible = active;
+        teleMat.opacity = 0;
+        if (active) {
+          const sweep = Math.sin((this.worldBossAttackTimer - warmup) * 1.9) * 0.72;
+          rig.laserMesh.rotation.y = sweep;
+          const totalYaw = rig.bodyGroup.rotation.y + sweep;
+          const bx = Math.sin(totalYaw);
+          const bz = Math.cos(totalYaw);
+          const proj = dx * bx + dz * bz;
+          const perp = Math.abs(dx * bz - dz * bx);
+          if (proj > 4 && proj < 60 && perp < 3.2 && p.position.y < bPos.y + 22) {
+            this.applyPlayerDamage(bPos, `Луч: ${boss.name}`, 22);
+          }
+        }
+        if (this.worldBossAttackTimer >= 2.8) {
+          rig.laserMesh.visible = false;
+          rig.laserMesh.rotation.y = 0;
+          this.worldBossAttackState = 'idle';
+          this.worldBossAttackTimer = 0;
+        }
+      }
+
+      const hitRadius = arch.radius + 5.8;
+      const isAttacking =
+        attackPressed ||
+        abilityBurst ||
+        p.homingTimer > 0 ||
+        p.isBoosting ||
+        p.airBoostTimer > 0 ||
+        p.isSuperForm;
+      if (
+        isAttacking &&
+        this.worldBossLocalHitCooldown <= 0 &&
+        distHoriz < hitRadius &&
+        p.position.y >= bPos.y - 2 &&
+        p.position.y <= bPos.y + arch.height + 5
+      ) {
+        const baseDmg = p.isSuperForm ? 125 : abilityBurst ? 110 : p.homingTimer > 0 ? 85 : p.isBoosting ? 58 : 68;
+        const dmg = Math.round(baseDmg * this.attackDamageMult);
+        this.worldBossLocalHitCooldown = p.isSuperForm ? 0.24 : 0.34;
+        this.worldBossHitFlash = 0.14;
+        soundEngine.playHomingHit();
+        this.cameraShake = Math.max(this.cameraShake, 0.28);
+        this.spawnVfxBurst(p.position.x, p.position.y + 1.4, p.position.z, 16, arch.accentColor, 14, 1.35);
+        this.mpClient.sendBossHit(boss.id, dmg);
+        if (p.homingTimer > 0) {
+          p.velocity.set((-dx / (distHoriz || 1)) * 14, 14, (-dz / (distHoriz || 1)) * 14);
+          p.homingTimer = 0;
+        }
+      }
+    } else {
+      rig.laserMesh.visible = false;
+      (rig.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
     }
   }
 
@@ -6623,6 +7364,17 @@ export class StarfallGameEngine {
         label: 'Гипер-Мост',
         color: '#22e8ff',
       });
+      for (let i = 0; i < WORLD_ACTIVITY_DEFS.length; i++) {
+        const act = WORLD_ACTIVITY_DEFS[i];
+        markers.push({
+          id: `hub_${act.id}`,
+          kind: 'activity',
+          x: act.x,
+          z: act.z,
+          label: act.shortTitle,
+          color: act.color,
+        });
+      }
     }
 
     for (const ev of this.activeWorldEvents) {
@@ -6841,6 +7593,13 @@ export class StarfallGameEngine {
       this.queuedAttack = false;
       this.queuedStomp = false;
 
+      if (this.updatePlayerDeath(dt)) {
+        this.updateScatteredRings(dt);
+        this.updateWorldBoss(dt, false, false);
+        this.updateCamera(dt);
+        return;
+      }
+
       const activeVerts = this.activeCyberStage ? this.activeCyberStage.verticalSurfaces : this.world.verticalSurfaces;
       const activeSolids = this.activeCyberStage ? this.activeCyberStage.solidColliders : this.world.solidColliders;
       const activeRails = this.activeCyberStage ? this.activeCyberStage.grindRails : this.world.grindRails;
@@ -6874,9 +7633,17 @@ export class StarfallGameEngine {
 
       const inter = this.updateInteractionsAndWorld(dt);
       interactPrompt = inter.interactPrompt;
+      this.updateScatteredRings(dt);
       this.updateWorldEvents(dt, attackThisFrame);
+      this.updateWorldBoss(dt, attackThisFrame, abilityTriggered);
       this.updateSkyBrawl(dt, attackThisFrame, abilityTriggered);
       this.updateHeroVisualsAndTrails(dt);
+      // Classic Sonic invulnerability flicker after ring scatter or respawn
+      if (p.invulnTimer > 0 && !this.playerDeathState?.active) {
+        this.hero.root.visible = Math.floor(p.invulnTimer * 18) % 2 === 0;
+      } else {
+        this.hero.root.visible = true;
+      }
       this.updateCamera(dt);
 
       if (this.multiplayerActive) {
@@ -6929,6 +7696,18 @@ export class StarfallGameEngine {
       this.hero.bodyGroup.position.y =
         (this.activeCharacterId === 'tails' ? 0.92 : 1.03) + breath * 0.018;
       this.hero.headGroup.rotation.y = Math.sin(this.elapsed * 0.9) * 0.14;
+      // Relaxed confident hero preview stance showing seamless arms, elbows & plush gloves
+      this.hero.leftArm.rotation.set(0.08 + breath * 0.02, 0, -0.22);
+      this.hero.rightArm.rotation.set(0.08 - breath * 0.02, 0, 0.22);
+      this.hero.leftForearm.rotation.set(-0.34, 0, 0);
+      this.hero.rightForearm.rotation.set(-0.34, 0, 0);
+      this.hero.leftLeg.rotation.set(-0.04, 0, -0.06);
+      this.hero.rightLeg.rotation.set(0.04, 0, 0.06);
+      this.hero.leftShin.rotation.set(0.06, 0, 0);
+      this.hero.rightShin.rotation.set(0.06, 0, 0);
+      const previewTurnRate = dt > 0.0001 ? (this.previewYaw - this.prevPreviewYaw) / dt : 0;
+      this.prevPreviewYaw = this.previewYaw;
+      this.hero.updatePhysics(dt, 0, breath * 0.4, previewTurnRate * 1.4, true, this.elapsed, false);
       if (this.hero.twinTails) {
         if (this.activeCharacterId === 'tails') {
           this.hero.twinTails.rotation.z += dt * 4.5;
@@ -7245,7 +8024,44 @@ export class StarfallGameEngine {
         progress: ev.progress,
         target: ev.target,
         completed: ev.completed,
+        rewardLabel: ev.rewardLabel,
       })),
+      worldBoss: (() => {
+        const b =
+          this.worldBossSync && this.worldBossSync.alive
+            ? this.worldBossSync
+            : performance.now() < this.lastWinnerBannerUntil
+            ? this.lastWinnerBannerBoss
+            : null;
+        if (!b) return null;
+        const gy = this.sampleWorldGroundHeight(b.x, b.z);
+        return {
+          id: b.id,
+          archetypeId: b.archetypeId,
+          name: b.name,
+          title: b.title,
+          spotLabel: b.spotLabel,
+          x: b.x,
+          y: gy,
+          z: b.z,
+          hp: Math.round(b.hp),
+          maxHp: b.maxHp,
+          alive: b.alive,
+          rewardSummary: b.rewardSummary,
+          lastHitterName: b.lastHitterName,
+          winnerId: b.winnerId,
+          winnerName: b.winnerName,
+          distance: Math.round(Math.hypot(p.position.x - b.x, p.position.z - b.z)),
+          attackState: this.worldBossAttackState,
+        };
+      })(),
+      playerDeath: this.playerDeathState?.active
+        ? {
+            active: true,
+            reason: this.playerDeathState.reason,
+            countdown: Math.max(0, this.playerDeathState.timer),
+          }
+        : null,
       skyBrawl: {
         active: this.isPointInSkyArena(p.position),
         mode: this.skyBrawlBots.length > 0 ? 'bot' : this.skyBrawlMode,

@@ -83,6 +83,8 @@ const INITIAL_HUD: HudSnapshot = {
   maxWaterBreath: 10,
   minimapMarkers: [],
   worldEvents: [],
+  worldBoss: null,
+  playerDeath: null,
   skyBrawl: {
     active: false,
     mode: 'pvp',
@@ -251,11 +253,19 @@ export default function App() {
     ...DEFAULT_RING_UPGRADES,
     ...(initialSave.current?.upgrades || {}),
     unlockedAuras: initialSave.current?.upgrades?.unlockedAuras || [],
+    unlockedHats: initialSave.current?.upgrades?.unlockedHats || [],
+    unlockedGear: initialSave.current?.upgrades?.unlockedGear || [],
+    completedActivities: initialSave.current?.upgrades?.completedActivities || [],
+    badges: initialSave.current?.upgrades?.badges || [],
   }));
   const upgradesRef = useRef<RingShopUpgrades>({
     ...DEFAULT_RING_UPGRADES,
     ...(initialSave.current?.upgrades || {}),
     unlockedAuras: initialSave.current?.upgrades?.unlockedAuras || [],
+    unlockedHats: initialSave.current?.upgrades?.unlockedHats || [],
+    unlockedGear: initialSave.current?.upgrades?.unlockedGear || [],
+    completedActivities: initialSave.current?.upgrades?.completedActivities || [],
+    badges: initialSave.current?.upgrades?.badges || [],
   });
   const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
@@ -378,6 +388,12 @@ export default function App() {
         damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
         unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
         activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
+        unlockedHats: Array.from(new Set([...(localUp.unlockedHats || []), ...(cloudUp.unlockedHats || [])])),
+        unlockedGear: Array.from(new Set([...(localUp.unlockedGear || []), ...(cloudUp.unlockedGear || [])])),
+        completedActivities: Array.from(
+          new Set([...(localUp.completedActivities || []), ...(cloudUp.completedActivities || [])])
+        ),
+        badges: Array.from(new Set([...(localUp.badges || []), ...(cloudUp.badges || [])])),
       };
       upgradesRef.current = mergedUpgrades;
       setUpgrades(mergedUpgrades);
@@ -494,6 +510,35 @@ export default function App() {
           } else {
             showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
           }
+        },
+        onActivityReward: (reward, activityId) => {
+          const cur = upgradesRef.current;
+          const nextAuras = reward.auraId
+            ? Array.from(new Set([...(cur.unlockedAuras || []), reward.auraId]))
+            : cur.unlockedAuras || [];
+          const nextHats = reward.hat
+            ? Array.from(new Set([...(cur.unlockedHats || []), reward.hat]))
+            : cur.unlockedHats || [];
+          const nextGear = reward.backGear
+            ? Array.from(new Set([...(cur.unlockedGear || []), reward.backGear]))
+            : cur.unlockedGear || [];
+          const nextCompleted = Array.from(new Set([...(cur.completedActivities || []), activityId]));
+          const nextBadges = reward.badge
+            ? Array.from(new Set([...(cur.badges || []), reward.badge]))
+            : cur.badges || [];
+          const next: RingShopUpgrades = {
+            ...cur,
+            unlockedAuras: nextAuras,
+            activeAura: reward.auraId ?? cur.activeAura,
+            unlockedHats: nextHats,
+            unlockedGear: nextGear,
+            completedActivities: nextCompleted,
+            badges: nextBadges,
+          };
+          upgradesRef.current = next;
+          setUpgrades(next);
+          engine?.applyShopUpgrades(next);
+          persistProgress(true);
         },
       });
       engineRef.current = engine;
@@ -987,6 +1032,8 @@ export default function App() {
           roomId={mpRoomId}
           inSession={mpLobbyInSession}
           isYandexGames={yandexProfile.available}
+          unlockedHats={upgrades.unlockedHats}
+          unlockedGear={upgrades.unlockedGear}
           onChangeCharacter={handleChangeMpCharacter}
           onChangeRoomId={setMpRoomId}
           onRotatePreview={(dx) => engineRef.current?.rotatePreviewCamera(dx)}
@@ -1057,6 +1104,9 @@ export default function App() {
           onTeleportWorldEvent={(eventId) => engineRef.current?.teleportToWorldEvent(eventId)}
           onOpenShop={() => setShopOpen(true)}
           onLaunchAresEvent={(kind) => engineRef.current?.launchAresEvent(kind)}
+          onLaunchActivity={(kind) => engineRef.current?.launchWorldActivity(kind)}
+          onTeleportToWorldBoss={() => engineRef.current?.teleportToWorldBoss()}
+          completedActivities={upgrades.completedActivities || []}
         />
       )}
 
@@ -1078,6 +1128,7 @@ export default function App() {
         biomeName={hud.biomeName}
         markers={hud.minimapMarkers}
         isCombinedWorld={hud.multiplayer.active}
+        worldBoss={hud.worldBoss}
         onTeleportZone={(zone) => {
           engineRef.current?.teleportToCombinedZone(zone);
           setWorldMapOpen(false);

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Crosshair, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { MinimapMarker } from '../game/types';
+import { MinimapMarker, WorldBossSnapshot } from '../game/types';
 import {
   ARES_COMBINED_OFFSET_Z,
   HYPER_BRIDGE_END_Z,
   HYPER_BRIDGE_START_Z,
+  MULTIPLAYER_FLANK_PLATFORMS,
   SKY_ARENA_COMBINED_Z,
   SKY_ARENA_KRONOS_Z,
 } from '../game/world';
@@ -18,6 +19,7 @@ interface WorldMapModalProps {
   biomeName: string;
   markers: MinimapMarker[];
   isCombinedWorld: boolean;
+  worldBoss?: WorldBossSnapshot | null;
   onTeleportZone?: (zone: 'kronos' | 'bridge' | 'ares_city') => void;
   onTeleportArena?: (withBots?: boolean) => void;
   onTeleportCoords?: (x: number, z: number) => void;
@@ -31,6 +33,7 @@ export function WorldMapModal({
   biomeName,
   markers,
   isCombinedWorld,
+  worldBoss = null,
   onTeleportZone,
   onTeleportArena,
   onTeleportCoords,
@@ -212,6 +215,20 @@ export function WorldMapModal({
             accent: '#bae6fd',
           },
           {
+            x: -215,
+            z: -1395 - 58,
+            title: 'Аэро-Колизей',
+            subtitle: 'Западный фланг',
+            accent: '#6ee7b7',
+          },
+          {
+            x: 225,
+            z: -1395 - 58,
+            title: 'Гипер-Петля',
+            subtitle: 'Восточный фланг',
+            accent: '#f9a8d4',
+          },
+          {
             x: 0,
             z: ARES_COMBINED_OFFSET_Z + 20,
             title: 'Город Арес',
@@ -316,6 +333,67 @@ export function WorldMapModal({
             viewBox={`0 0 ${containerSize.w} ${containerSize.h}`}
             className="pointer-events-none absolute inset-0 block"
           >
+            {/* Flank Floating Islands, Coastal Docks & Launch Arc Routes (combined multiplayer world) */}
+            {isCombinedWorld && (() => {
+              const linkPairs: Array<[number, number, number, number, string]> = [
+                [-112, -872, -118, -1180, '#34d399'],
+                [112, -872, 115, -1180, '#f472b6'],
+                [-112, -1918, -118, -1610, '#34d399'],
+                [112, -1918, 115, -1610, '#f472b6'],
+                [-118, -1180, -215, -1395, '#34d399'],
+                [-215, -1395, -118, -1610, '#34d399'],
+                [115, -1180, 225, -1395, '#f472b6'],
+                [225, -1395, 115, -1610, '#f472b6'],
+                [-215, -1395, 0, arenaZ, '#38bdf8'],
+                [225, -1395, 0, arenaZ, '#38bdf8'],
+                [0, -1090, -118, -1180, '#34d399'],
+                [0, -1090, 115, -1180, '#f472b6'],
+                [0, -1700, -118, -1610, '#34d399'],
+                [0, -1700, 115, -1610, '#f472b6'],
+              ];
+              return (
+                <g opacity="0.92">
+                  {linkPairs.map(([x1, z1, x2, z2, col], idx) => {
+                    const a = worldToScreen(x1, z1);
+                    const b = worldToScreen(x2, z2);
+                    return (
+                      <line
+                        key={`flank_arc_${idx}`}
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        stroke={col}
+                        strokeWidth={zoom >= 1 ? 2.2 : 1.4}
+                        strokeDasharray="5 5"
+                        opacity="0.72"
+                      />
+                    );
+                  })}
+                  {MULTIPLAYER_FLANK_PLATFORMS.map((p) => {
+                    const pt = worldToScreen(p.x, p.z);
+                    const r = Math.max(p.theme === 'dock' ? 4.2 : 6.5, p.radius / metersPerPx);
+                    const fill =
+                      p.theme === 'aero'
+                        ? 'rgba(16,185,129,0.34)'
+                        : p.theme === 'cyber'
+                        ? 'rgba(244,63,94,0.34)'
+                        : 'rgba(56,189,248,0.38)';
+                    const stroke =
+                      p.theme === 'aero' ? '#6ee7b7' : p.theme === 'cyber' ? '#f9a8d4' : '#7dd3fc';
+                    return (
+                      <g key={`plat_${p.id}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                        <circle r={r} fill={fill} stroke={stroke} strokeWidth={zoom >= 1.1 ? 2 : 1.3} />
+                        {p.theme === 'dock' && (
+                          <circle r={Math.max(1.8, r * 0.35)} fill="#fde047" />
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
+
             {/* Region Title Labels */}
             {regionLabels.map((lbl) => {
               const pt = worldToScreen(lbl.x, lbl.z);
@@ -349,18 +427,72 @@ export function WorldMapModal({
               );
             })}
 
+            {/* Roaming Multiplayer World Boss Marker */}
+            {worldBoss && worldBoss.alive && (() => {
+              const bPt = worldToScreen(worldBoss.x, worldBoss.z);
+              const hpPct = Math.round((worldBoss.hp / Math.max(1, worldBoss.maxHp)) * 100);
+              return (
+                <g transform={`translate(${bPt.x}, ${bPt.y})`}>
+                  <circle r={18} fill="rgba(244,63,94,0.28)" stroke="#fb7185" strokeWidth="2.4" />
+                  <polygon points="0,-10 9,0 0,10 -9,0" fill="#f43f5e" stroke="#fef08a" strokeWidth="1.8" />
+                  <text
+                    x={16}
+                    y={-2}
+                    fill="#fecdd3"
+                    fontSize={12}
+                    fontWeight="800"
+                    paintOrder="stroke"
+                    stroke="rgba(15,23,42,0.9)"
+                    strokeWidth="3.2"
+                  >
+                    {worldBoss.name} ({hpPct}%)
+                  </text>
+                  <text
+                    x={16}
+                    y={12}
+                    fill="#fde68a"
+                    fontSize={9.5}
+                    fontWeight="600"
+                    paintOrder="stroke"
+                    stroke="rgba(15,23,42,0.9)"
+                    strokeWidth="2.6"
+                  >
+                    Мировой босс · {worldBoss.spotLabel}
+                  </text>
+                </g>
+              );
+            })()}
+
             {/* Entity Markers */}
             {markers.map((mk) => {
               const pt = worldToScreen(mk.x, mk.z);
               if (pt.x < -40 || pt.x > containerSize.w + 40 || pt.y < -40 || pt.y > containerSize.h + 40) {
                 return null;
               }
+              const showLabel =
+                zoom >= 0.95 ||
+                mk.kind === 'activity' ||
+                mk.kind === 'event' ||
+                mk.kind === 'arena' ||
+                mk.kind === 'bridge' ||
+                mk.kind === 'titan' ||
+                mk.kind === 'player';
               return (
                 <g key={mk.id} transform={`translate(${pt.x}, ${pt.y})`}>
                   {mk.kind === 'arena' ? (
                     <>
                       <circle r={9} fill="rgba(244,63,94,0.28)" stroke="#fda4af" strokeWidth="2" />
                       <circle r={3} fill="#fff1f2" />
+                    </>
+                  ) : mk.kind === 'activity' ? (
+                    <>
+                      <circle r={11} fill={`${mk.color}33`} stroke={mk.color} strokeWidth="1.8" />
+                      <polygon
+                        points="0,-5.2 5.2,0 0,5.2 -5.2,0"
+                        fill={mk.color}
+                        stroke="#0f172a"
+                        strokeWidth="1.1"
+                      />
                     </>
                   ) : mk.kind === 'emerald' || mk.kind === 'titan' ? (
                     <polygon
@@ -379,16 +511,18 @@ export function WorldMapModal({
                   ) : (
                     <circle r={4.5} fill={mk.color} stroke="#0f172a" strokeWidth="1.1" />
                   )}
-                  <text
-                    x={9}
-                    y={3.5}
-                    fill="#ffffff"
-                    fontSize="10.5"
-                    fontWeight="600"
-                    style={{ textShadow: '0 1px 3px rgba(0,0,0,0.95)' }}
-                  >
-                    {mk.label}
-                  </text>
+                  {showLabel && (
+                    <text
+                      x={mk.kind === 'activity' ? 13 : 9}
+                      y={3.5}
+                      fill={mk.kind === 'activity' ? '#fef9c3' : '#ffffff'}
+                      fontSize={mk.kind === 'activity' ? '11' : '10.5'}
+                      fontWeight={mk.kind === 'activity' ? '700' : '600'}
+                      style={{ textShadow: '0 1px 4px rgba(0,0,0,0.98)' }}
+                    >
+                      {mk.label}
+                    </text>
+                  )}
                 </g>
               );
             })}

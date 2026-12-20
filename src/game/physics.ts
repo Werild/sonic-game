@@ -127,7 +127,7 @@ export class CharacterPhysics {
   // Calibrated Sonic Frontiers Grounded Physics Constants
   public readonly BASE_RUN_SPEED = 26;
   public readonly BOOST_RUN_SPEED = 48;
-  public readonly SUPER_BOOST_SPEED = 60;
+  public readonly SUPER_BOOST_SPEED = 52;
   public readonly GRAVITY = 50;
   public readonly JUMP_IMPULSE = 18.5;
   public readonly WALL_ATTACH_MIN_SPEED = 16.5;
@@ -253,13 +253,17 @@ export class CharacterPhysics {
     }
 
     // Passive boost recharge (respects upgraded max energy)
-    const passiveRegen = this.isSuperForm ? 26 : this.grounded ? 8 : 3;
+    const passiveRegen = this.isSuperForm ? 34 : this.grounded ? 8 : 3;
     if (!this.isBoosting && this.airBoostTimer <= 0) {
       // Do not recharge silently while user is stubbornly holding Shift on empty tank
       const rechargeScale = this.boostExhausted && input.boostHeld ? 0.45 : 1.0;
       this.boostEnergy = Math.min(this.maxBoostEnergy, this.boostEnergy + passiveRegen * rechargeScale * safeDt);
     }
-    if (this.boostExhausted && ((!input.boostHeld && !input.boostPressed && this.boostEnergy >= 8) || this.boostEnergy >= 25)) {
+    if (
+      this.boostExhausted &&
+      ((!input.boostHeld && !input.boostPressed && this.boostEnergy >= 8) ||
+        this.boostEnergy >= (this.isSuperForm ? 10 : 25))
+    ) {
       this.boostExhausted = false;
     }
 
@@ -378,19 +382,36 @@ export class CharacterPhysics {
       } else {
         this.isBoosting = false;
       }
+    } else if (this.isSuperForm) {
+      // Super Sonic can hold Shift to boost continuously while flying in mid-air!
+      if (wantBoost && (hasMoveInput || this.speed > 2 || input.boostPressed)) {
+        if (!this.isBoosting) {
+          soundEngine.playBoost(true);
+          onBoostTrigger(true);
+        }
+        this.isBoosting = true;
+        this.boostEnergy = Math.max(0, this.boostEnergy - 3.0 * safeDt);
+        if (this.boostEnergy <= 0.5) {
+          this.boostEnergy = 0;
+          this.isBoosting = false;
+          this.boostExhausted = true;
+        }
+      } else if (this.airBoostTimer <= 0) {
+        this.isBoosting = false;
+      }
     } else {
       if (input.boostPressed && this.canAirBoost && this.airBoostCooldown <= 0 && this.boostEnergy >= 12) {
         this.canAirBoost = false;
         this.airBoostCooldown = 0.25;
         this.airBoostTimer = 0.28;
-        this.boostEnergy = Math.max(0, this.boostEnergy - (this.isSuperForm ? 6 : 16));
+        this.boostEnergy = Math.max(0, this.boostEnergy - 16);
 
         if (hasMoveInput) {
           this.facingYaw = Math.atan2(_wishDir.x, _wishDir.z);
         }
         const boostDirX = Math.sin(this.facingYaw);
         const boostDirZ = Math.cos(this.facingYaw);
-        const airSpeed = this.isSuperForm ? 46 : 38;
+        const airSpeed = 38;
         this.velocity.x = boostDirX * airSpeed;
         this.velocity.z = boostDirZ * airSpeed;
         this.velocity.y = Math.max(this.velocity.y * 0.15, 2.2);
@@ -412,8 +433,8 @@ export class CharacterPhysics {
 
       const rawMax = this.isSuperForm
         ? this.isBoosting
-          ? this.SUPER_BOOST_SPEED * this.boostSpeedMult
-          : 36
+          ? Math.min(56, this.SUPER_BOOST_SPEED * (1 + (this.boostSpeedMult - 1) * 0.45))
+          : 34
         : this.isBoosting
         ? this.BOOST_RUN_SPEED * this.boostSpeedMult
         : this.BASE_RUN_SPEED;
@@ -423,7 +444,15 @@ export class CharacterPhysics {
 
       if (hasMoveInput) {
         // Progressive acceleration curve: crisp launch, smooth build-up to top speed; crisp drop when boost ends
-        const accel = this.isBoosting ? 48 * this.boostSpeedMult : currSpeed < 10 ? 28 : 16;
+        const accel = this.isSuperForm
+          ? this.isBoosting
+            ? 38
+            : 24
+          : this.isBoosting
+          ? 48 * this.boostSpeedMult
+          : currSpeed < 10
+          ? 28
+          : 16;
         const decelDamp = !this.isBoosting && currSpeed > targetMax + 1.5 ? 9.5 : 4.5;
         const nextSpeed =
           currSpeed < targetMax
@@ -434,7 +463,10 @@ export class CharacterPhysics {
           _horizVel.copy(_wishDir).multiplyScalar(Math.min(accel * safeDt + 2.5, targetMax));
         } else {
           const speedRatio = THREE.MathUtils.clamp(currSpeed / this.BOOST_RUN_SPEED, 0, 1);
-          const turnRate = THREE.MathUtils.lerp(13.0, 5.2, speedRatio);
+          // Super Sonic keeps a high responsive turn rate at top speed so turning never feels sluggish or twitchy
+          const turnRate = this.isSuperForm
+            ? THREE.MathUtils.lerp(13.0, 9.2, speedRatio)
+            : THREE.MathUtils.lerp(13.0, 5.2, speedRatio);
           _vA.copy(_horizVel).normalize();
           const dot = _vA.dot(_wishDir);
 
@@ -487,11 +519,11 @@ export class CharacterPhysics {
         this.dropDashCharged = false;
         this.velocity.x *= 0.2;
         this.velocity.z *= 0.2;
-        this.velocity.y = this.isSuperForm ? -62 : this.characterId === 'knuckles' ? -56 : -48;
+        this.velocity.y = this.isSuperForm ? -48 : this.characterId === 'knuckles' ? -56 : -48;
       } else if (this.isSuperForm && input.jumpHeld) {
-        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 24, 10, safeDt);
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 14.5, 7.5, safeDt);
       } else if (this.isSuperForm) {
-        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -2.0, 5, safeDt);
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -1.2, 5.5, safeDt);
       } else if (!this.inWater && !this.abilityFatigued) {
         if (
           this.characterId === 'tails' &&
@@ -602,17 +634,34 @@ export class CharacterPhysics {
         const airMax = this.isSuperForm
           ? this.isBoosting
             ? this.SUPER_BOOST_SPEED
-            : 38
+            : 34
           : usingAirAbility && this.characterId === 'tails'
           ? 24
           : Math.max(airSpd, 24);
-        const airAccel = this.isSuperForm ? (this.isBoosting ? 52 : 36) : usingAirAbility ? 34 : 28;
-        _horizVel.addScaledVector(_wishDir, airAccel * safeDt);
-        if (_horizVel.length() > airMax) {
-          _horizVel.setLength(airMax);
+        if (this.isSuperForm) {
+          // Smooth, locked-in directional air steering for Super Sonic (no wild sideways overshoot!)
+          const targetSpd = this.isBoosting ? airMax : airMax * (0.4 + 0.6 * inputMag);
+          const nextSpd = THREE.MathUtils.damp(airSpd, targetSpd, this.isBoosting ? 5.5 : 4.8, safeDt);
+          if (airSpd > 1.2) {
+            _vA.copy(_horizVel).normalize();
+            _vA.lerp(_wishDir, 1 - Math.exp(-8.5 * safeDt)).normalize();
+            _horizVel.copy(_vA).multiplyScalar(nextSpd);
+          } else {
+            _horizVel.copy(_wishDir).multiplyScalar(Math.min(targetSpd, 28 * safeDt + 2.5));
+          }
+        } else {
+          const airAccel = usingAirAbility ? 34 : 28;
+          _horizVel.addScaledVector(_wishDir, airAccel * safeDt);
+          if (_horizVel.length() > airMax) {
+            _horizVel.setLength(airMax);
+          }
         }
         this.velocity.x = _horizVel.x;
         this.velocity.z = _horizVel.z;
+      } else if (this.isSuperForm && !hasMoveInput && this.airBoostTimer <= 0 && this.springTimer <= 0) {
+        // Gentle air-brake when player releases directional keys in Super Form so hovering stays precise
+        this.velocity.x = THREE.MathUtils.damp(this.velocity.x, 0, 4.2, safeDt);
+        this.velocity.z = THREE.MathUtils.damp(this.velocity.z, 0, 4.2, safeDt);
       }
       this.bankAngle = THREE.MathUtils.damp(this.bankAngle, 0, 8, safeDt);
     }
@@ -904,17 +953,30 @@ export class CharacterPhysics {
       for (let i = 0; i < colliders.length; i++) {
         const c = colliders[i];
 
+        // Broad-phase fast-skip: ignore colliders far from player horizontally or vertically
+        const boundR =
+          c.kind === 'cylinder'
+            ? (c.radius ?? 0) + 1.5
+            : Math.max(c.halfX ?? 0, c.halfZ ?? 0) * 1.45 + 1.5;
+        const dxRaw = this.position.x - c.x;
+        if (dxRaw > boundR || dxRaw < -boundR) continue;
+        const dzRaw = this.position.z - c.z;
+        if (dzRaw > boundR || dzRaw < -boundR) continue;
+        if (this.position.y > c.maxY + 1.8 && !c.walkableTop) continue;
+        if (this.position.y + playerHeight < c.minY - 0.5) continue;
+
         if (c.kind === 'cylinder' && c.radius !== undefined) {
-          const dx = this.position.x - c.x;
-          const dz = this.position.z - c.z;
+          const dx = dxRaw;
+          const dz = dzRaw;
           const distSq = dx * dx + dz * dz;
           const minDist = c.radius + playerRadius;
 
-          if (c.walkableTop && distSq <= c.radius * c.radius + 0.35 && this.position.y >= c.maxY - 0.7) {
+          const steppingOntoTop = c.walkableTop && this.position.y >= c.maxY - 1.1;
+          if (steppingOntoTop && distSq <= c.radius * c.radius + 0.55) {
             bestTop = bestTop === null ? c.maxY : Math.max(bestTop, c.maxY);
           }
 
-          if (this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
+          if (!steppingOntoTop && this.position.y + 0.3 < c.maxY && this.position.y + playerHeight > c.minY) {
             if (distSq < minDist * minDist && distSq > 0.00001) {
               const dist = Math.sqrt(distSq);
               const nx = dx / dist;
@@ -932,10 +994,10 @@ export class CharacterPhysics {
         } else if (c.kind === 'box' && c.halfX !== undefined && c.halfZ !== undefined) {
           // Correct Three.js Y-rotation inverse transform: world->local uses +rot with (dx*cos - dz*sin, dx*sin + dz*cos)
           const rot = c.rotY || 0;
-          const cos = Math.cos(rot);
-          const sin = Math.sin(rot);
-          const dx = this.position.x - c.x;
-          const dz = this.position.z - c.z;
+          const cos = rot === 0 ? 1 : Math.cos(rot);
+          const sin = rot === 0 ? 0 : Math.sin(rot);
+          const dx = dxRaw;
+          const dz = dzRaw;
           const lx = dx * cos - dz * sin;
           const lz = dx * sin + dz * cos;
 

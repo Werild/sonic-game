@@ -8,6 +8,10 @@ export const DEFAULT_RING_UPGRADES: RingShopUpgrades = {
   damageLevel: 0,
   unlockedAuras: [],
   activeAura: null,
+  unlockedHats: [],
+  unlockedGear: [],
+  completedActivities: [],
+  badges: [],
 };
 
 export interface UpgradeDef {
@@ -60,6 +64,7 @@ export interface AuraDef {
   color: string;
   cost: number;
   desc: string;
+  eventHint?: string;
 }
 
 export const RING_AURA_DEFS: AuraDef[] = [
@@ -75,14 +80,46 @@ export const RING_AURA_DEFS: AuraDef[] = [
     name: 'Изумрудный шторм',
     color: '#34d399',
     cost: 60,
-    desc: 'Мятно-изумрудная аура скорости',
+    desc: 'Мятно-изумрудная аура (или награда Востока)',
   },
   {
     id: 'neon_sakura',
     name: 'Неоновая сакура',
     color: '#f472b6',
     cost: 80,
-    desc: 'Розовое сияние в стиле Ареса',
+    desc: 'Розовое сияние (или награда Ареса)',
+  },
+  {
+    id: 'kronos_cyclone',
+    name: 'Циклон Кроноса',
+    color: '#22d3ee',
+    cost: 0,
+    desc: 'Электрический бирюзовый шлейф ветра',
+    eventHint: 'Запад Кроноса / Мост',
+  },
+  {
+    id: 'solar_breeze',
+    name: 'Солнечный бриз',
+    color: '#fbbf24',
+    cost: 0,
+    desc: 'Золотой блеск прибрежных волн',
+    eventHint: 'Юго-Запад Кроноса',
+  },
+  {
+    id: 'ares_plasma',
+    name: 'Плазма Ареса',
+    color: '#a855f7',
+    cost: 0,
+    desc: 'Фиолетовая кибер-энергия руин',
+    eventHint: 'Арес: Взлом Ядер',
+  },
+  {
+    id: 'absolute_chaos',
+    name: 'Абсолютный Хаос',
+    color: '#f97316',
+    cost: 0,
+    desc: 'Легендарная вспышка орбиты Ареса',
+    eventHint: 'Арес: Орбит. Зачистка',
   },
 ];
 
@@ -241,7 +278,8 @@ export function RingShopModal({
               {RING_AURA_DEFS.map((aura) => {
                 const unlocked = upgrades.unlockedAuras.includes(aura.id);
                 const active = upgrades.activeAura === aura.id;
-                const canBuy = unlocked || rings >= aura.cost;
+                const eventOnly = aura.cost === 0 && Boolean(aura.eventHint);
+                const canBuy = unlocked || (!eventOnly && rings >= aura.cost);
                 return (
                   <button
                     key={aura.id}
@@ -255,7 +293,7 @@ export function RingShopModal({
                         ? 'bg-white/8 hover:bg-white/14 border-white/15'
                         : canBuy
                         ? 'bg-white/6 hover:bg-white/12 border-white/12'
-                        : 'bg-white/4 border-white/8 opacity-55 cursor-not-allowed'
+                        : 'bg-white/4 border-white/8 opacity-60 cursor-not-allowed'
                     }`}
                   >
                     <div className="flex items-center justify-between w-full">
@@ -269,17 +307,47 @@ export function RingShopModal({
                         </span>
                       ) : unlocked ? (
                         <span className="text-[10px] font-medium text-white/70">Надеть</span>
+                      ) : eventOnly ? (
+                        <span className="text-[9px] font-semibold text-sky-200 truncate max-w-[110px]">
+                          Событие
+                        </span>
                       ) : (
                         <span className="text-[10px] font-semibold text-amber-200">{aura.cost} к.</span>
                       )}
                     </div>
                     <div>
                       <div className="text-xs font-semibold text-white">{aura.name}</div>
-                      <div className="text-[10px] text-white/60 leading-snug mt-0.5">{aura.desc}</div>
+                      <div className="text-[10px] text-white/60 leading-snug mt-0.5">
+                        {unlocked || !eventOnly ? aura.desc : `Открой: ${aura.eventHint}`}
+                      </div>
                     </div>
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Unlocked Badges & Cosmetic Rewards Summary */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-medium uppercase tracking-wider text-white/55">
+              Награды за события ({(upgrades.badges?.length || 0)}/8)
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {(upgrades.badges && upgrades.badges.length > 0) ? (
+                upgrades.badges.map((badge) => (
+                  <span
+                    key={badge}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-300/16 border border-amber-200/35 text-[10px] font-semibold text-amber-100"
+                  >
+                    <Sparkles className="w-3 h-3 text-amber-200" />
+                    {badge}
+                  </span>
+                ))
+              ) : (
+                <p className="text-[11px] text-white/55">
+                  Выполняй испытания по краям Кроноса, на Гипер-Мосту и в Городе Арес — открывай шлемы, крылья, плащи, клинки и ауры!
+                </p>
+              )}
             </div>
           </div>
         </div>

@@ -15,8 +15,32 @@ export type PlayableCharacterId =
   | 'blaze'
   | 'sage';
 
-export type HatAccessory = 'none' | 'goggles' | 'visor' | 'crown' | 'headphones';
-export type BackGear = 'none' | 'jetpack' | 'wings' | 'scarf';
+export type HatAccessory =
+  | 'none'
+  | 'goggles'
+  | 'visor'
+  | 'crown'
+  | 'headphones'
+  | 'halo'
+  | 'horns'
+  | 'aura_crown';
+export type BackGear =
+  | 'none'
+  | 'jetpack'
+  | 'wings'
+  | 'scarf'
+  | 'chaos_cape'
+  | 'twin_blades'
+  | 'emerald_ring';
+
+export type ShoeStyle =
+  | 'classic'
+  | 'soap'
+  | 'cyber'
+  | 'royal'
+  | 'flame'
+  | 'ice'
+  | 'gold';
 
 export interface CharacterCustomization {
   playerName: string;
@@ -26,6 +50,7 @@ export interface CharacterCustomization {
   eyeColor: string;
   hat: HatAccessory;
   backGear: BackGear;
+  shoeStyle?: ShoeStyle;
   scale: number;
 }
 
@@ -130,6 +155,7 @@ export type MinimapMarkerKind =
   | 'titan'
   | 'arena'
   | 'event'
+  | 'activity'
   | 'player'
   | 'bridge';
 
@@ -142,7 +168,42 @@ export interface MinimapMarker {
   color: string;
 }
 
-export type WorldEventKind = 'meteor_shower' | 'drone_surge' | 'ring_blitz' | 'arena_bounty' | 'ares_capture';
+export type WorldEventKind =
+  | 'meteor_shower'
+  | 'drone_surge'
+  | 'ring_blitz'
+  | 'arena_bounty'
+  | 'ares_capture'
+  | 'west_kronos_trial'
+  | 'east_kronos_hunt'
+  | 'sw_kronos_blitz'
+  | 'se_kronos_siege'
+  | 'ares_neon_raid'
+  | 'ares_core_hack'
+  | 'ares_boss_rush'
+  | 'bridge_express';
+
+export type WorldBossArchetypeId = 'chrono_colossus' | 'neon_leviathan' | 'chaos_behemoth';
+
+export interface WorldBossSnapshot {
+  id: string;
+  archetypeId: WorldBossArchetypeId;
+  name: string;
+  title: string;
+  spotLabel: string;
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  rewardSummary: string;
+  lastHitterName?: string;
+  winnerId?: string | null;
+  winnerName?: string | null;
+  distance?: number;
+  attackState?: string;
+}
 
 export interface WorldEventSnapshot {
   id: string;
@@ -156,6 +217,7 @@ export interface WorldEventSnapshot {
   progress: number;
   target: number;
   completed: boolean;
+  rewardLabel?: string;
 }
 
 export interface CyberRaceParticipant {
@@ -263,6 +325,12 @@ export interface HudSnapshot {
   score: number;
   minimapMarkers: MinimapMarker[];
   worldEvents: WorldEventSnapshot[];
+  worldBoss: WorldBossSnapshot | null;
+  playerDeath: {
+    active: boolean;
+    reason: string;
+    countdown: number;
+  } | null;
   skyBrawl: SkyBrawlState;
   cyberRace: CyberRaceLobbyState;
   cyberStage: {
@@ -405,6 +473,10 @@ export interface RingShopUpgrades {
   damageLevel: number; // 0..3
   unlockedAuras: string[];
   activeAura: string | null;
+  unlockedHats?: string[];
+  unlockedGear?: string[];
+  completedActivities?: string[];
+  badges?: string[];
 }
 
 export interface SavedProgress {

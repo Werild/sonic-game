@@ -333,7 +333,7 @@ export function createProceduralTextures(
   shCtx.fillRect(0, 0, 128, 128);
   const contactShadow = new THREE.CanvasTexture(shadowCanvas);
 
-  // 5. Sonic Frontiers High-Definition 1024px Cobalt Fur Albedo + Strand Normal Map
+  // 5. Lush Plush Cobalt Fur Albedo + Soft Silky Strand Normal Map (1024px)
   const furSz = cap(1024);
   const furScale = furSz / 512;
   const furCanvas = document.createElement('canvas');
@@ -341,95 +341,94 @@ export function createProceduralTextures(
   furCanvas.height = furSz;
   const fCtx = furCanvas.getContext('2d')!;
   const furGrad = fCtx.createLinearGradient(0, 0, 0, furSz);
-  furGrad.addColorStop(0, '#0b2c96');
-  furGrad.addColorStop(0.32, '#144de0');
-  furGrad.addColorStop(0.66, '#1a5ef2');
-  furGrad.addColorStop(1, '#0a257c');
+  furGrad.addColorStop(0, '#0f47c8');
+  furGrad.addColorStop(0.30, '#1864f5');
+  furGrad.addColorStop(0.62, '#2174ff');
+  furGrad.addColorStop(1, '#1049cf');
   fCtx.fillStyle = furGrad;
   fCtx.fillRect(0, 0, furSz, furSz);
 
-  for (let i = 0; i < 950; i++) {
+  // Soft tonal plush clusters (low contrast so character stays vibrant, never muddy)
+  for (let i = 0; i < 650; i++) {
     const x = Math.random() * furSz;
     const y = Math.random() * furSz;
-    fCtx.fillStyle = i % 3 === 0 ? 'rgba(6, 22, 82, 0.24)' : 'rgba(38, 114, 255, 0.16)';
+    fCtx.fillStyle = i % 2 === 0 ? 'rgba(10, 40, 130, 0.14)' : 'rgba(84, 158, 255, 0.14)';
     fCtx.beginPath();
     fCtx.ellipse(
       x,
       y,
-      (4 + Math.random() * 10) * furScale,
-      (14 + Math.random() * 24) * furScale,
-      (Math.random() - 0.5) * 0.2,
+      (5 + Math.random() * 11) * furScale,
+      (16 + Math.random() * 26) * furScale,
+      (Math.random() - 0.5) * 0.16,
       0,
       Math.PI * 2
     );
     fCtx.fill();
   }
 
-  for (let i = 0; i < 24000; i++) {
+  // Silky directional plush micro-strands
+  for (let i = 0; i < 20000; i++) {
     const x = Math.random() * furSz;
     const y = Math.random() * furSz;
-    const len = (10 + Math.random() * 22) * furScale;
+    const len = (12 + Math.random() * 24) * furScale;
     const bright = Math.random();
     fCtx.strokeStyle =
-      bright > 0.78
-        ? 'rgba(116, 202, 255, 0.34)'
-        : bright > 0.42
-        ? 'rgba(22, 88, 240, 0.46)'
-        : 'rgba(6, 24, 96, 0.55)';
-    fCtx.lineWidth = (0.85 + Math.random() * 0.6) * furScale;
+      bright > 0.72
+        ? 'rgba(148, 214, 255, 0.28)'
+        : bright > 0.36
+        ? 'rgba(30, 102, 250, 0.30)'
+        : 'rgba(9, 36, 120, 0.24)';
+    fCtx.lineWidth = (0.75 + Math.random() * 0.55) * furScale;
     fCtx.beginPath();
     fCtx.moveTo(x, y);
-    fCtx.lineTo(x + (Math.random() - 0.5) * 3.2 * furScale, y + len);
+    fCtx.lineTo(x + (Math.random() - 0.5) * 2.2 * furScale, y + len);
     fCtx.stroke();
   }
   const sonicFurAlbedo = new THREE.CanvasTexture(furCanvas);
   sonicFurAlbedo.colorSpace = THREE.SRGBColorSpace;
   sonicFurAlbedo.wrapS = THREE.RepeatWrapping;
   sonicFurAlbedo.wrapT = THREE.RepeatWrapping;
-  sonicFurAlbedo.repeat.set(2.5, 2.5);
+  sonicFurAlbedo.repeat.set(2.2, 2.2);
   sonicFurAlbedo.anisotropy = maxAnisotropy;
 
   const furNormCanvas = document.createElement('canvas');
   furNormCanvas.width = 512;
   furNormCanvas.height = 512;
   furNormCanvas.getContext('2d')!.drawImage(furCanvas, 0, 0, 512, 512);
-  const sonicFurNormal = buildNormalFromHeightCanvas(furNormCanvas, 3.0);
-  sonicFurNormal.repeat.set(2.5, 2.5);
+  const sonicFurNormal = buildNormalFromHeightCanvas(furNormCanvas, 1.35);
+  sonicFurNormal.repeat.set(2.2, 2.2);
   sonicFurNormal.anisotropy = maxAnisotropy;
 
-  // 6. Sonic Frontiers Modern Speed Shoe Texture (512px)
+  // 6. Glossy Ruby-Red Modern Speed Shoe Texture (512px)
   const shoeCanvas = document.createElement('canvas');
   shoeCanvas.width = 512;
   shoeCanvas.height = 512;
   const scCtx = shoeCanvas.getContext('2d')!;
   const shoeGrad = scCtx.createLinearGradient(0, 0, 0, 512);
-  shoeGrad.addColorStop(0, '#db1f2a');
-  shoeGrad.addColorStop(0.55, '#c41620');
-  shoeGrad.addColorStop(1, '#940e16');
+  shoeGrad.addColorStop(0, '#f42536');
+  shoeGrad.addColorStop(0.55, '#dc1526');
+  shoeGrad.addColorStop(1, '#a90d1b');
   scCtx.fillStyle = shoeGrad;
   scCtx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 8400; i++) {
+  for (let i = 0; i < 4200; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    scCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,105,105,0.16)' : 'rgba(65,6,10,0.26)';
-    scCtx.fillRect(x, y, 3, 3);
+    scCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,140,145,0.12)' : 'rgba(95,8,14,0.14)';
+    scCtx.fillRect(x, y, 2, 2);
   }
-  scCtx.strokeStyle = 'rgba(70, 5, 10, 0.55)';
-  scCtx.lineWidth = 6;
-  scCtx.beginPath();
-  scCtx.moveTo(0, 350);
-  scCtx.lineTo(512, 250);
-  scCtx.moveTo(0, 144);
-  scCtx.lineTo(512, 210);
-  scCtx.stroke();
-  scCtx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  scCtx.setLineDash([10, 8]);
+  scCtx.strokeStyle = 'rgba(115, 10, 18, 0.35)';
   scCtx.lineWidth = 4;
-  scCtx.strokeRect(20, 20, 472, 472);
   scCtx.beginPath();
-  scCtx.moveTo(0, 342);
-  scCtx.lineTo(512, 242);
+  scCtx.moveTo(0, 345);
+  scCtx.lineTo(512, 255);
+  scCtx.stroke();
+  scCtx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+  scCtx.setLineDash([10, 8]);
+  scCtx.lineWidth = 3;
+  scCtx.beginPath();
+  scCtx.moveTo(0, 338);
+  scCtx.lineTo(512, 248);
   scCtx.stroke();
   scCtx.setLineDash([]);
 
@@ -437,85 +436,90 @@ export function createProceduralTextures(
   sonicShoeAlbedo.colorSpace = THREE.SRGBColorSpace;
   sonicShoeAlbedo.anisotropy = maxAnisotropy;
 
-  // 6b. Sonic Frontiers Athletic Textile Glove Texture (512px)
+  // 6b. Soft Knitted Crisp-White Plush Glove Texture (512px)
   const gloveCanvas = document.createElement('canvas');
   gloveCanvas.width = 512;
   gloveCanvas.height = 512;
   const glCtx = gloveCanvas.getContext('2d')!;
-  glCtx.fillStyle = '#f2f6fb';
+  glCtx.fillStyle = '#f8fafc';
   glCtx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 6) {
-    glCtx.fillStyle = y % 12 === 0 ? 'rgba(185, 198, 218, 0.25)' : 'rgba(255, 255, 255, 0.35)';
-    glCtx.fillRect(0, y, 512, 3);
+  for (let y = 0; y < 512; y += 8) {
+    glCtx.fillStyle = y % 16 === 0 ? 'rgba(203, 213, 225, 0.16)' : 'rgba(255, 255, 255, 0.35)';
+    glCtx.fillRect(0, y, 512, 4);
   }
-  for (let x = 0; x < 512; x += 6) {
-    glCtx.fillStyle = x % 12 === 0 ? 'rgba(175, 190, 210, 0.18)' : 'rgba(255, 255, 255, 0.22)';
-    glCtx.fillRect(x, 0, 3, 512);
+  for (let x = 0; x < 512; x += 8) {
+    glCtx.fillStyle = x % 16 === 0 ? 'rgba(203, 213, 225, 0.12)' : 'rgba(255, 255, 255, 0.25)';
+    glCtx.fillRect(x, 0, 4, 512);
   }
-  glCtx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-  glCtx.setLineDash([8, 8]);
-  glCtx.lineWidth = 4;
-  glCtx.strokeRect(28, 28, 456, 456);
+  glCtx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  glCtx.setLineDash([10, 8]);
+  glCtx.lineWidth = 3;
+  glCtx.strokeRect(24, 24, 464, 464);
   const sonicGloveAlbedo = new THREE.CanvasTexture(gloveCanvas);
   sonicGloveAlbedo.colorSpace = THREE.SRGBColorSpace;
   sonicGloveAlbedo.wrapS = THREE.RepeatWrapping;
   sonicGloveAlbedo.wrapT = THREE.RepeatWrapping;
   sonicGloveAlbedo.anisotropy = maxAnisotropy;
 
-  // 6c. Sonic Skin Micro-Velvet Albedo (256px)
+  // 6c. Warm Cream-Peach Velvet Skin Albedo (256px)
   const skinCanvas = document.createElement('canvas');
   skinCanvas.width = 256;
   skinCanvas.height = 256;
   const skCtx = skinCanvas.getContext('2d')!;
-  skCtx.fillStyle = '#f6c592';
+  const skGrad = skCtx.createLinearGradient(0, 0, 0, 256);
+  skGrad.addColorStop(0, '#ffe4c4');
+  skGrad.addColorStop(0.55, '#fccfa0');
+  skGrad.addColorStop(1, '#f4be89');
+  skCtx.fillStyle = skGrad;
   skCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3200; i++) {
-    skCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 226, 190, 0.18)' : 'rgba(214, 146, 98, 0.15)';
+  for (let i = 0; i < 1600; i++) {
+    skCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 242, 226, 0.14)' : 'rgba(218, 152, 98, 0.09)';
     skCtx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
   }
   const sonicSkinAlbedo = new THREE.CanvasTexture(skinCanvas);
   sonicSkinAlbedo.colorSpace = THREE.SRGBColorSpace;
   sonicSkinAlbedo.anisotropy = maxAnisotropy;
 
-  // 7. Sonic Frontiers Expressive Friendly 512px Emerald Iris Texture (Clean Radial UV)
+  // 7. Rich High-Contrast 512px Emerald Iris Texture (Clean Radial UV, bold pupil & catchlights)
   const irisCanvas = document.createElement('canvas');
   irisCanvas.width = 512;
   irisCanvas.height = 512;
   const irCtx = irisCanvas.getContext('2d')!;
-  const irGrad = irCtx.createRadialGradient(256, 256, 28, 256, 256, 248);
-  irGrad.addColorStop(0, '#070b14');
-  irGrad.addColorStop(0.22, '#070b14');
-  irGrad.addColorStop(0.26, '#047857');
-  irGrad.addColorStop(0.46, '#22e58a');
-  irGrad.addColorStop(0.72, '#10b981');
-  irGrad.addColorStop(0.90, '#059669');
-  irGrad.addColorStop(0.98, '#064e3b');
-  irGrad.addColorStop(1, '#064e3b');
+  const irGrad = irCtx.createRadialGradient(256, 256, 22, 256, 256, 252);
+  irGrad.addColorStop(0, '#04070e');
+  irGrad.addColorStop(0.24, '#04070e');
+  irGrad.addColorStop(0.29, '#035c3e');
+  irGrad.addColorStop(0.48, '#0ca66d');
+  irGrad.addColorStop(0.72, '#10c77c');
+  irGrad.addColorStop(0.86, '#047857');
+  irGrad.addColorStop(0.95, '#023b2a');
+  irGrad.addColorStop(1, '#022c1f');
   irCtx.fillStyle = irGrad;
   irCtx.fillRect(0, 0, 512, 512);
 
   for (let i = 0; i < 140; i++) {
     const a = (i / 140) * Math.PI * 2;
-    irCtx.strokeStyle = i % 3 === 0 ? 'rgba(209, 250, 229, 0.36)' : 'rgba(6, 95, 70, 0.28)';
-    irCtx.lineWidth = 2.6;
+    irCtx.strokeStyle = i % 3 === 0 ? 'rgba(134, 255, 200, 0.36)' : 'rgba(2, 52, 36, 0.38)';
+    irCtx.lineWidth = 2.8;
     irCtx.beginPath();
-    irCtx.moveTo(256 + Math.cos(a) * 66, 256 + Math.sin(a) * 66);
-    irCtx.lineTo(256 + Math.cos(a) * 234, 256 + Math.sin(a) * 234);
+    irCtx.moveTo(256 + Math.cos(a) * 68, 256 + Math.sin(a) * 68);
+    irCtx.lineTo(256 + Math.cos(a) * 238, 256 + Math.sin(a) * 238);
     irCtx.stroke();
   }
-  // Balanced friendly pupil + large cheerful studio catchlights
-  irCtx.fillStyle = '#070b14';
+  // Crisp deep pupil with clean inner shadow crescent
+  irCtx.fillStyle = '#04060c';
   irCtx.beginPath();
-  irCtx.arc(256, 256, 62, 0, Math.PI * 2);
+  irCtx.ellipse(256, 256, 72, 92, 0, 0, Math.PI * 2);
   irCtx.fill();
 
-  irCtx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  // Sharp studio specular catchlights
+  irCtx.fillStyle = 'rgba(255, 255, 255, 0.99)';
   irCtx.beginPath();
-  irCtx.ellipse(182, 162, 46, 34, -0.42, 0, Math.PI * 2);
+  irCtx.ellipse(176, 152, 48, 36, -0.44, 0, Math.PI * 2);
   irCtx.fill();
-  irCtx.fillStyle = 'rgba(224, 248, 255, 0.82)';
+  irCtx.fillStyle = 'rgba(220, 252, 240, 0.85)';
   irCtx.beginPath();
-  irCtx.ellipse(326, 332, 19, 14, -0.3, 0, Math.PI * 2);
+  irCtx.ellipse(332, 344, 20, 15, -0.32, 0, Math.PI * 2);
   irCtx.fill();
 
   const sonicIrisMap = new THREE.CanvasTexture(irisCanvas);
