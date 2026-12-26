@@ -988,16 +988,11 @@ export function buildKronosWorld(
   const monoGeo = new THREE.CylinderGeometry(1.9, 2.5, 15, 6);
   const monolithCoords: [number, number, number][] = [
     [-82, 32, -32],
-    [96, 35, -54],
-    [-45, 40, -172],
-    [48, 42, -166],
-    [0, 50, -210],
     [125, 28, 65],
     [235, 42, -95],
     [-235, 44, -95],
     [140, 34, 210],
     [-140, 34, 210],
-    [0, 58, -360],
     [0, 44, 320],
     [480, 48, -260],
     [-480, 52, -420],
@@ -1119,27 +1114,227 @@ export function buildKronosWorld(
   worldScene.add(bridgeGroup);
   addBoxCollider('west_bridge_deck', -76, 36, 9.0, 2.6, 0.55, bridgeY - 0.5, bridgeY + 0.5, true);
 
-  // Colossal Sky Cyber Ring-Gates & Orbital Arches across expanded island
+  // Complete, Grounded, Multi-Part Rideable 360° Sky Loop-de-Loop Tubes
   const skyArchMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    metalness: 0.72,
-    roughness: 0.32,
+    color: 0x162235,
+    metalness: 0.78,
+    roughness: 0.28,
   });
-  const addSkyRingGate = (x: number, y: number, z: number, radius: number, rotX: number, rotY: number, rotZ: number) => {
-    const gate = new THREE.Group();
-    gate.position.set(x, y, z);
-    gate.rotation.set(rotX, rotY, rotZ);
-    const outer = new THREE.Mesh(new THREE.TorusGeometry(radius, 2.6, 10, 48, Math.PI * 1.45), skyArchMat);
-    const glowArc = new THREE.Mesh(new THREE.TorusGeometry(radius - 2.3, 0.45, 8, 48, Math.PI * 1.38), cyanTrimMat);
-    gate.add(outer, glowArc);
-    worldScene.add(gate);
+  const loopTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x2a3b55,
+    metalness: 0.85,
+    roughness: 0.22,
+  });
+  const loopRibGeo = new THREE.TorusGeometry(2.05, 0.22, 8, 18);
+  const loopPortalGeo = new THREE.TorusGeometry(2.9, 0.26, 10, 28);
+  const loopPortalBaseGeo = new THREE.BoxGeometry(7.2, 2.2, 3.6);
+  const loopCollarGeo = new THREE.CylinderGeometry(0.95, 1.35, 1, 8);
+  const _loopUp = new THREE.Vector3(0, 1, 0);
+  const _loopFwdZ = new THREE.Vector3(0, 0, 1);
+
+  const addRideableSkyLoop = (
+    id: string,
+    cx: number,
+    cz: number,
+    radius: number,
+    yaw: number,
+    helixWidth = radius * 0.34
+  ) => {
+    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+    // Double-check fwd x right === (0, +1, 0) so tan x right points inward/UP around all 360°!
+    const sideNormal = right.clone();
+
+    const approachDist = radius * 1.15;
+    const entryX = cx + fwd.x * -approachDist - right.x * (helixWidth * 0.5);
+    const entryZ = cz + fwd.z * -approachDist - right.z * (helixWidth * 0.5);
+    const exitX = cx + fwd.x * approachDist + right.x * (helixWidth * 0.5);
+    const exitZ = cz + fwd.z * approachDist + right.z * (helixWidth * 0.5);
+
+    const centerGround = groundHeightAt(cx, cz);
+    const entryGround = groundHeightAt(entryX, entryZ);
+    const exitGround = groundHeightAt(exitX, exitZ);
+    const baseY = Math.max(centerGround, entryGround, exitGround) + 2.2;
+
+    const ridePts: THREE.Vector3[] = [];
+    const outerPts: THREE.Vector3[] = [];
+    const glowPts: THREE.Vector3[] = [];
+    const tubeOffset = 1.55;
+
+    const pushSample = (pos: THREE.Vector3, inwardNormal: THREE.Vector3) => {
+      ridePts.push(pos.clone());
+      outerPts.push(pos.clone().addScaledVector(inwardNormal, -tubeOffset));
+      glowPts.push(pos.clone().addScaledVector(inwardNormal, -tubeOffset * 1.85));
+    };
+
+    // 1. Smooth grounded entry runway rising gently into loop base
+    const entrySteps = 7;
+    for (let i = 0; i < entrySteps; i++) {
+      const u = i / entrySteps;
+      const s = THREE.MathUtils.smoothstep(u, 0, 1);
+      const px = THREE.MathUtils.lerp(entryX, cx - right.x * (helixWidth * 0.5), u);
+      const pz = THREE.MathUtils.lerp(entryZ, cz - right.z * (helixWidth * 0.5), u);
+      const py = THREE.MathUtils.lerp(entryGround + 1.25, baseY, s);
+      pushSample(new THREE.Vector3(px, py, pz), _loopUp);
+    }
+
+    // 2. Full 360° vertical helical loop (theta: -PI/2 -> +3*PI/2)
+    // Wait: at theta = -PI/2, localZ = 0, localY = 0, tangent = (+fwd)
+    const loopSteps = 28;
+    for (let i = 0; i <= loopSteps; i++) {
+      const u = i / loopSteps;
+      const theta = -Math.PI * 0.5 + u * Math.PI * 2;
+      const localZ = Math.cos(theta) * radius;
+      const localY = radius + Math.sin(theta) * radius;
+      const localX = THREE.MathUtils.lerp(-helixWidth * 0.5, helixWidth * 0.5, u);
+
+      const pos = new THREE.Vector3(
+        cx + fwd.x * localZ + right.x * localX,
+        baseY + localY,
+        cz + fwd.z * localZ + right.z * localX
+      );
+      // Inward radial normal points straight toward the loop center axis
+      const inward = new THREE.Vector3(
+        -fwd.x * Math.cos(theta),
+        -Math.sin(theta),
+        -fwd.z * Math.cos(theta)
+      ).normalize();
+      pushSample(pos, inward);
+    }
+
+    // 3. Smooth grounded exit runway gliding back down to terrain
+    const exitSteps = 7;
+    for (let i = 1; i <= exitSteps; i++) {
+      const u = i / exitSteps;
+      const s = THREE.MathUtils.smoothstep(u, 0, 1);
+      const px = THREE.MathUtils.lerp(cx + right.x * (helixWidth * 0.5), exitX, u);
+      const pz = THREE.MathUtils.lerp(cz + right.z * (helixWidth * 0.5), exitZ, u);
+      const py = THREE.MathUtils.lerp(baseY, exitGround + 1.25, s);
+      pushSample(new THREE.Vector3(px, py, pz), _loopUp);
+    }
+
+    const rideCurve = new THREE.CatmullRomCurve3(ridePts, false, 'centripetal');
+    const outerCurve = new THREE.CatmullRomCurve3(outerPts, false, 'centripetal');
+    const glowCurve = new THREE.CatmullRomCurve3(glowPts, false, 'centripetal');
+    const rideLength = rideCurve.getLength();
+
+    const group = new THREE.Group();
+
+    // Primary heavy metallic dark-slate outer tube
+    const outerTube = new THREE.Mesh(
+      new THREE.TubeGeometry(outerCurve, 128, 1.48, 12, false),
+      skyArchMat
+    );
+    outerTube.castShadow = !compactMode;
+    outerTube.receiveShadow = true;
+    group.add(outerTube);
+
+    // Secondary glowing cyan inner riding rail (exact spline used by physics!)
+    const innerRail = new THREE.Mesh(
+      new THREE.TubeGeometry(rideCurve, 128, 0.36, 8, false),
+      railMat
+    );
+    group.add(innerRail);
+
+    // Accent outer spine glow strip so the silhouette pops cleanly against the twilight sky
+    const outerGlow = new THREE.Mesh(
+      new THREE.TubeGeometry(glowCurve, 128, 0.24, 6, false),
+      cyanTrimMat
+    );
+    group.add(outerGlow);
+
+    // Structural rib collars spaced along the full tube (authentic mechanical coaster craft)
+    const ribCount = 15;
+    const ribQuat = new THREE.Quaternion();
+    for (let i = 1; i < ribCount; i++) {
+      const t = i / ribCount;
+      const p = outerCurve.getPointAt(t);
+      const tan = outerCurve.getTangentAt(t).normalize();
+      const rib = new THREE.Mesh(loopRibGeo, i % 2 === 0 ? loopTrimMat : cyanTrimMat);
+      rib.position.copy(p);
+      ribQuat.setFromUnitVectors(_loopFwdZ, tan);
+      rib.quaternion.copy(ribQuat);
+      group.add(rib);
+    }
+
+    // Grounded Entry & Exit Portal Arches + Solid Base Stations (zero floating ends!)
+    const addEndPortal = (endT: number, suffix: string) => {
+      const pt = rideCurve.getPointAt(endT);
+      const tan = rideCurve.getTangentAt(endT).normalize();
+      const gh = groundHeightAt(pt.x, pt.z);
+      const baseH = Math.max(2.2, pt.y - gh + 2.4);
+
+      const portal = new THREE.Mesh(loopPortalGeo, cyanTrimMat);
+      portal.position.copy(pt).addScaledVector(_loopUp, 0.85);
+      ribQuat.setFromUnitVectors(_loopFwdZ, tan);
+      portal.quaternion.copy(ribQuat);
+      group.add(portal);
+
+      const outerRim = new THREE.Mesh(
+        new THREE.TorusGeometry(3.25, 0.34, 8, 24),
+        loopTrimMat
+      );
+      outerRim.position.copy(portal.position);
+      outerRim.quaternion.copy(portal.quaternion);
+      group.add(outerRim);
+
+      const station = new THREE.Mesh(loopPortalBaseGeo, skyArchMat);
+      station.position.set(pt.x, gh + (baseH - 2.4) * 0.5 - 0.8, pt.z);
+      station.rotation.y = yaw;
+      station.scale.y = Math.max(1, baseH / 2.2);
+      station.castShadow = !compactMode;
+      station.receiveShadow = true;
+      group.add(station);
+
+      addBoxCollider(`${id}_${suffix}_base`, pt.x, pt.z, 3.6, 1.8, yaw, gh - 2, pt.y - 0.8, true);
+    };
+    addEndPortal(0, 'entry');
+    addEndPortal(1, 'exit');
+
+    // Grounded vertical support pylons anchoring the lower tube sections flush into terrain
+    const supportFractions = [0.09, 0.17, 0.24, 0.76, 0.83, 0.91];
+    supportFractions.forEach((frac, idx) => {
+      const pt = outerCurve.getPointAt(frac);
+      const gh = groundHeightAt(pt.x, pt.z);
+      const h = pt.y - gh + 1.8;
+      if (h > 1.8) {
+        const col = new THREE.Mesh(loopCollarGeo, skyArchMat);
+        col.scale.set(1, h, 1);
+        col.position.set(pt.x, gh + h * 0.5 - 1.6, pt.z);
+        col.castShadow = !compactMode;
+        col.receiveShadow = true;
+        group.add(col);
+        addCylCollider(`${id}_pylon_${idx}`, pt.x, pt.z, 1.15, gh - 1, pt.y - 0.6, true);
+
+        const collar = new THREE.Mesh(
+          new THREE.TorusGeometry(1.18, 0.16, 6, 16),
+          cyanTrimMat
+        );
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(pt.x, gh + 0.9, pt.z);
+        group.add(collar);
+      }
+    });
+
+    worldScene.add(group);
+
+    grindRails.push({
+      id,
+      curve: rideCurve,
+      length: rideLength,
+      isLoopTube: true,
+      loopCenter: new THREE.Vector3(cx, baseY + radius, cz),
+      loopNormal: sideNormal,
+      tubeRadius: tubeOffset,
+    });
   };
-  addSkyRingGate(0, 62, -190, 58, 0.14, 0.08, -0.35);
-  addSkyRingGate(0, 88, -360, 76, 0.18, -0.1, 0.25);
-  addSkyRingGate(122, 42, 20, 34, 0.22, -0.9, 0.25);
-  addSkyRingGate(290, 64, -40, 54, -0.15, -1.1, 0.2);
-  addSkyRingGate(-115, 48, -42, 38, -0.18, 0.85, -0.2);
-  addSkyRingGate(-290, 68, 40, 52, 0.2, 1.05, -0.25);
+
+  addRideableSkyLoop('sky_loop_north', 0, -190, 38, Math.PI, 14);
+  addRideableSkyLoop('sky_loop_far_north', 0, -360, 48, Math.PI, 18);
+  addRideableSkyLoop('sky_loop_east', 122, 20, 28, -Math.PI * 0.5, 11);
+  addRideableSkyLoop('sky_loop_outer_east', 290, -40, 38, -Math.PI * 0.35, 14);
+  addRideableSkyLoop('sky_loop_west', -115, -42, 32, Math.PI * 0.55, 12);
+  addRideableSkyLoop('sky_loop_outer_west', -290, 40, 38, Math.PI * 0.4, 14);
 
   // Eastern Ruins Temple Colonnade & Solid Walkable Altar around (102, 18)
   const addTempleColonnade = (prefix: string, cx: number, cz: number, radius: number, count: number) => {
@@ -2130,10 +2325,27 @@ export function buildKronosWorld(
     const rz = 40 - i * 4.0;
     pushRing(Math.sin(rz * 0.028) * 7, groundHeightAt(0, rz) + 1.1, rz);
   }
+  const _ringInwardTmp = new THREE.Vector3();
+  const _ringTanTmp = new THREE.Vector3();
   grindRails.forEach((rail) => {
-    for (let i = 1; i <= 14; i++) {
-      const p = rail.curve.getPointAt(i / 15);
-      pushRing(p.x, p.y + 1.0, p.z);
+    if (rail.isLoopTube && rail.loopNormal) {
+      const count = 22;
+      for (let i = 1; i <= count; i++) {
+        const t = i / (count + 1);
+        const p = rail.curve.getPointAt(t);
+        rail.curve.getTangentAt(t, _ringTanTmp).normalize();
+        _ringInwardTmp.crossVectors(_ringTanTmp, rail.loopNormal).normalize();
+        pushRing(
+          p.x + _ringInwardTmp.x * 1.25,
+          p.y + _ringInwardTmp.y * 1.25,
+          p.z + _ringInwardTmp.z * 1.25
+        );
+      }
+    } else {
+      for (let i = 1; i <= 14; i++) {
+        const p = rail.curve.getPointAt(i / 15);
+        pushRing(p.x, p.y + 1.0, p.z);
+      }
     }
   });
   for (let i = 0; i < 11; i++) {
@@ -2295,8 +2507,42 @@ export function buildKronosWorld(
   addPortal('portal_1_7', 'Кибер-Пространство 1-7: Starfall Canyon (3D)', 142, -162);
   addPortal('portal_1_8', 'Кибер-Пространство 1-8: Hyper Citadel (3D+2D)', -146, -182);
 
-  // 10. Story NPCs
+  // 10. Story NPCs (Tails appears on Kronos as a cyan SOS hologram beamed out of Cyberspace)
   const tailsMesh = createTailsModel(textures);
+  tailsMesh.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const cloned = mats.map((mat) => {
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          const h = mat.clone();
+          h.color = new THREE.Color(0x67e8f9);
+          h.emissive = new THREE.Color(0x06b6d4);
+          h.emissiveIntensity = 0.95;
+          h.transparent = true;
+          h.opacity = 0.62;
+          return h;
+        }
+        return mat;
+      });
+      m.material = Array.isArray(m.material) ? cloned : cloned[0];
+    }
+  });
+  const holoRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.95, 0.055, 8, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  holoRing.name = 'holoRing';
+  holoRing.rotation.x = Math.PI * 0.5;
+  holoRing.position.y = 0.14;
+  tailsMesh.add(holoRing);
+
   const tailsPos = new THREE.Vector3(-8, renderedGroundHeightAt(-8, 40), 40);
   tailsMesh.position.copy(tailsPos);
   tailsMesh.rotation.y = 0.65;
@@ -2313,17 +2559,17 @@ export function buildKronosWorld(
       {
         speaker: 'Тейлз',
         portrait: 'tails',
-        text: 'Соник! Наконец-то ты очнулся. Наши системы выбросило на огромный остров Кронос среди кибер-руин.',
+        text: 'Соник! Ты слышишь меня?! Кибер-портал запер меня внутри цифрового пространства острова — эта голограмма лишь слабый сигнал SOS!',
       },
       {
         speaker: 'Тейлз',
         portrait: 'tails',
-        text: 'Древние монолиты резонируют с твоим Ускорением [Shift]! Разгонись к Первому Монолиту впереди — ты сможешь пробежать прямо по его вертикальной стене 90°!',
+        text: 'Вход в Кибер-Тюрьму запечатал Титан «Гиганто». Беги вверх по Первому Монолиту [Shift], собери все 7 Изумрудов Хаоса и сокруши колосса — тогда откроется портал спасения!',
       },
       {
         speaker: 'Соник',
         portrait: 'hero',
-        text: 'Вертикальный бег по древним башням? Звучит как раз в моём стиле. Встретимся у Башен, Тейлз!',
+        text: 'Держись, Тейлз! Я соберу все Изумруды, разберусь с «Гиганто» и обязательно вытащу тебя оттуда!',
       },
     ],
   });
@@ -2398,7 +2644,7 @@ export function buildKronosWorld(
     mesh.position.set(x, gy, z);
     worldScene.add(mesh);
 
-    const hp = kind === 'titan' ? 500 : kind === 'shield_guardian' ? 40 : 20;
+    const hp = kind === 'titan' ? 720 : kind === 'shield_guardian' ? 40 : 20;
     enemies.push({
       id,
       kind,
@@ -2735,8 +2981,8 @@ export function buildKronosWorld(
       }
     }
     if (playerPos || cameraPos) {
-      const qScale = THREE.MathUtils.clamp(qualityScale, 0.35, 1.0);
-      const grassDist = (compactMode ? 175 : 285) * qScale;
+      const qScale = THREE.MathUtils.clamp(qualityScale, 0.18, 1.0);
+      const grassDist = (compactMode ? 140 : 300) * qScale;
       const grassMaxDistSq = grassDist * grassDist;
       for (let i = 0; i < grassChunks.length; i++) {
         const ch = grassChunks[i];
@@ -2754,7 +3000,7 @@ export function buildKronosWorld(
         ch.mesh.visible = vis;
       }
 
-      const treeDist = (compactMode ? 650 : 820) * THREE.MathUtils.lerp(0.55, 1.0, (qScale - 0.35) / 0.65);
+      const treeDist = (compactMode ? 520 : 900) * THREE.MathUtils.lerp(0.32, 1.0, (qScale - 0.18) / 0.82);
       const treeMaxDistSq = treeDist * treeDist;
       for (let i = 0; i < treeChunks.length; i++) {
         const ch = treeChunks[i];
@@ -2869,7 +3115,9 @@ export function buildKronosWorld(
       if (npc.id === 'npc_tails') {
         const tails = getCachedPart(npc.mesh, 'twinTails');
         if (tails) tails.rotation.z = Math.sin(time * 5.4) * 0.24;
-        npc.mesh.position.y = npc.position.y + Math.sin(time * 2.4) * 0.03;
+        const hRing = getCachedPart(npc.mesh, 'holoRing');
+        if (hRing) hRing.rotation.z += dt * 1.9;
+        npc.mesh.position.y = npc.position.y + Math.sin(time * 2.4) * 0.06;
       } else if (npc.id === 'npc_sage') {
         npc.mesh.position.y = npc.position.y + Math.sin(time * 2.1) * 0.25;
         const r1 = getCachedPart(npc.mesh, 'sageRing1');
@@ -4571,9 +4819,11 @@ export function buildAresRuinedCityWorld(
 
   // 12. Story NPCs in Ares City (Tails & Sage)
   const tailsMesh = createTailsModel(textures);
-  const tailsPos = new THREE.Vector3(-8, aresGroundHeightAt(-8, 42), 42);
+  const tailsX = -6.2;
+  const tailsZ = 42.5;
+  const tailsPos = new THREE.Vector3(tailsX, Math.max(aresGroundHeightAt(tailsX, tailsZ), plazaY + 0.42), tailsZ);
   tailsMesh.position.copy(tailsPos);
-  tailsMesh.rotation.y = 0.55;
+  tailsMesh.rotation.y = 0.52;
   worldScene.add(tailsMesh);
   addCylCollider('ares_npc_tails_col', tailsPos.x, tailsPos.z, 0.65, tailsPos.y - 0.5, tailsPos.y + 1.8, false);
   npcs.push({
@@ -4584,9 +4834,9 @@ export function buildAresRuinedCityWorld(
     mesh: tailsMesh,
     talked: false,
     dialogue: [
-      { speaker: 'Тейлз', portrait: 'tails', text: 'Соник! Похоже, тот красный колосс сбил «Торнадо» прямо над заросшим мегаполисом Арес!' },
-      { speaker: 'Тейлз', portrait: 'tails', text: 'Изумруды Хаоса разбросало по крышам 4K-небоскрёбов, разрушенным автострадам и джунглям. Беги с [Shift] прямо по вертикальным фасадам зданий!' },
-      { speaker: 'Соник', portrait: 'hero', text: 'Мы в порядке, Тейлз! Я соберу все 7 Изумрудов и разберусь с «Колоссом Виверн»!' },
+      { speaker: 'Тейлз', portrait: 'tails', text: 'Спасибо, что вытащил меня из Кибер-Тюрьмы, Соник! Но после падения «Гиганто» радар засёк Главное Ядро сбоя прямо под этим заросшим мегаполисом!' },
+      { speaker: 'Тейлз', portrait: 'tails', text: 'Крылатый «Виверн» подбил «Торнадо», пока я пытался заглушить сигнал! Собери 7 Эхо-Изумрудов по небоскрёбам [Shift] и джунглям — я подготовлю стабилизатор!' },
+      { speaker: 'Соник', portrait: 'hero', text: 'Раз ты снова на свободе, этот шторм нам не страшен! Заберу Изумруды и поставлю точку в истории с «Виверном»!' },
     ],
   });
 
@@ -4604,8 +4854,8 @@ export function buildAresRuinedCityWorld(
     mesh: sageMesh,
     talked: false,
     dialogue: [
-      { speaker: 'Сейдж', portrait: 'sage', text: 'Город Арес был центром древней цивилизации до того, как джунгли поглотили башни.' },
-      { speaker: 'Сейдж', portrait: 'sage', text: 'Колосс «Виверн» намного быстрее Гиганто. Собери 7 Изумрудов Хаоса, активируй Супер-Форму [T] и разрушь его красный барьер.' },
+      { speaker: 'Сейдж', portrait: 'sage', text: 'Я ошибалась, считая вас угрозой. «Виверн» вышел из-под контроля и готовит полную цифровую перезапись всего архипелага.' },
+      { speaker: 'Сейдж', portrait: 'sage', text: 'Собери 7 Эхо-Изумрудов, пробуди Супер-Форму [T] и уничтожь барьер «Виверна» — тогда я навсегда стабилизирую сеть Древних и открою вам путь домой.' },
     ],
   });
 
@@ -4759,8 +5009,8 @@ export function buildAresRuinedCityWorld(
     position: new THREE.Vector3(0, wyvernY, -165),
     homePosition: new THREE.Vector3(0, wyvernY, -165),
     velocity: new THREE.Vector3(),
-    hp: 650,
-    maxHp: 650,
+    hp: 980,
+    maxHp: 980,
     shielded: true,
     alive: true,
     hitFlash: 0,
@@ -4813,6 +5063,7 @@ export function buildAresRuinedCityWorld(
     roughness: 0.2,
   });
   const ringInstancedMesh = new THREE.InstancedMesh(ringGeo, ringMat, Math.max(1, rings.length));
+  ringInstancedMesh.frustumCulled = false;
   ringInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   worldScene.add(ringInstancedMesh);
 
@@ -4848,7 +5099,7 @@ export function buildAresRuinedCityWorld(
     }
 
     if (playerPos || cameraPos) {
-      const qScale = THREE.MathUtils.clamp(qualityScale, 0.35, 1.0);
+      const qScale = THREE.MathUtils.clamp(qualityScale, 0.18, 1.0);
       const grassDist = (compactMode ? 175 : 285) * qScale;
       const grassMaxDistSq = grassDist * grassDist;
       for (let i = 0; i < grassChunks.length; i++) {

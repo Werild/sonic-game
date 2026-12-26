@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AntiAliasingMode,
   CharacterCustomization,
   CutsceneSnapshot,
   CyberClearResult,
@@ -12,6 +13,7 @@ import {
   RingShopUpgrades,
   SavedProgress,
   WeatherType,
+  normalizeGraphicsQuality,
 } from './game/types';
 import { StarfallGameEngine, STORY_CHAPTERS } from './game/engine';
 import { createDefaultCustomization } from './game/characters';
@@ -22,16 +24,19 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { MultiplayerLobbyOverlay } from './components/MultiplayerLobbyOverlay';
 import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
+import { StoryComicOverlay } from './components/StoryComicOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { PhotoCameraValues, PhotoModeOverlay } from './components/PhotoModeOverlay';
 import {
   AuraDef,
   DEFAULT_RING_UPGRADES,
+  REFILL_RING_COST,
   RING_UPGRADE_DEFS,
   RingShopModal,
   UpgradeDef,
 } from './components/RingShopModal';
-import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut, Tv, BookmarkPlus } from 'lucide-react';
+import { Play, RotateCcw, Home, Trophy, Gamepad2, Volume2, VolumeX, Zap, Star, ArrowRight, Plane, Palette, LogOut, Tv, BookmarkPlus, Camera, Video, Square, BookOpen } from 'lucide-react';
 
 const SAVE_KEY = 'starfall_frontiers_save_v1';
 const CUSTOM_SAVE_KEY = 'starfall_mp_custom_v1';
@@ -270,13 +275,20 @@ export default function App() {
   const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
   const [screen, setScreen] = useState<GameScreen>('title');
+  const [comicReplayReturn, setComicReplayReturn] = useState<'title' | 'paused' | null>(null);
   const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
   const [mpCustom, setMpCustom] = useState<CharacterCustomization>(initialMp.current.custom);
   const [mpRoomId, setMpRoomId] = useState<string>(initialMp.current.roomId);
   const [mpLobbyInSession, setMpLobbyInSession] = useState<boolean>(false);
   const [touchMode, setTouchMode] = useState<boolean>(isTouchInitially.current);
-  const [quality, setQuality] = useState<GraphicsQuality>(
-    initialSave.current?.quality ?? (isTouchInitially.current ? 'performance' : 'high')
+  const [quality, setQuality] = useState<GraphicsQuality>(() =>
+    normalizeGraphicsQuality(initialSave.current?.quality ?? (isTouchInitially.current ? 'medium' : 'high'))
+  );
+  const [rtxEnabled, setRtxEnabled] = useState<boolean>(
+    () => initialSave.current?.rtxEnabled ?? !isTouchInitially.current
+  );
+  const [aaMode, setAaMode] = useState<AntiAliasingMode>(
+    () => initialSave.current?.aaMode ?? 'fxaa'
   );
   const [muted, setMuted] = useState<boolean>(initialSave.current?.muted ?? false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -286,12 +298,43 @@ export default function App() {
   const [dialogueIdx, setDialogueIdx] = useState(0);
   const [cyberClearResult, setCyberClearResult] = useState<CyberClearResult | null>(null);
   const [worldMapOpen, setWorldMapOpen] = useState<boolean>(false);
+  const [photoMode, setPhotoMode] = useState<boolean>(false);
+  const [photoUiHidden, setPhotoUiHidden] = useState<boolean>(false);
+  const [photoFlash, setPhotoFlash] = useState<boolean>(false);
+  const [photoValues, setPhotoValues] = useState<PhotoCameraValues>({
+    fov: 58,
+    roll: 0,
+    dist: 8.5,
+    panY: 0,
+  });
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
   const [contextLost, setContextLost] = useState(false);
 
   const screenRef = useRef<GameScreen>(screen);
   const dialogueRef = useRef<DialogueEntry[] | null>(dialogue);
   const cyberClearRef = useRef<CyberClearResult | null>(cyberClearResult);
   const worldMapRef = useRef<boolean>(worldMapOpen);
+  const photoModeRef = useRef<boolean>(photoMode);
+  const isRecordingRef = useRef<boolean>(isRecording);
+  const recordingStartRef = useRef<number>(0);
+
+  useEffect(() => {
+    photoModeRef.current = photoMode;
+  }, [photoMode]);
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    recordingStartRef.current = performance.now();
+    const id = window.setInterval(() => {
+      setRecordingSeconds(Math.floor((performance.now() - recordingStartRef.current) / 1000));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isRecording]);
 
   useEffect(() => {
     screenRef.current = screen;
@@ -308,6 +351,8 @@ export default function App() {
 
   const mutedRef = useRef<boolean>(muted);
   const qualityRef = useRef<GraphicsQuality>(quality);
+  const rtxEnabledRef = useRef<boolean>(rtxEnabled);
+  const aaModeRef = useRef<AntiAliasingMode>(aaMode);
   const mpProfileRef = useRef<SavedMpProfile>({
     characterId: mpCharacterId,
     custom: mpCustom,
@@ -323,6 +368,12 @@ export default function App() {
   useEffect(() => {
     qualityRef.current = quality;
   }, [quality]);
+  useEffect(() => {
+    rtxEnabledRef.current = rtxEnabled;
+  }, [rtxEnabled]);
+  useEffect(() => {
+    aaModeRef.current = aaMode;
+  }, [aaMode]);
   useEffect(() => {
     mpProfileRef.current = { characterId: mpCharacterId, custom: mpCustom, roomId: mpRoomId };
   }, [mpCharacterId, mpCustom, mpRoomId]);
@@ -344,6 +395,8 @@ export default function App() {
       chapterIndex: eng.chapterIndex,
       score: eng.score,
       quality: qualityRef.current,
+      rtxEnabled: rtxEnabledRef.current,
+      aaMode: aaModeRef.current,
       muted: mutedRef.current,
       cyberRecords: cyberRecordsRef.current,
       upgrades: upgradesRef.current,
@@ -408,9 +461,14 @@ export default function App() {
         } catch {
           // ignore storage quota errors
         }
-        if (cloudSave.quality) {
-          setQuality(cloudSave.quality);
-          engineRef.current?.applyQuality(cloudSave.quality);
+        if (cloudSave.quality || typeof cloudSave.rtxEnabled === 'boolean' || cloudSave.aaMode) {
+          const nextQ = cloudSave.quality ? normalizeGraphicsQuality(cloudSave.quality) : qualityRef.current;
+          const nextRtx = typeof cloudSave.rtxEnabled === 'boolean' ? cloudSave.rtxEnabled : rtxEnabledRef.current;
+          const nextAa: AntiAliasingMode = cloudSave.aaMode ?? aaModeRef.current;
+          setQuality(nextQ);
+          setRtxEnabled(nextRtx);
+          setAaMode(nextAa);
+          engineRef.current?.applyGraphicsSettings({ quality: nextQ, rtxEnabled: nextRtx, aaMode: nextAa });
         }
         if (typeof cloudSave.muted === 'boolean') {
           setMuted(cloudSave.muted);
@@ -450,7 +508,10 @@ export default function App() {
 
     let engine: StarfallGameEngine | null = null;
     try {
-      engine = new StarfallGameEngine(el, quality, {
+      engine = new StarfallGameEngine(
+        el,
+        quality,
+        {
         onHudUpdate: (snap) => setHud(snap),
         onDialogueTrigger: (lines) => {
           setDialogue(lines);
@@ -506,9 +567,9 @@ export default function App() {
           setScreen('playing');
           engine?.setPaused(false, false);
           if (engine?.currentWorldZone === 'ares_city') {
-            showToast('Город Арес (4K): Собери 7 Изумрудов Хаоса среди руин и джунглей!');
+            showToast('Акт II · Город Арес: Собери 7 Эхо-Изумрудов и останови перезапись мира!');
           } else {
-            showToast('Беги вперёд к Первому Монолиту [Shift] или поговори с Тейлзом [G]!');
+            showToast('Прими сигнал SOS от Тейлза [G] или беги к Первому Монолиту [Shift]!');
           }
         },
         onActivityReward: (reward, activityId) => {
@@ -540,7 +601,9 @@ export default function App() {
           engine?.applyShopUpgrades(next);
           persistProgress(true);
         },
-      });
+        },
+        { quality, rtxEnabled, aaMode }
+      );
       engineRef.current = engine;
     } catch (err) {
       console.error('[StarfallGameEngine] init failed:', err);
@@ -711,8 +774,68 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'KeyP') {
+        if (photoModeRef.current) {
+          engineRef.current?.setPhotoMode(false);
+          setPhotoMode(false);
+          setPhotoUiHidden(false);
+          setScreen('playing');
+          return;
+        }
+        if ((screen === 'playing' || screen === 'paused') && !dialogue && !cyberClearResult && !worldMapOpen && !shopOpen) {
+          const initial = engineRef.current?.setPhotoMode(true, (d) =>
+            setPhotoValues((prev) => ({ ...prev, dist: d }))
+          );
+          if (initial) setPhotoValues(initial);
+          setPhotoUiHidden(false);
+          setPhotoMode(true);
+          setScreen('playing');
+          return;
+        }
+      }
+      if (e.code === 'KeyH' && photoModeRef.current) {
+        setPhotoUiHidden((v) => !v);
+        return;
+      }
+      if (e.code === 'F9') {
+        if (e.repeat) return;
+        e.preventDefault();
+        const eng = engineRef.current;
+        if (!eng) return;
+        if (isRecordingRef.current || eng.isRecordingGameplay()) {
+          eng.stopGameplayRecording();
+          setIsRecording(false);
+        } else if (screen === 'playing' || screen === 'paused') {
+          const started = eng.startGameplayRecording(
+            (blob, ext) => {
+              setIsRecording(false);
+              const url = URL.createObjectURL(blob);
+              const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `sonic-gameplay-1080p-${stamp}.${ext}`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+              showToast(`Видео 1080p сохранено (.${ext})!`);
+            },
+            (reason) => {
+              setIsRecording(false);
+              showToast(reason);
+            }
+          );
+          if (started) {
+            setIsRecording(true);
+            showToast('Запись Full HD 1920×1080 началась (F9 — стоп)');
+          } else {
+            showToast('Браузер не поддерживает запись видео');
+          }
+        }
+        return;
+      }
       if (e.code === 'KeyM') {
-        if (screen === 'playing' && !dialogue && !cyberClearResult) {
+        if (!photoModeRef.current && screen === 'playing' && !dialogue && !cyberClearResult) {
           setWorldMapOpen((v) => !v);
           return;
         }
@@ -723,6 +846,13 @@ export default function App() {
         return;
       }
       if (e.code === 'Escape') {
+        if (photoModeRef.current) {
+          engineRef.current?.setPhotoMode(false);
+          setPhotoMode(false);
+          setPhotoUiHidden(false);
+          setScreen('playing');
+          return;
+        }
         if (worldMapOpen) {
           setWorldMapOpen(false);
           return;
@@ -753,11 +883,28 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, dialogue, cyberClearResult, mpLobbyInSession, worldMapOpen]);
+  }, [screen, dialogue, cyberClearResult, mpLobbyInSession, worldMapOpen, shopOpen]);
 
   const handleChangeQuality = (q: GraphicsQuality) => {
     setQuality(q);
-    engineRef.current?.applyQuality(q);
+    qualityRef.current = q;
+    engineRef.current?.applyGraphicsSettings({ quality: q });
+    persistProgress(false);
+  };
+
+  const handleToggleRtx = () => {
+    const next = !rtxEnabledRef.current;
+    setRtxEnabled(next);
+    rtxEnabledRef.current = next;
+    engineRef.current?.applyGraphicsSettings({ rtxEnabled: next });
+    persistProgress(false);
+  };
+
+  const handleChangeAaMode = (mode: AntiAliasingMode) => {
+    setAaMode(mode);
+    aaModeRef.current = mode;
+    engineRef.current?.applyGraphicsSettings({ aaMode: mode });
+    persistProgress(false);
   };
 
   const handleToggleMute = () => {
@@ -774,10 +921,30 @@ export default function App() {
     }
     setCyberClearResult(null);
     setDialogue(null);
+    setComicReplayReturn(null);
+    soundEngine.setMusicMode('title', 0.55);
+    engineRef.current?.startComicStory(0);
+    setScreen('story_comic');
+  };
+
+  const handleComicFinish = () => {
+    soundEngine.init();
+    soundEngine.playBoost(false);
+    setCyberClearResult(null);
+    setDialogue(null);
+    setComicReplayReturn(null);
+    engineRef.current?.stopComicStory();
     engineRef.current?.exitMultiplayerMode();
     engineRef.current?.resetWorldRun(true);
     setScreen('cutscene');
     engineRef.current?.startIntroCutscene();
+  };
+
+  const handleOpenStoryReplay = (from: 'title' | 'paused') => {
+    soundEngine.init();
+    setComicReplayReturn(from);
+    engineRef.current?.startComicStory(0);
+    setScreen('story_comic');
   };
 
   const handleOpenLeaderboard = useCallback(async () => {
@@ -922,13 +1089,109 @@ export default function App() {
   const handleRefillShop = () => {
     const eng = engineRef.current;
     if (!eng) return;
-    if (!eng.spendRings(15)) {
-      showToast('Недостаточно колец (нужно 15)!');
+    if (!eng.spendRings(REFILL_RING_COST)) {
+      showToast(`Недостаточно колец (нужно ${REFILL_RING_COST})!`);
       return;
     }
     eng.refillBoostAndHp();
     persistProgress(true);
     showToast('Буст и HP полностью восстановлены!');
+  };
+
+  const handleEnterPhotoMode = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setWorldMapOpen(false);
+    setShopOpen(false);
+    const initial = eng.setPhotoMode(true, (d) =>
+      setPhotoValues((prev) => ({ ...prev, dist: d }))
+    );
+    setPhotoValues(initial);
+    setPhotoUiHidden(false);
+    setPhotoMode(true);
+    setScreen('playing');
+  };
+
+  const handleExitPhotoMode = () => {
+    engineRef.current?.setPhotoMode(false);
+    setPhotoMode(false);
+    setPhotoUiHidden(false);
+    setScreen('playing');
+  };
+
+  const handleUpdatePhotoCamera = (patch: Partial<PhotoCameraValues>) => {
+    setPhotoValues((prev) => ({ ...prev, ...patch }));
+    engineRef.current?.updatePhotoCamera(patch);
+  };
+
+  const handleResetPhotoCamera = () => {
+    const reset = engineRef.current?.resetPhotoCamera();
+    if (reset) setPhotoValues(reset);
+  };
+
+  const handleTogglePhotoUi = () => {
+    setPhotoUiHidden((prev) => {
+      const next = !prev;
+      if (next) {
+        showToast('Панель скрыта. Нажмите H или коснитесь 2 раза, чтобы вернуть.');
+      }
+      return next;
+    });
+  };
+
+  const handleToggleRecording = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (isRecordingRef.current || eng.isRecordingGameplay()) {
+      eng.stopGameplayRecording();
+      setIsRecording(false);
+      return;
+    }
+    const started = eng.startGameplayRecording(
+      (blob, ext) => {
+        setIsRecording(false);
+        const url = URL.createObjectURL(blob);
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `sonic-gameplay-1080p-${stamp}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast(`Видео 1080p сохранено (.${ext})!`);
+      },
+      (reason) => {
+        setIsRecording(false);
+        showToast(reason);
+      }
+    );
+    if (started) {
+      setIsRecording(true);
+      showToast('Запись Full HD 1920×1080 началась (F9 — стоп)');
+    } else {
+      showToast('Браузер не поддерживает запись видео');
+    }
+  };
+
+  const handleCaptureScreenshot = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setPhotoFlash(true);
+    window.setTimeout(() => setPhotoFlash(false), 180);
+    const dataUrl = eng.captureScreenshot(1920, 1080);
+    if (!dataUrl) {
+      showToast('Не удалось сохранить снимок');
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `sonic-photo-1920x1080-${stamp}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast('Снимок 1920×1080 сохранён!');
   };
 
   const handleBuyOrToggleAura = (aura: AuraDef) => {
@@ -996,6 +1259,8 @@ export default function App() {
         <TitleOverlay
           hasSave={hasSave}
           quality={quality}
+          rtxEnabled={rtxEnabled}
+          aaMode={aaMode}
           muted={muted}
           touchMode={touchMode}
           lang={lang}
@@ -1006,9 +1271,27 @@ export default function App() {
           onYandexLogin={handleYandexLogin}
           onStartNew={handleStartNew}
           onContinue={handleContinue}
+          onOpenStory={() => handleOpenStoryReplay('title')}
           onOpenMultiplayer={() => handleOpenMultiplayerLobby(false)}
           onChangeQuality={handleChangeQuality}
+          onToggleRtx={handleToggleRtx}
+          onChangeAaMode={handleChangeAaMode}
           onToggleMute={handleToggleMute}
+        />
+      )}
+
+      {screen === 'story_comic' && (
+        <StoryComicOverlay
+          lang={lang}
+          isReplay={comicReplayReturn !== null}
+          onSelectPanel={(idx) => engineRef.current?.setComicPanel(idx)}
+          onFinish={handleComicFinish}
+          onClose={() => {
+            engineRef.current?.stopComicStory();
+            const ret = comicReplayReturn || 'title';
+            setComicReplayReturn(null);
+            setScreen(ret);
+          }}
         />
       )}
 
@@ -1058,10 +1341,104 @@ export default function App() {
         />
       )}
 
-      {screen === 'playing' && (
+      {screen === 'playing' && !photoMode && hud.cyberStage?.id === 'portal_rescue_tails' && (() => {
+        const rubyIntensity = Math.min(1, 0.38 + hud.cyberStage.progressPct / 160);
+        return (
+          <div className="fixed inset-0 z-10 pointer-events-none overflow-hidden select-none" aria-hidden="true">
+            {/* Sonic Forces Phantom Ruby prismatic outer edge vignette (center stays 100% clear) */}
+            <div
+              className="absolute inset-0 transition-opacity duration-500"
+              style={{
+                background:
+                  'radial-gradient(ellipse at 50% 48%, transparent 52%, rgba(190,18,60,0.22) 78%, rgba(88,28,135,0.48) 100%)',
+                opacity: 0.72 + rubyIntensity * 0.28,
+              }}
+            />
+            <div
+              className="absolute inset-0 transition-shadow duration-500"
+              style={{
+                boxShadow: `inset 0 0 ${72 + Math.round(rubyIntensity * 58)}px rgba(225,29,72,0.52), inset 0 0 ${34 + Math.round(rubyIntensity * 28)}px rgba(192,38,211,0.36)`,
+              }}
+            />
+            {/* Soft magenta-crimson chromatic corner glows */}
+            <div
+              className="absolute -top-16 -left-16 w-64 h-64 rounded-full blur-3xl animate-pulse"
+              style={{ background: 'rgba(244,63,94,0.28)', animationDuration: '2.8s' }}
+            />
+            <div
+              className="absolute -top-16 -right-16 w-64 h-64 rounded-full blur-3xl animate-pulse"
+              style={{ background: 'rgba(168,85,247,0.26)', animationDuration: '3.2s' }}
+            />
+            <div
+              className="absolute -bottom-20 -left-16 w-72 h-72 rounded-full blur-3xl animate-pulse"
+              style={{ background: 'rgba(192,38,211,0.24)', animationDuration: '3.5s' }}
+            />
+            <div
+              className="absolute -bottom-20 -right-16 w-72 h-72 rounded-full blur-3xl animate-pulse"
+              style={{ background: 'rgba(225,29,72,0.28)', animationDuration: '2.6s' }}
+            />
+            {/* Phantom Ruby faceted prism shards strictly along the outer corners */}
+            <div
+              className="absolute top-[16%] left-[1.8%] w-3.5 h-3.5 rotate-45 bg-rose-500/70 border border-pink-200/80 shadow-[0_0_14px_rgba(244,63,94,0.9)] animate-pulse"
+              style={{ animationDuration: '1.9s' }}
+            />
+            <div
+              className="absolute top-[24%] left-[3.6%] w-2 h-2 rotate-45 bg-fuchsia-400/75 border border-white/70 shadow-[0_0_10px_rgba(217,70,239,0.85)] animate-pulse"
+              style={{ animationDuration: '2.5s' }}
+            />
+            <div
+              className="absolute top-[18%] right-[2.2%] w-3.5 h-3.5 rotate-45 bg-fuchsia-500/70 border border-pink-200/80 shadow-[0_0_14px_rgba(192,38,211,0.9)] animate-pulse"
+              style={{ animationDuration: '2.2s' }}
+            />
+            <div
+              className="absolute top-[29%] right-[3.8%] w-2.5 h-2.5 rotate-45 bg-rose-400/75 border border-white/70 shadow-[0_0_10px_rgba(244,63,94,0.85)] animate-pulse"
+              style={{ animationDuration: '1.7s' }}
+            />
+            <div
+              className="absolute bottom-[20%] left-[2.4%] w-3 h-3 rotate-45 bg-rose-500/65 border border-pink-200/70 shadow-[0_0_12px_rgba(244,63,94,0.8)] animate-pulse"
+              style={{ animationDuration: '2.4s' }}
+            />
+            <div
+              className="absolute bottom-[24%] right-[2.5%] w-3 h-3 rotate-45 bg-purple-500/65 border border-fuchsia-200/75 shadow-[0_0_12px_rgba(168,85,247,0.85)] animate-pulse"
+              style={{ animationDuration: '2.1s' }}
+            />
+            {/* Tiny outer-edge reality glitch blocks (never crossing the viewport center) */}
+            <div
+              className="absolute top-[42%] left-0 w-3 h-5 bg-rose-500/45 border-r border-white/50 animate-pulse"
+              style={{ animationDuration: '1.3s' }}
+            />
+            <div
+              className="absolute top-[56%] left-0 w-2 h-8 bg-fuchsia-500/40 animate-pulse"
+              style={{ animationDuration: '1.7s' }}
+            />
+            <div
+              className="absolute top-[38%] right-0 w-2.5 h-7 bg-fuchsia-500/45 border-l border-white/50 animate-pulse"
+              style={{ animationDuration: '1.5s' }}
+            />
+            <div
+              className="absolute top-[60%] right-0 w-3 h-4 bg-rose-500/45 animate-pulse"
+              style={{ animationDuration: '1.2s' }}
+            />
+            {/* Subtle faceted corner frame brackets in Phantom Ruby crimson/violet */}
+            <div className="absolute top-2.5 left-2.5 w-7 h-7 border-t-2 border-l-2 border-rose-400/80 shadow-[-2px_-2px_10px_rgba(244,63,94,0.45)]" />
+            <div className="absolute top-2.5 right-2.5 w-7 h-7 border-t-2 border-r-2 border-fuchsia-400/80 shadow-[2px_-2px_10px_rgba(192,38,211,0.45)]" />
+            <div className="absolute bottom-2.5 left-2.5 w-7 h-7 border-b-2 border-l-2 border-fuchsia-400/80 shadow-[-2px_2px_10px_rgba(192,38,211,0.45)]" />
+            <div className="absolute bottom-2.5 right-2.5 w-7 h-7 border-b-2 border-r-2 border-rose-400/80 shadow-[2px_2px_10px_rgba(244,63,94,0.45)]" />
+            {/* Compact Phantom Ruby SOS pill neatly below the top-center stage timer (zero overlap) */}
+            <div className="absolute top-[106px] left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1 bg-slate-950/70 border border-rose-400/65 rounded-sm backdrop-blur-sm shadow-[0_0_16px_rgba(225,29,72,0.4)] text-[10px] sm:text-[11px] font-display font-bold tracking-widest text-rose-200 uppercase whitespace-nowrap">
+              <span className="w-2 h-2 rotate-45 bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.95)] animate-ping" />
+              <span>{lang === 'en' ? 'PHANTOM RUBY · SOS SIGNAL' : 'ФАНТОМНЫЙ РУБИН · СИГНАЛ SOS'}</span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {screen === 'playing' && !photoMode && (
         <GameHud
           hud={hud}
           quality={quality}
+          rtxEnabled={rtxEnabled}
+          aaMode={aaMode}
           muted={muted}
           touchMode={touchMode}
           toast={toast}
@@ -1072,7 +1449,13 @@ export default function App() {
             setScreen('paused');
             engineRef.current?.setPaused(true, false);
           }}
+          onEnterPhotoMode={handleEnterPhotoMode}
+          isRecording={isRecording}
+          recordingSeconds={recordingSeconds}
+          onToggleRecording={handleToggleRecording}
           onChangeQuality={handleChangeQuality}
+          onToggleRtx={handleToggleRtx}
+          onChangeAaMode={handleChangeAaMode}
           onToggleMute={handleToggleMute}
           onToggleTouchMode={() => setTouchMode((v) => !v)}
           onCycleWeather={() => engineRef.current?.cycleWeather()}
@@ -1106,6 +1489,22 @@ export default function App() {
           onLaunchAresEvent={(kind) => engineRef.current?.launchAresEvent(kind)}
           onLaunchActivity={(kind) => engineRef.current?.launchWorldActivity(kind)}
           completedActivities={upgrades.completedActivities || []}
+        />
+      )}
+
+      {photoMode && (
+        <PhotoModeOverlay
+          values={photoValues}
+          uiHidden={photoUiHidden}
+          weather={hud.weather}
+          showWeatherButton={!hud.cyberStage}
+          flashActive={photoFlash}
+          onToggleUi={handleTogglePhotoUi}
+          onChange={handleUpdatePhotoCamera}
+          onReset={handleResetPhotoCamera}
+          onCapture={handleCaptureScreenshot}
+          onCycleWeather={() => engineRef.current?.cycleWeather()}
+          onExit={handleExitPhotoMode}
         />
       )}
 
@@ -1152,29 +1551,79 @@ export default function App() {
               </p>
             </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-sky-100/75">Графика 4K RTX</div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-white/8 border border-white/15 rounded-2xl">
-                {(
-                  [
-                    { id: 'ultra4k', label: '4K RTX' },
-                    { id: 'high', label: 'Высокое' },
-                    { id: 'performance', label: '60 FPS' },
-                  ] as const
-                ).map((q) => (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-sky-100/80">
+                  <span>Качество графики</span>
+                  <span className="text-[11px] text-sky-200/75 tabular-nums">{hud.fps} FPS</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 p-1 bg-white/8 border border-white/15 rounded-2xl">
+                  {(
+                    [
+                      { id: 'extreme', label: 'Экстрим' },
+                      { id: 'high', label: 'Высокие' },
+                      { id: 'medium', label: 'Средние' },
+                      { id: 'low', label: 'Низкие' },
+                    ] as const
+                  ).map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => handleChangeQuality(q.id)}
+                      className={`min-h-[38px] py-1.5 px-1 text-[11px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                        quality === q.id
+                          ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
+                          : 'text-white/80 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[auto_1fr] gap-2 items-end">
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-sky-100/75">Лучи RTX</div>
                   <button
-                    key={q.id}
                     type="button"
-                    onClick={() => handleChangeQuality(q.id)}
-                    className={`min-h-[40px] py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                      quality === q.id
-                        ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_12px_rgba(186,230,253,0.28)]'
-                        : 'text-white/80 hover:text-white hover:bg-white/10'
+                    onClick={handleToggleRtx}
+                    className={`min-h-[40px] min-w-[108px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer whitespace-nowrap ${
+                      rtxEnabled
+                        ? 'bg-sky-100/92 text-slate-900 border-white shadow-[0_4px_14px_rgba(186,230,253,0.35)]'
+                        : 'bg-white/10 text-white/80 border-white/15 hover:bg-white/16 hover:text-white'
                     }`}
                   >
-                    {q.label}
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{rtxEnabled ? 'RTX: Вкл' : 'RTX: Выкл'}</span>
                   </button>
-                ))}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-sky-100/75">Сглаживание</div>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-white/8 border border-white/15 rounded-xl">
+                    {(
+                      [
+                        { id: 'off', label: 'Выкл' },
+                        { id: 'fxaa', label: 'FXAA' },
+                        { id: 'smaa', label: 'SMAA' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handleChangeAaMode(m.id)}
+                        className={`min-h-[32px] py-1 text-[11px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                          aaMode === m.id
+                            ? 'bg-sky-100/92 text-slate-900 shadow-[0_3px_10px_rgba(186,230,253,0.25)]'
+                            : 'text-white/75 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1308,6 +1757,41 @@ export default function App() {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  onClick={handleEnterPhotoMode}
+                  className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 bg-sky-200/18 hover:bg-sky-200/28 text-sky-50 font-semibold text-xs sm:text-sm rounded-xl border border-sky-100/35 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 text-sky-100 shrink-0" />
+                  <span className="truncate">{lang === 'en' ? 'Photo [P]' : 'Фоторежим [P]'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleRecording}
+                  className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 font-semibold text-xs sm:text-sm rounded-xl border active:scale-[0.98] transition-all cursor-pointer ${
+                    isRecording
+                      ? 'bg-rose-500/30 hover:bg-rose-500/42 text-rose-50 border-rose-300/55'
+                      : 'bg-white/10 hover:bg-white/18 text-white/90 border-white/18'
+                  }`}
+                >
+                  {isRecording ? (
+                    <>
+                      <Square className="w-3.5 h-3.5 fill-current text-rose-200 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'en' ? 'Stop' : 'Стоп'} ({Math.floor(recordingSeconds / 60)}:
+                        {String(recordingSeconds % 60).padStart(2, '0')})
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Video className="w-4 h-4 text-rose-200 shrink-0" />
+                      <span className="truncate">{lang === 'en' ? 'Record [F9]' : 'Запись [F9]'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
                   onClick={handleOpenLeaderboard}
                   className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/18 text-amber-100 font-semibold text-xs rounded-xl border border-amber-100/25 cursor-pointer transition-colors"
                 >
@@ -1399,6 +1883,15 @@ export default function App() {
                 </>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenStoryReplay('paused')}
+                    className="min-h-[44px] flex items-center justify-center gap-2 w-full py-2.5 bg-amber-200/18 hover:bg-amber-200/28 text-amber-50 font-semibold text-sm rounded-xl border border-amber-100/35 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-amber-200" />
+                    <span>{lang === 'en' ? 'Story Comic (Prologue)' : 'Сюжетный комикс (Пролог)'}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -1690,13 +2183,13 @@ export default function App() {
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
               {engineRef.current?.currentWorldZone === 'ares_city'
-                ? 'Город Арес освобождён!'
+                ? 'Финал: Мир Звездопада спасён!'
                 : 'Остров Кронос спасён!'}
             </h2>
             <p className="text-sm text-sky-50/85 leading-relaxed">
               {engineRef.current?.currentWorldZone === 'ares_city'
-                ? 'Ты сокрушил крылатого Титана «Виверн», исследовал 4K-небоскрёбы и густые джунгли и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме над мегаполисом открыт.'
-                : 'Ты сокрушил Колосса «Гиганто», раскрыл тайны Древних и обуздал силу всех 7 Изумрудов Хаоса! Свободный полёт в Супер-Форме по всему острову Кронос открыт.'}
+                ? 'Вместе с освобождённым Тейлзом и союзницей Сейдж ты сокрушил крылатого Титана «Виверн», разрушил Главное Ядро сбоя и остановил цифровую перезапись! Цифровой шторм рассеялся — Кронос и Город Арес наконец свободны.'
+                : 'Ты сокрушил Колосса «Гиганто», освободил Тейлза из Кибер-Тюрьмы и обуздал силу всех 7 Изумрудов Хаоса!'}
             </p>
             <div className="flex justify-center gap-6 py-3 border-y border-white/14 text-sm">
               <div>

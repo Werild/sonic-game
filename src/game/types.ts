@@ -1,10 +1,26 @@
 import * as THREE from 'three';
 
-export type GraphicsQuality = 'ultra4k' | 'high' | 'performance';
+export type GraphicsQuality = 'extreme' | 'high' | 'medium' | 'low';
+export type LegacyGraphicsQuality = GraphicsQuality | 'ultra4k' | 'performance';
+export type AntiAliasingMode = 'off' | 'fxaa' | 'smaa';
+
+export interface GraphicsSettings {
+  quality: GraphicsQuality;
+  rtxEnabled: boolean;
+  aaMode: AntiAliasingMode;
+}
+
+export function normalizeGraphicsQuality(q?: string | null): GraphicsQuality {
+  if (q === 'extreme' || q === 'ultra4k') return 'extreme';
+  if (q === 'high') return 'high';
+  if (q === 'medium') return 'medium';
+  if (q === 'low' || q === 'performance') return 'low';
+  return 'high';
+}
 
 export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'starfall';
 
-export type GameScreen = 'title' | 'multiplayer_lobby' | 'cutscene' | 'playing' | 'paused' | 'victory';
+export type GameScreen = 'title' | 'story_comic' | 'multiplayer_lobby' | 'cutscene' | 'playing' | 'paused' | 'victory';
 
 export type PlayableCharacterId =
   | 'sonic'
@@ -392,6 +408,10 @@ export interface GrindRail {
   id: string;
   curve: THREE.CatmullRomCurve3;
   length: number;
+  isLoopTube?: boolean;
+  loopCenter?: THREE.Vector3;
+  loopNormal?: THREE.Vector3;
+  tubeRadius?: number;
 }
 
 export interface SpringPad {
@@ -486,7 +506,9 @@ export interface SavedProgress {
   memoryTokens: number;
   chapterIndex: number;
   score: number;
-  quality: GraphicsQuality;
+  quality: GraphicsQuality | 'ultra4k' | 'performance';
+  rtxEnabled?: boolean;
+  aaMode?: AntiAliasingMode;
   muted: boolean;
   cyberRecords?: Record<string, CyberStageRecord>;
   upgrades?: RingShopUpgrades;

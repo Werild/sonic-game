@@ -10,7 +10,7 @@ import {
   VerticalSurface,
 } from './types';
 import { ProceduralTextures } from './shaders';
-import { createEnemyModel } from './characters';
+import { createEnemyModel, createTailsModel } from './characters';
 import { RingInstanceData } from './world';
 import {
   addFrontiersEternalHighwayScenery,
@@ -179,6 +179,23 @@ export const CYBER_STAGES: CyberStageMeta[] = [
   },
 ];
 
+export const RESCUE_STAGE_META: CyberStageMeta = {
+  id: 'portal_rescue_tails',
+  code: 'SOS',
+  title: 'Кибер-Тюрьма · Спасение Тейлза',
+  subtitle: 'Сюжетный уровень · Прорвись сквозь сбой к цифровой камере и освободи Тейлза!',
+  projection: '3d',
+  sRankTime: 28,
+  sRankMinRedRings: 2,
+  aRankTime: 42,
+  bRankTime: 60,
+  accentHex: 0x22d3ee,
+  fogHex: 0x0a192f,
+  fogDensity: 0.0009,
+  showOcean: false,
+  nextStageId: null,
+};
+
 export interface RedRingItem {
   id: string;
   index: number;
@@ -231,7 +248,10 @@ function makeCanvasTex(size: number, draw: (ctx: CanvasRenderingContext2D, s: nu
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 16;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -548,7 +568,10 @@ export function buildCyberStage(
   textures: ProceduralTextures,
   compactMode = false
 ): CyberStageInstance {
-  const meta = CYBER_STAGES.find((s) => s.id === stageId) ?? CYBER_STAGES[0];
+  const meta =
+    stageId === RESCUE_STAGE_META.id
+      ? RESCUE_STAGE_META
+      : CYBER_STAGES.find((s) => s.id === stageId) ?? CYBER_STAGES[0];
   const group = new THREE.Group();
   scene.add(group);
 
@@ -569,6 +592,9 @@ export function buildCyberStage(
   const redRings: RedRingItem[] = [];
   const checkpoints: THREE.Vector3[] = [new THREE.Vector3(0, 0.2, 6)];
   const animatedObjects: { mesh: THREE.Object3D; kind: 'bubble' | 'arch' | 'palm'; baseY: number; phase: number }[] = [];
+  let rescueCageOuter: THREE.Mesh | null = null;
+  let rescueCageInner: THREE.Mesh | null = null;
+  let rescueTailsMesh: THREE.Group | null = null;
 
   // Choose Stage-Specific Surface Textures (512px compact on mobile / 1024px desktop)
   let topTex: THREE.CanvasTexture;
@@ -592,7 +618,7 @@ export function buildCyberStage(
   } else if (stageId === 'portal_1_7') {
     topTex = createStarfallCanyonTexture(texSize);
     disposableTextures.push(topTex);
-  } else if (stageId === 'portal_1_8') {
+  } else if (stageId === 'portal_1_8' || stageId === RESCUE_STAGE_META.id) {
     topTex = createHyperCitadelTexture(texSize);
     disposableTextures.push(topTex);
   } else {
@@ -2073,6 +2099,135 @@ export function buildCyberStage(
     addBoostPad('1_8_bp8', 0, 22, -1560, 0, -1, 62);
     pushRingLine(0, 23.2, -1484, 0, 23.2, -1616, 14);
     goalPos = new THREE.Vector3(0, 24.8, -1638);
+  } else if (stageId === RESCUE_STAGE_META.id) {
+    // -------- STORY STAGE: CYBER PRISON — RESCUE TAILS (~680m high-speed 3D dash) --------
+    // Segment 1: Breach Highway
+    addDeck(0, -68, 22, 168, 0, 2);
+    addBoostPad('rescue_bp1', 0, 0.1, -18, 0, -1, 58);
+    addBoostPad('rescue_bp2', -4.5, 0.7, -72, 0, -1, 60);
+    addBoostPad('rescue_bp2b', 4.5, 0.7, -72, 0, -1, 60);
+    pushRingLine(0, 1.3, -26, 0, 2.4, -124, 12);
+    addEnemy('rescue_e1', -4.5, 1.8, -110);
+    addEnemy('rescue_e2', 4.5, 1.8, -124);
+
+    // Segment 2: Ascending Cyber Jump + Twin Grind Rail Over Digital Abyss
+    addCurvedRamp('rescue_ramp1', 0, 2.0, -142, 11, 10);
+    addDeck(0, -238, 20, 178, 2, 10);
+    addSpring('rescue_sp1', 0, 2.2, -158, 0, 34, -22);
+    addDashRing('rescue_dr1', 0, 16.5, -182, 0, 0.1, -1, 58);
+    addRail('rescue_rail1', [
+      [0, 14.5, -198],
+      [-6.5, 16.5, -236],
+      [6.5, 15.5, -274],
+      [0, 13.0, -310],
+    ]);
+    pushRingLine(-5, 17.5, -230, 5, 16.5, -274, 9);
+    addRedRing(0, -6.5, 19.0, -236);
+
+    // Segment 3: Mid-Core Firewall Plaza (Checkpoint + Shield Guardian)
+    addDeck(0, -388, 28, 160, 10, 14);
+    checkpoints.push(new THREE.Vector3(0, 10.6, -322));
+    addBoostPad('rescue_bp3', 0, 10.8, -340, 0, -1, 58);
+    addEnemy('rescue_e3', 0, 12.6, -396, 'shield_guardian');
+    addEnemy('rescue_e4', -6.5, 12.8, -414);
+    addEnemy('rescue_e5', 6.5, 12.8, -414);
+    addRedRing(1, 0, 15.0, -400);
+
+    // Segment 4: Final Prison Causeway — Straight toward Tails' Digital Cell!
+    addDeck(0, -566, 30, 212, 14, 16);
+    checkpoints.push(new THREE.Vector3(0, 14.5, -472));
+    addBoostPad('rescue_bp4', 0, 14.6, -490, 0, -1, 62);
+    addBoostPad('rescue_bp5', -5, 15.2, -552, 0, -1, 62);
+    addBoostPad('rescue_bp5b', 5, 15.2, -552, 0, -1, 62);
+    addDashRing('rescue_dr2', 0, 18.0, -594, 0, 0.04, -1, 60);
+    pushRingLine(0, 16.0, -502, 0, 17.4, -622, 14);
+    addRedRing(2, 0, 19.2, -578);
+
+    // Final Rescue Sanctuary Platform around Goal (wide & deep so boosting/jumping never overshoots)
+    addDeck(0, -696, 48, 128, 16, 16);
+    goalPos = new THREE.Vector3(0, 18.0, -666);
+
+    // Iconic 3D Tails trapped inside glowing Digital Prison Cube at Goal!
+    const prisonGroup = new THREE.Group();
+    prisonGroup.position.set(0, 16.05, -666);
+
+    const prisonBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(5.6, 6.2, 0.35, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xec4899,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    prisonBase.position.y = 0.12;
+    prisonGroup.add(prisonBase);
+
+    const tailsPrisoner = createTailsModel(textures);
+    tailsPrisoner.scale.setScalar(1.18);
+    tailsPrisoner.position.set(0, 0.3, 0);
+    prisonGroup.add(tailsPrisoner);
+    rescueTailsMesh = tailsPrisoner;
+
+    const cageOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(4.6, 0.22, 12, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    cageOuter.position.y = 2.0;
+    prisonGroup.add(cageOuter);
+    rescueCageOuter = cageOuter;
+
+    const cageInner = new THREE.Mesh(
+      new THREE.TorusGeometry(3.4, 0.16, 10, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    cageInner.position.y = 2.0;
+    cageInner.rotation.x = Math.PI * 0.35;
+    prisonGroup.add(cageInner);
+    rescueCageInner = cageInner;
+
+    const prismShell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(3.1, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    prismShell.position.y = 2.0;
+    prisonGroup.add(prismShell);
+
+    const beaconPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.9, 2.8, 56, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    beaconPillar.position.y = 28;
+    prisonGroup.add(beaconPillar);
+
+    group.add(prisonGroup);
   }
 
   // ---- Sonic Frontiers Architectural & Atmospheric Stage Dressing ----
@@ -2241,6 +2396,20 @@ export function buildCyberStage(
 
     goalOuter.rotation.z += dt * 1.4;
     goalInner.rotation.z -= dt * 2.2;
+    if (rescueCageOuter) {
+      rescueCageOuter.rotation.y += dt * 1.65;
+      rescueCageOuter.rotation.x += dt * 0.8;
+    }
+    if (rescueCageInner) {
+      rescueCageInner.rotation.z -= dt * 2.1;
+      rescueCageInner.rotation.y += dt * 1.1;
+    }
+    if (rescueTailsMesh) {
+      rescueTailsMesh.position.y = 0.35 + Math.sin(time * 2.8) * 0.22;
+      rescueTailsMesh.rotation.y = Math.sin(time * 1.2) * 0.35;
+      const tailsPart = rescueTailsMesh.getObjectByName('twinTails');
+      if (tailsPart) tailsPart.rotation.z = Math.sin(time * 7.5) * 0.34;
+    }
 
     for (let i = 0; i < animatedObjects.length; i++) {
       const ao = animatedObjects[i];

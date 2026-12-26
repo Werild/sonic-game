@@ -3,9 +3,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import {
+  AntiAliasingMode,
   CharacterCustomization,
   CutsceneSnapshot,
   CyberClearResult,
@@ -14,8 +18,10 @@ import {
   EmeraldMission,
   EnemyEntity,
   GraphicsQuality,
+  GraphicsSettings,
   HudSnapshot,
   MinimapMarker,
+  normalizeGraphicsQuality,
   MultiplayerChatMessage,
   PlayableCharacterId,
   RemotePlayerInfo,
@@ -73,7 +79,7 @@ import {
   skyArenaSurfaceHeightAt,
   WorldData,
 } from './world';
-import { buildCyberStage, CYBER_STAGES, CyberStageInstance } from './cyberspace';
+import { buildCyberStage, CYBER_STAGES, CyberStageInstance, RESCUE_STAGE_META } from './cyberspace';
 import { CharacterPhysics, CyloopEvent, InputState } from './physics';
 import { MultiplayerClient, WorldBossSyncPayload } from './multiplayer';
 import { soundEngine } from './audio';
@@ -89,8 +95,8 @@ import {
 export const STORY_CHAPTERS: StoryChapter[] = [
   {
     id: 0,
-    title: 'Глава I: Зов Древних Монолитов',
-    objective: 'Поговори с Тейлзом [G] или пробеги вверх по Первому Монолиту (справа спереди)',
+    title: 'Глава I: Сигнал из Кибер-Ядра',
+    objective: 'Прими сигнал SOS от Тейлза [G] или пробеги вверх по Первому Монолиту (справа спереди)',
     targetType: 'reach_monolith',
     completed: false,
   },
@@ -110,22 +116,22 @@ export const STORY_CHAPTERS: StoryChapter[] = [
   },
   {
     id: 3,
-    title: 'Глава IV: Битва с Колоссом Гиганто',
-    objective: 'Победи колоссального босса Гиганто на Северной Цитадели в Супер-Форме!',
+    title: 'Глава IV: Гиганто и спасение Тейлза',
+    objective: 'Победи Гиганто на Северной Цитадели, чтобы открыть портал в Кибер-Тюрьму Тейлза!',
     targetType: 'defeat_titan',
     completed: false,
   },
   {
     id: 4,
-    title: 'Глава V: Заросший Город Арес',
-    objective: 'Исследуй заросший руинами город и собери 7 новых Изумрудов Хаоса!',
+    title: 'Глава V: Акт II — Главное Ядро Ареса',
+    objective: 'Вместе с освобождённым Тейлзом найди 7 Эхо-Изумрудов в Заросшем Городе Арес!',
     targetType: 'gather_emeralds',
     completed: false,
   },
   {
     id: 5,
-    title: 'Глава VI: Битва с Колоссом Виверн',
-    objective: 'Победи Колосса Виверн в небе над Заросшим Городом в Супер-Форме!',
+    title: 'Глава VI: Финал — Битва с Виверном',
+    objective: 'Сокруши Виверна в Супер-Форме, чтобы остановить цифровую перезапись мира!',
     targetType: 'defeat_titan',
     completed: false,
   },
@@ -220,7 +226,7 @@ export function createInitialEmeraldMissions(): EmeraldMission[] {
   ];
 }
 
-const CUTSCENE_TOTAL_DURATION = 24.5;
+const CUTSCENE_TOTAL_DURATION = 36.0;
 const _cutCamPos = new THREE.Vector3();
 const _cutCamLook = new THREE.Vector3();
 
@@ -316,14 +322,17 @@ export class StarfallGameEngine {
   private camera!: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
+  private lastShadowMapSize = 0;
   private isSoftwareGl = false;
   private isMobile =
     typeof navigator !== 'undefined' &&
     (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
       (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches));
   private get compactMode(): boolean {
-    return this.isMobile || this.quality === 'performance';
+    return this.isMobile || this.quality === 'low';
   }
 
   private sunLight!: THREE.DirectionalLight;
@@ -411,6 +420,41 @@ export class StarfallGameEngine {
   private queuedInteract = false;
   private queuedSuper = false;
 
+  // Photo Mode State
+  private photoMode = false;
+  private photoYaw = 0;
+  private photoPitch = 0.2;
+  private photoDist = 8.5;
+  private photoPanY = 0;
+  private photoFov = 58;
+  private photoRoll = 0;
+  private photoSavedFov = 64;
+  private photoTarget = new THREE.Vector3();
+  private photoDragging = false;
+  private photoLastPointerX = 0;
+  private photoLastPointerY = 0;
+  private photoPinchDist = 0;
+  private photoKeys = new Set<string>();
+  private photoDistCallback: ((dist: number) => void) | null = null;
+
+  // Gameplay Video Recording State
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordedChunks: Blob[] = [];
+  private recordingMimeType = 'video/webm';
+  private recordingStream: MediaStream | null = null;
+  private recordingCanvasTracks: MediaStreamTrack[] = [];
+  private recordingStopCallback: ((blob: Blob, ext: string) => void) | null = null;
+  private recordingErrorCallback: ((reason: string) => void) | null = null;
+  private recordingStartedAt = 0;
+  private recordingStopRequested = false;
+  private recordingFailed = false;
+  private recordingRetriedVideoOnly = false;
+  private recordingActive = false;
+  private recordingSavedDpr = 1;
+  private recordingSavedObjectFit = '';
+  private recordingSavedStyleW = '';
+  private recordingSavedStyleH = '';
+
   // Mobile Touch Controls State
   private touchAnalogX = 0;
   private touchAnalogY = 0;
@@ -441,7 +485,13 @@ export class StarfallGameEngine {
   private rescuedKocos = 0;
   private activatedObelisks = 0;
   private defeatedPatrolSet = new Set<string>();
-  private quality: GraphicsQuality = 'ultra4k';
+  private quality: GraphicsQuality = 'high';
+  private rtxEnabled = true;
+  private aaMode: AntiAliasingMode = 'fxaa';
+  private fogQualityMul = 1.0;
+  private lastShadowsOn = true;
+  private rtxRaysGroup: THREE.Group | null = null;
+  private rtxRayMat: THREE.ShaderMaterial | null = null;
   private paused = true;
   private isTitleMusic = true;
   private boostIntensity = 0;
@@ -463,11 +513,39 @@ export class StarfallGameEngine {
   private cutsceneExplodeStage = 0;
   private cutsceneToAresCity = false;
   private cutsceneCitySwapped = false;
+  private cutsceneEndingFinale = false;
+  private endingCutsceneTriggered = false;
+  private tailsRescued = false;
+  private rescueTeleportQueued = false;
   private cutsceneBurstLight: THREE.PointLight | null = null;
   private cutsceneChargeOrb: THREE.Mesh | null = null;
   private cutsceneHeroAura: THREE.Mesh | null = null;
   private cutsceneMissiles: THREE.Mesh[] = [];
   private cutsceneSpeedLines: THREE.Mesh[] = [];
+  private comicActive = false;
+  private comicPanelIdx = 0;
+  private comicPanelTime = 0;
+  private comicGroup: THREE.Group | null = null;
+  private comicPlaneRig: TornadoPlaneRig | null = null;
+  private comicPortalGroup: THREE.Group | null = null;
+  private comicBurstGroup: THREE.Group | null = null;
+  private comicBurstShield: THREE.Mesh | null = null;
+  private comicBurstEmeralds: THREE.Mesh[] = [];
+  private comicBurstBeams: THREE.Mesh[] = [];
+  private comicSageHolo: THREE.Group | null = null;
+  private comicTitanGroup: THREE.Group | null = null;
+  private comicTitanRings: THREE.Mesh[] = [];
+  private comicSuperGroup: THREE.Group | null = null;
+  private comicSuperAura: THREE.Mesh | null = null;
+  private comicSuperEmeralds: THREE.Mesh[] = [];
+  private comicSuperFloorRing: THREE.Mesh | null = null;
+  private comicSpeedLines: THREE.Mesh[] = [];
+  private comicSavedPos = new THREE.Vector3();
+  private comicSavedYaw = 0;
+  private comicSavedVisible = true;
+  private comicSavedFov = 58;
+  private comicSavedPaused = true;
+  private comicSavedTitleMusic = true;
   private disposed = false;
 
   // Multiplayer & Character Customization State
@@ -643,10 +721,13 @@ export class StarfallGameEngine {
       onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
       onCutsceneFinish?: () => void;
       onActivityReward?: (reward: WorldActivityReward, activityId: WorldEventKind, title: string) => void;
-    }
+    },
+    initialGraphics?: Partial<GraphicsSettings>
   ) {
     this.container = container;
-    this.quality = initialQuality;
+    this.quality = normalizeGraphicsQuality(initialGraphics?.quality ?? initialQuality);
+    this.rtxEnabled = initialGraphics?.rtxEnabled ?? (this.isMobile ? false : true);
+    this.aaMode = initialGraphics?.aaMode ?? 'fxaa';
     this.onHudUpdate = callbacks.onHudUpdate;
     this.onDialogueTrigger = callbacks.onDialogueTrigger;
     this.onToast = callbacks.onToast;
@@ -660,7 +741,11 @@ export class StarfallGameEngine {
     this.initRendererAndScene();
     this.initMultiplayerClient();
     this.bindEvents();
-    this.applyQuality(this.quality);
+    this.applyGraphicsSettings({
+      quality: this.quality,
+      rtxEnabled: this.rtxEnabled,
+      aaMode: this.aaMode,
+    });
 
     this.tick();
   }
@@ -688,14 +773,16 @@ export class StarfallGameEngine {
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = this.rtxEnabled ? 0.89 : 0.84;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl || this.quality === 'performance'
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5)
+      this.isSoftwareGl || this.quality === 'low'
+        ? 0.78
+        : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.75)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.compactMode;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    const initShadows = !this.isSoftwareGl && this.quality !== 'low' && (!this.isMobile || this.rtxEnabled);
+    this.renderer.shadowMap.enabled = initShadows;
+    this.lastShadowsOn = initShadows;
+    this.renderer.shadowMap.type = this.rtxEnabled ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -710,10 +797,10 @@ export class StarfallGameEngine {
     // Mandatory Studio PMREM Environment for crisp PBR metallic reflections without ambient washout
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.65;
+    this.scene.environmentIntensity = this.rtxEnabled ? 0.64 : 0.36;
     pmrem.dispose();
 
-    if (!this.isSoftwareGl && !this.compactMode) {
+    if (!this.isSoftwareGl) {
       this.ensureComposer(w, h);
     }
 
@@ -724,9 +811,11 @@ export class StarfallGameEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xffcb94, 1.28);
     this.sunLight.position.copy(sunDir).multiplyScalar(140);
-    this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
-    const shadowSize = this.isMobile ? 512 : 1024;
+    this.sunLight.castShadow = !this.isSoftwareGl && this.quality !== 'low' && (!this.isMobile || this.rtxEnabled);
+    const shadowSize = this.isMobile ? 512 : this.quality === 'extreme' ? 2048 : 1024;
+    this.lastShadowMapSize = shadowSize;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+    this.sunLight.shadow.radius = this.rtxEnabled ? 3.2 : 1.5;
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 280;
     const d = 68;
@@ -748,6 +837,62 @@ export class StarfallGameEngine {
     this.skyMat = createSkyDomeMaterial(sunDir);
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(5200, 32, 20), this.skyMat);
     this.scene.add(this.skyDome);
+
+    // Subtle Volumetric RTX Sun Shafts (soft non-blinding diagonal light beams)
+    this.rtxRayMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.0 },
+        uColor: { value: new THREE.Color(0xffd299) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          float edge = sin(vUv.x * 3.14159265);
+          edge = pow(max(edge, 0.0), 1.85);
+          float lengthFade = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.58, vUv.y);
+          float streaks = 0.62 + 0.38 * sin(vUv.x * 16.0 + uTime * 0.28) * cos(vUv.x * 9.0 - uTime * 0.19);
+          float alpha = edge * lengthFade * streaks * uOpacity;
+          if (alpha < 0.002) discard;
+          gl_FragColor = vec4(uColor * alpha, alpha);
+        }
+      `,
+    });
+    this.rtxRaysGroup = new THREE.Group();
+    const beamOffsets: Array<[number, number, number, number]> = [
+      [-65, 22, -135, 34],
+      [18, 28, -145, 42],
+      [88, 20, -128, 30],
+      [-26, 26, -155, 28],
+      [54, 24, -150, 26],
+    ];
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const beamQuat = new THREE.Quaternion().setFromUnitVectors(upVec, sunDir.clone().normalize());
+    beamOffsets.forEach(([bx, by, bz, bw], idx) => {
+      const geo = new THREE.PlaneGeometry(bw, 175);
+      const beam = new THREE.Mesh(geo, this.rtxRayMat!);
+      beam.position.set(bx, by, bz);
+      beam.quaternion.copy(beamQuat);
+      beam.rotateY((idx % 2 === 0 ? 1 : -1) * 0.24);
+      beam.frustumCulled = false;
+      this.rtxRaysGroup!.add(beam);
+    });
+    this.rtxRaysGroup.visible = this.rtxEnabled;
+    this.scene.add(this.rtxRaysGroup);
 
     // RTX Reflective Ocean (expanded horizon & subdued glare; lighter mesh grid on mobile)
     const oceanSegs = this.isMobile ? 48 : 96;
@@ -966,7 +1111,8 @@ export class StarfallGameEngine {
     const fogR = THREE.MathUtils.lerp(fogKronosR, 0.075, isCyberCity * (1.0 - nt * 0.5));
     const fogG = THREE.MathUtils.lerp(fogKronosG, 0.034, isCyberCity * (1.0 - nt * 0.5));
     const fogB = THREE.MathUtils.lerp(fogKronosB, 0.125, isCyberCity * (1.0 - nt * 0.5));
-    const fogDensity = (isCyberCity > 0.5 ? 0.00042 : 0.00028) + ov * 0.00075 + nt * 0.0002;
+    const fogDensity =
+      ((isCyberCity > 0.5 ? 0.00042 : 0.00028) + ov * 0.00075 + nt * 0.0002) * this.fogQualityMul;
     if (!(this.scene.fog instanceof THREE.FogExp2)) {
       this.scene.fog = new THREE.FogExp2(0x3b485c, fogDensity);
     }
@@ -978,7 +1124,26 @@ export class StarfallGameEngine {
     this.scene.fog.density = fogDensity;
     this.oceanMat.uniforms.uFogColor.value.copy(this.scene.fog.color);
 
-    // Directional Sun / Cyber-Twilight & Hemisphere Lights
+    // Subtle RTX volumetric rays in sky dome + diagonal sun shafts
+    const rayQualityScale =
+      this.quality === 'extreme' ? 1.0 : this.quality === 'high' ? 0.8 : this.quality === 'medium' ? 0.58 : 0.35;
+    const sunVisForRays = (1.0 - ov * 0.86) * (1.0 - nt * 0.82) * (1.0 - isCyberCity * 0.42);
+    this.skyMat.uniforms.uRtxRays.value = this.rtxEnabled ? rayQualityScale : 0.0;
+    if (this.rtxRaysGroup && this.rtxRayMat) {
+      const showRays = this.rtxEnabled && !inCyber && sunVisForRays > 0.06;
+      this.rtxRaysGroup.visible = showRays;
+      if (showRays) {
+        this.rtxRayMat.uniforms.uTime.value = this.elapsed;
+        this.rtxRayMat.uniforms.uOpacity.value = 0.095 * rayQualityScale * sunVisForRays;
+        this.rtxRayMat.uniforms.uColor.value.setRGB(
+          THREE.MathUtils.lerp(1.0, 0.86, isCyberCity),
+          THREE.MathUtils.lerp(0.80, 0.48, isCyberCity),
+          THREE.MathUtils.lerp(0.54, 0.78, isCyberCity)
+        );
+      }
+    }
+
+    // Directional Sun / Cyber-Twilight & Hemisphere Lights (balanced non-blinding RTX)
     const sunKronosR = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.56, ov), 0.42, nt);
     const sunKronosG = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.80, 0.65, ov), 0.64, nt);
     const sunKronosB = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.58, 0.78, ov), 1.0, nt);
@@ -987,9 +1152,10 @@ export class StarfallGameEngine {
       THREE.MathUtils.lerp(sunKronosG, 0.76, isCyberCity),
       THREE.MathUtils.lerp(sunKronosB, 1.0, isCyberCity)
     );
-    const kronosIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.28, 0.52, ov), 0.62, nt);
+    const rtxMul = this.rtxEnabled ? 1.03 : 0.84;
+    const kronosIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.18, 0.52, ov), 0.58, nt);
     this.sunLight.intensity =
-      THREE.MathUtils.lerp(kronosIntensity, 0.82, isCyberCity) + this.lightningFlash * 1.4;
+      (THREE.MathUtils.lerp(kronosIntensity, 0.78, isCyberCity) + this.lightningFlash * 1.25) * rtxMul;
 
     this.hemiLight.color.setRGB(
       THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.55, 0.36, ov), 0.22, nt), 0.30, isCyberCity),
@@ -997,29 +1163,36 @@ export class StarfallGameEngine {
       THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.0, 0.60, ov), 0.72, nt), 0.66, isCyberCity)
     );
     this.hemiLight.groundColor.setRGB(
-      THREE.MathUtils.lerp(0.15, 0.08, isCyberCity),
-      THREE.MathUtils.lerp(0.25, 0.14, isCyberCity),
-      THREE.MathUtils.lerp(0.22, 0.24, isCyberCity)
+      THREE.MathUtils.lerp(0.14, 0.08, isCyberCity),
+      THREE.MathUtils.lerp(0.24, 0.14, isCyberCity),
+      THREE.MathUtils.lerp(0.21, 0.24, isCyberCity)
     );
     this.hemiLight.intensity =
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.48, 0.38, ov), 0.34, nt), 0.40, isCyberCity) +
-      this.lightningFlash * 0.4;
+      (THREE.MathUtils.lerp(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.46, 0.36, ov), 0.32, nt), 0.38, isCyberCity) +
+        this.lightningFlash * 0.35) * (this.rtxEnabled ? 0.90 : 0.88);
 
     this.rimLight.color.setRGB(
       THREE.MathUtils.lerp(0.32, 1.0, isCyberCity),
       THREE.MathUtils.lerp(0.60, 0.16, isCyberCity),
       THREE.MathUtils.lerp(1.0, 0.62, isCyberCity)
     );
-    this.rimLight.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.42, 0.72, nt), 0.88, isCyberCity);
+    this.rimLight.intensity =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.40, 0.68, nt), 0.84, isCyberCity) *
+      (this.rtxEnabled ? 1.12 : 0.56);
 
     // Atmospheric particles (Golden pollen -> Starfall glow -> Cyberpunk neon embers)
-    const pMat = this.ambientParticles.material as THREE.PointsMaterial;
-    pMat.color.setRGB(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.99, 0.38, nt), 0.15, isCyberCity),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.90, 0.92, nt), 0.94, isCyberCity),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.54, 1.0, nt), 1.0, isCyberCity)
-    );
-    pMat.opacity = Math.max(0.08, (0.50 - this.weatherBlend.rain * 0.42) + Math.max(nt, isCyberCity * 0.65) * 0.36);
+    if (this.ambientParticles) {
+      this.ambientParticles.visible = this.quality !== 'low';
+      const pMat = this.ambientParticles.material as THREE.PointsMaterial;
+      pMat.color.setRGB(
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.99, 0.38, nt), 0.15, isCyberCity),
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.90, 0.92, nt), 0.94, isCyberCity),
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.54, 1.0, nt), 1.0, isCyberCity)
+      );
+      const qParticle = this.quality === 'extreme' ? 1.0 : this.quality === 'high' ? 0.85 : 0.45;
+      pMat.opacity =
+        Math.max(0.06, (0.46 - this.weatherBlend.rain * 0.38) + Math.max(nt, isCyberCity * 0.65) * 0.32) * qParticle;
+    }
 
     // Rain streak updates around camera/player
     if (this.weatherBlend.rain > 0.04) {
@@ -1180,7 +1353,12 @@ export class StarfallGameEngine {
     speed = 8,
     size = 1.15
   ): void {
-    for (let i = 0; i < count; i++) {
+    const budget = this.isMobile
+      ? Math.max(2, Math.round(count * (this.quality === 'low' ? 0.35 : 0.55)))
+      : this.quality === 'low'
+      ? Math.max(3, Math.round(count * 0.55))
+      : count;
+    for (let i = 0; i < budget; i++) {
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
       const spd = speed * (0.45 + Math.random() * 0.75);
       this.spawnVfx(
@@ -1243,6 +1421,386 @@ export class StarfallGameEngine {
       if (document.pointerLockElement === this.renderer.domElement) {
         this.lastPointerLockExitAt = performance.now();
         document.exitPointerLock?.();
+      }
+    }
+  }
+
+  public setPhotoMode(active: boolean, onDistChange?: (dist: number) => void): { fov: number; roll: number; dist: number; panY: number } {
+    this.photoDistCallback = active ? onDistChange ?? null : null;
+    if (active) {
+      if (!this.photoMode) {
+        this.photoSavedFov = this.camera.fov;
+      }
+      this.photoMode = true;
+      this.setPaused(true, false);
+      this.photoDragging = false;
+      this.photoPinchDist = 0;
+      this.photoKeys.clear();
+      this.photoTarget.set(this.physics.position.x, this.physics.position.y + 1.45, this.physics.position.z);
+      this.photoYaw = this.cameraYaw;
+      this.photoPitch = THREE.MathUtils.clamp(this.cameraPitch, -0.35, 1.15);
+      this.photoDist = THREE.MathUtils.clamp(this.cameraDist, 2.8, 26);
+      this.photoPanY = 0;
+      this.photoFov = Math.round(THREE.MathUtils.clamp(this.camera.fov, 35, 95));
+      this.photoRoll = 0;
+      return { fov: this.photoFov, roll: this.photoRoll, dist: this.photoDist, panY: this.photoPanY };
+    }
+    this.photoMode = false;
+    this.photoDragging = false;
+    this.photoPinchDist = 0;
+    this.photoKeys.clear();
+    this.camera.fov = this.photoSavedFov;
+    this.camera.rotation.z = 0;
+    this.camera.updateProjectionMatrix();
+    this.setPaused(false, false);
+    return { fov: this.photoSavedFov, roll: 0, dist: this.cameraDist, panY: 0 };
+  }
+
+  public updatePhotoCamera(patch: Partial<{ fov: number; roll: number; dist: number; panY: number }>): void {
+    if (patch.fov !== undefined) this.photoFov = THREE.MathUtils.clamp(patch.fov, 35, 95);
+    if (patch.roll !== undefined) this.photoRoll = THREE.MathUtils.clamp(patch.roll, -25, 25);
+    if (patch.dist !== undefined) this.photoDist = THREE.MathUtils.clamp(patch.dist, 2.8, 26);
+    if (patch.panY !== undefined) this.photoPanY = THREE.MathUtils.clamp(patch.panY, -2, 6);
+  }
+
+  public resetPhotoCamera(): { fov: number; roll: number; dist: number; panY: number } {
+    this.photoTarget.set(this.physics.position.x, this.physics.position.y + 1.45, this.physics.position.z);
+    this.photoYaw = this.cameraYaw;
+    this.photoPitch = 0.2;
+    this.photoDist = 8.5;
+    this.photoPanY = 0;
+    this.photoFov = 58;
+    this.photoRoll = 0;
+    return { fov: this.photoFov, roll: this.photoRoll, dist: this.photoDist, panY: this.photoPanY };
+  }
+
+  public captureScreenshot(targetWidth = 1920, targetHeight = 1080): string | null {
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevDpr = this.renderer.getPixelRatio();
+    const prevAspect = this.camera.aspect;
+
+    const width = Math.max(320, Math.round(targetWidth));
+    const height = Math.max(240, Math.round(targetHeight));
+
+    const useComposer =
+      !this.isSoftwareGl &&
+      Boolean(this.composer) &&
+      Boolean(this.bloomPass?.enabled || this.smaaPass?.enabled || this.fxaaPass?.enabled);
+
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+
+      if (this.composer) {
+        this.composer.setPixelRatio(1);
+        this.composer.setSize(width, height);
+      }
+      if (this.bloomPass) {
+        this.bloomPass.resolution.set(width, height);
+      }
+      if (this.smaaPass) {
+        this.smaaPass.setSize(width, height);
+      }
+      if (this.fxaaPass) {
+        this.fxaaPass.material.uniforms['resolution'].value.set(1 / width, 1 / height);
+      }
+
+      if (useComposer && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+
+      return this.renderer.domElement.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.renderer.setPixelRatio(prevDpr);
+      this.renderer.setSize(prevSize.x, prevSize.y, false);
+      this.camera.aspect = prevAspect;
+      this.camera.updateProjectionMatrix();
+
+      const rw = Math.max(1, Math.floor(prevSize.x * prevDpr));
+      const rh = Math.max(1, Math.floor(prevSize.y * prevDpr));
+      if (this.composer) {
+        this.composer.setPixelRatio(prevDpr);
+        this.composer.setSize(prevSize.x, prevSize.y);
+      }
+      if (this.bloomPass) {
+        const bw = this.isMobile ? Math.max(1, Math.floor(prevSize.x * 0.5)) : prevSize.x;
+        const bh = this.isMobile ? Math.max(1, Math.floor(prevSize.y * 0.5)) : prevSize.y;
+        this.bloomPass.resolution.set(bw, bh);
+      }
+      if (this.smaaPass) {
+        this.smaaPass.setSize(rw, rh);
+      }
+      if (this.fxaaPass) {
+        this.fxaaPass.material.uniforms['resolution'].value.set(1 / rw, 1 / rh);
+      }
+
+      // Restore viewport frame immediately so the player sees no resize flicker
+      if (useComposer && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+  }
+
+  private enterFullHdRecordingBuffer(): void {
+    if (this.recordingActive) return;
+    const canvas = this.renderer.domElement;
+    this.recordingSavedDpr = this.renderer.getPixelRatio();
+    this.recordingSavedObjectFit = canvas.style.objectFit;
+    this.recordingSavedStyleW = canvas.style.width;
+    this.recordingSavedStyleH = canvas.style.height;
+    this.recordingActive = true;
+
+    const width = 1920;
+    const height = 1080;
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(width, height, false);
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.objectFit = 'contain';
+
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+
+    if (this.composer) {
+      this.composer.setPixelRatio(1);
+      this.composer.setSize(width, height);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.resolution.set(width, height);
+    }
+    if (this.smaaPass) {
+      this.smaaPass.setSize(width, height);
+    }
+    if (this.fxaaPass) {
+      this.fxaaPass.material.uniforms['resolution'].value.set(1 / width, 1 / height);
+    }
+
+    // Ensure the very first recorded frame is rendered at native 1920×1080
+    const useComposer =
+      !this.isSoftwareGl &&
+      Boolean(this.composer) &&
+      Boolean(this.bloomPass?.enabled || this.smaaPass?.enabled || this.fxaaPass?.enabled);
+    if (useComposer && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private exitFullHdRecordingBuffer(): void {
+    if (!this.recordingActive) return;
+    this.recordingActive = false;
+    const canvas = this.renderer.domElement;
+    canvas.style.objectFit = this.recordingSavedObjectFit;
+    canvas.style.width = this.recordingSavedStyleW;
+    canvas.style.height = this.recordingSavedStyleH;
+    this.renderer.setPixelRatio(this.recordingSavedDpr);
+    this.onResize();
+  }
+
+  public isRecordingGameplay(): boolean {
+    return Boolean(this.mediaRecorder && this.mediaRecorder.state === 'recording');
+  }
+
+  public startGameplayRecording(
+    onSaved: (blob: Blob, ext: string) => void,
+    onError?: (reason: string) => void
+  ): boolean {
+    if (this.isRecordingGameplay()) return true;
+    this.recordingRetriedVideoOnly = false;
+    return this.beginRecorder(true, onSaved, onError);
+  }
+
+  private beginRecorder(
+    includeAudio: boolean,
+    onSaved: (blob: Blob, ext: string) => void,
+    onError?: (reason: string) => void
+  ): boolean {
+    const canvas = this.renderer.domElement;
+    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+      return false;
+    }
+
+    const cleanupTracks = () => {
+      this.recordingCanvasTracks.forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      this.recordingCanvasTracks = [];
+      this.recordingStream = null;
+      this.mediaRecorder = null;
+    };
+
+    try {
+      this.enterFullHdRecordingBuffer();
+
+      const targetFps = this.isMobile ? 30 : 60;
+      const videoStream = canvas.captureStream(targetFps);
+      const videoTracks = videoStream.getVideoTracks().filter((t) => t.readyState === 'live');
+      if (videoTracks.length === 0) {
+        this.exitFullHdRecordingBuffer();
+        return false;
+      }
+      for (const vt of videoTracks) {
+        try {
+          if ('contentHint' in vt) vt.contentHint = 'motion';
+        } catch {
+          // ignore unsupported contentHint
+        }
+      }
+
+      const combinedTracks: MediaStreamTrack[] = [...videoTracks];
+      let hasAudio = false;
+      if (includeAudio) {
+        const audioStream = soundEngine.getRecordingAudioStream();
+        if (audioStream) {
+          const liveAudio = audioStream.getAudioTracks().filter((t) => t.readyState === 'live');
+          if (liveAudio.length > 0) {
+            for (const t of liveAudio) combinedTracks.push(t);
+            hasAudio = true;
+          }
+        }
+      }
+
+      const stream = new MediaStream(combinedTracks);
+      const mimeCandidates = hasAudio
+        ? [
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm',
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/mp4',
+          ]
+        : [
+            'video/webm;codecs=vp9',
+            'video/webm;codecs=vp8',
+            'video/webm',
+            'video/mp4',
+          ];
+
+      let chosenMime = '';
+      for (const m of mimeCandidates) {
+        if (MediaRecorder.isTypeSupported(m)) {
+          chosenMime = m;
+          break;
+        }
+      }
+
+      const isVp9OrMp4 = chosenMime.includes('vp9') || chosenMime.includes('mp4');
+      const options: MediaRecorderOptions = {
+        videoBitsPerSecond: this.isMobile
+          ? 12_000_000
+          : isVp9OrMp4
+          ? 20_000_000
+          : 14_000_000,
+      };
+      if (hasAudio) options.audioBitsPerSecond = 192_000;
+      if (chosenMime) options.mimeType = chosenMime;
+
+      const recorder = new MediaRecorder(stream, options);
+      this.recordedChunks = [];
+      this.recordingMimeType = chosenMime || recorder.mimeType || 'video/webm';
+      this.recordingStream = stream;
+      this.recordingCanvasTracks = videoTracks;
+      this.recordingStopCallback = onSaved;
+      this.recordingErrorCallback = onError ?? null;
+      this.recordingStartedAt = performance.now();
+      this.recordingStopRequested = false;
+      this.recordingFailed = false;
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          this.recordedChunks.push(ev.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        this.recordingFailed = true;
+      };
+
+      recorder.onstop = () => {
+        const elapsedMs = performance.now() - this.recordingStartedAt;
+        const failed = this.recordingFailed;
+        const userStopped = this.recordingStopRequested;
+        const mime = this.recordingMimeType || 'video/webm';
+        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(this.recordedChunks, { type: mime });
+        const cb = this.recordingStopCallback;
+        const errCb = this.recordingErrorCallback;
+
+        this.recordedChunks = [];
+        this.recordingStopCallback = null;
+        this.recordingErrorCallback = null;
+        cleanupTracks();
+
+        // If Chrome stopped or errored almost immediately with audio attached, retry cleanly video-only at 1080p
+        if (
+          !userStopped &&
+          hasAudio &&
+          !this.recordingRetriedVideoOnly &&
+          elapsedMs < 1500
+        ) {
+          this.recordingRetriedVideoOnly = true;
+          const ok = this.beginRecorder(false, cb ?? onSaved, errCb ?? onError);
+          if (ok) return;
+        }
+
+        this.exitFullHdRecordingBuffer();
+
+        if (failed || (!userStopped && elapsedMs < 800)) {
+          errCb?.('Браузер прервал запись видео — попробуйте ещё раз');
+          return;
+        }
+
+        if (cb && blob.size > 0) {
+          cb(blob, ext);
+        } else {
+          errCb?.('Запись получилась пустой');
+        }
+      };
+
+      recorder.start(1000);
+      this.mediaRecorder = recorder;
+      return true;
+    } catch {
+      cleanupTracks();
+      this.recordingStopCallback = null;
+      this.recordingErrorCallback = null;
+      if (includeAudio && !this.recordingRetriedVideoOnly) {
+        this.recordingRetriedVideoOnly = true;
+        return this.beginRecorder(false, onSaved, onError);
+      }
+      this.exitFullHdRecordingBuffer();
+      return false;
+    }
+  }
+
+  public stopGameplayRecording(): void {
+    this.recordingStopRequested = true;
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        if (this.mediaRecorder.state === 'recording') {
+          this.mediaRecorder.requestData();
+        }
+      } catch {
+        // ignore requestData errors
+      }
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // ignore stop errors
       }
     }
   }
@@ -2439,7 +2997,8 @@ export class StarfallGameEngine {
           rp.rig,
           rp.meleeSwingKind,
           1 - rp.meleeSwingTimer / this.meleeAnimDuration,
-          rp.currentPos.y
+          THREE.MathUtils.clamp(rp.speed / 22, 0, 1),
+          !isAir
         );
       }
       if (rp.hitFlashTimer > 0) {
@@ -2534,12 +3093,13 @@ export class StarfallGameEngine {
   }
 
   private getQualityScale(): number {
-    if (this.isSoftwareGl) return 0.55;
+    if (this.isSoftwareGl) return 0.35;
     let base = 1.0;
-    if (this.quality === 'performance') base = this.isMobile ? 0.45 : 0.62;
-    else if (this.quality === 'high') base = this.isMobile ? 0.66 : 0.85;
-    else base = this.isMobile ? 0.8 : 1.0;
-    return Math.max(0.38, base * this.adaptiveScale);
+    if (this.quality === 'low') base = this.isMobile ? 0.20 : 0.26;
+    else if (this.quality === 'medium') base = this.isMobile ? 0.38 : 0.50;
+    else if (this.quality === 'high') base = this.isMobile ? 0.60 : 0.80;
+    else base = this.isMobile ? 0.82 : 1.0;
+    return Math.max(0.18, base * this.adaptiveScale);
   }
 
   private getTitanEnemy(): EnemyEntity | null {
@@ -2565,45 +3125,206 @@ export class StarfallGameEngine {
 
   private ensureComposer(w: number, h: number): void {
     if (this.composer || this.isSoftwareGl) return;
-    this.composer = new EffectComposer(this.renderer);
+    const dpr = this.renderer.getPixelRatio();
+    const rw = Math.max(1, Math.floor(w * dpr));
+    const rh = Math.max(1, Math.floor(h * dpr));
+    const rt = new THREE.WebGLRenderTarget(rw, rh, {
+      type: THREE.HalfFloatType,
+      samples: !this.isMobile && this.renderer.capabilities.isWebGL2 ? 4 : 0,
+    });
+    this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bw = this.isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
     const bh = this.isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.18, 0.42, 1.05);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.2, 0.44, 0.98);
     this.composer.addPass(this.bloomPass);
+    // SMAA runs in linear space before OutputPass per Three.js r187 spec
+    this.smaaPass = new SMAAPass();
+    this.smaaPass.enabled = false;
+    this.smaaPass.setSize(rw, rh);
+    this.composer.addPass(this.smaaPass);
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
+    // FXAA runs in sRGB/tone-mapped space after OutputPass for crisp edge smoothing
+    this.fxaaPass = new ShaderPass(FXAAShader);
+    this.fxaaPass.enabled = false;
+    this.fxaaPass.material.uniforms['resolution'].value.set(1 / rw, 1 / rh);
+    this.composer.addPass(this.fxaaPass);
   }
 
   public applyQuality(q: GraphicsQuality): void {
-    this.quality = q;
+    this.applyGraphicsSettings({ quality: q });
+  }
+
+  public applyGraphicsSettings(settings: Partial<GraphicsSettings>): void {
+    if (settings.quality !== undefined) {
+      this.quality = normalizeGraphicsQuality(settings.quality);
+    }
+    if (typeof settings.rtxEnabled === 'boolean') {
+      this.rtxEnabled = settings.rtxEnabled;
+    }
+    if (settings.aaMode !== undefined) {
+      this.aaMode = settings.aaMode;
+    }
     this.adaptiveScale = 1.0;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const rtx = this.rtxEnabled;
+    const q = this.quality;
+
+    // Terrain normal depth, fog clarity & studio reflection strength respond directly to quality + RTX
+    if (this.terrainMat) {
+      const nScale =
+        q === 'low' ? 0.42 : q === 'medium' ? (rtx ? 0.92 : 0.72) : q === 'high' ? (rtx ? 1.18 : 0.86) : rtx ? 1.38 : 1.0;
+      this.terrainMat.normalScale.set(nScale, nScale);
+    }
+    this.fogQualityMul = q === 'extreme' ? 0.76 : q === 'high' ? 1.0 : q === 'medium' ? 1.38 : 1.92;
+    if (this.scene) {
+      const envRtx = q === 'extreme' ? 0.72 : q === 'high' ? 0.62 : q === 'medium' ? 0.50 : 0.36;
+      const envNoRtx = q === 'extreme' ? 0.42 : q === 'high' ? 0.36 : q === 'medium' ? 0.28 : 0.20;
+      this.scene.environmentIntensity = rtx ? envRtx : envNoRtx;
+    }
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = rtx
+        ? q === 'extreme' ? 0.90 : q === 'high' ? 0.88 : 0.85
+        : q === 'low' ? 0.82 : 0.84;
+    }
+    if (this.ambientParticles) {
+      this.ambientParticles.visible = q !== 'low';
+    }
+    if (this.skyMat?.uniforms?.uRtxRays) {
+      const rayMul = q === 'extreme' ? 1.0 : q === 'high' ? 0.8 : q === 'medium' ? 0.58 : 0.35;
+      this.skyMat.uniforms.uRtxRays.value = rtx ? rayMul : 0.0;
+    }
+    if (this.rtxRaysGroup) {
+      this.rtxRaysGroup.visible = rtx && !this.activeCyberStage;
+    }
+
     if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
+      this.renderer.setPixelRatio(0.75);
       this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
       if (this.bloomPass) this.bloomPass.enabled = false;
-      this.oceanMat.uniforms.uRtxQuality.value = 0.25;
+      if (this.smaaPass) this.smaaPass.enabled = false;
+      if (this.fxaaPass) this.fxaaPass.enabled = false;
+      this.oceanMat.uniforms.uRtxQuality.value = rtx ? 0.4 : 0.12;
       return;
     }
+
     const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (q === 'ultra4k') {
-      this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(maxDpr, this.isMobile ? 1.15 : 1.65));
-      this.renderer.shadowMap.enabled = !this.isMobile;
-      if (this.bloomPass) this.bloomPass.enabled = true;
-      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.52 : 1.0;
+    let targetDpr = 1;
+    let shadowsOn = false;
+    let shadowSize = 512;
+    let shadowFrustum = 60;
+    let farPlane = 7600;
+    let rtxOcean = 0.2;
+    let bloomStrength = 0.0;
+
+    if (q === 'extreme') {
+      targetDpr = Math.min(maxDpr, this.isMobile ? 1.45 : 2.0);
+      shadowsOn = !this.isMobile || rtx;
+      shadowSize = this.isMobile ? 1024 : 2048;
+      shadowFrustum = 98;
+      farPlane = 7600;
+      rtxOcean = rtx ? 1.18 : 0.32;
+      bloomStrength = rtx ? (this.isMobile ? 0.10 : 0.14) : 0.0;
     } else if (q === 'high') {
-      this.ensureComposer(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-      this.renderer.setPixelRatio(Math.min(maxDpr, this.isMobile ? 1.0 : 1.25));
-      this.renderer.shadowMap.enabled = !this.isMobile;
-      if (this.bloomPass) this.bloomPass.enabled = !this.isMobile;
-      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.36 : 0.65;
+      targetDpr = Math.min(maxDpr, this.isMobile ? 1.18 : 1.5);
+      shadowsOn = !this.isMobile || rtx;
+      shadowSize = this.isMobile ? 512 : rtx ? 1536 : 1024;
+      shadowFrustum = 74;
+      farPlane = 7000;
+      rtxOcean = rtx ? 0.92 : 0.24;
+      bloomStrength = rtx ? (this.isMobile ? 0.08 : 0.11) : 0.0;
+    } else if (q === 'medium') {
+      targetDpr = Math.min(maxDpr, this.isMobile ? 0.92 : 0.95);
+      shadowsOn = !this.isMobile && rtx;
+      shadowSize = 1024;
+      shadowFrustum = 52;
+      farPlane = 6200;
+      rtxOcean = rtx ? 0.62 : 0.14;
+      bloomStrength = rtx && !this.isMobile ? 0.08 : 0.0;
     } else {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      if (this.bloomPass) this.bloomPass.enabled = false;
-      this.oceanMat.uniforms.uRtxQuality.value = this.isMobile ? 0.22 : 0.25;
+      targetDpr = this.isMobile ? 0.68 : 0.72;
+      shadowsOn = false;
+      shadowSize = 512;
+      shadowFrustum = 40;
+      farPlane = this.isMobile ? 5200 : 5600;
+      rtxOcean = rtx ? 0.38 : 0.08;
+      bloomStrength = 0.0;
     }
+
+    const useBloom = bloomStrength > 0.01;
+    const useSmaa = this.aaMode === 'smaa';
+    const useFxaa = this.aaMode === 'fxaa';
+    const needComposer = useBloom || useSmaa || useFxaa;
+
+    if (needComposer) {
+      this.ensureComposer(w, h);
+    }
+
+    this.renderer.setPixelRatio(targetDpr);
+    this.camera.far = farPlane;
+    this.camera.updateProjectionMatrix();
+    if (this.skyDome) {
+      // Guarantee the sky sphere always sits strictly inside camera.far (fixes black sky hole on Medium/Low!)
+      const skyScale = Math.min(1.0, (farPlane * 0.76) / 5200);
+      this.skyDome.scale.setScalar(skyScale);
+    }
+
+    const wantSoftShadow = shadowsOn && rtx;
+    const nextShadowType = wantSoftShadow ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const shadowTypeChanged = this.renderer.shadowMap.type !== nextShadowType;
+    const shadowToggleChanged = this.lastShadowsOn !== shadowsOn;
+    this.lastShadowsOn = shadowsOn;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.autoUpdate = true;
+    this.renderer.shadowMap.type = nextShadowType;
+    this.sunLight.castShadow = shadowsOn;
+    this.sunLight.shadow.radius = rtx ? 3.2 : 1.3;
+    if (shadowsOn && (this.lastShadowMapSize !== shadowSize || shadowTypeChanged || shadowToggleChanged)) {
+      this.lastShadowMapSize = shadowSize;
+      this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.sunLight.shadow.camera.left = -shadowFrustum;
+      this.sunLight.shadow.camera.right = shadowFrustum;
+      this.sunLight.shadow.camera.top = shadowFrustum;
+      this.sunLight.shadow.camera.bottom = -shadowFrustum;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+    if (shadowToggleChanged || shadowTypeChanged) {
+      // Force materials to recompile shadow receiver chunks immediately on live toggle
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          m.needsUpdate = true;
+        }
+      });
+    }
+
+    if (this.bloomPass) {
+      this.bloomPass.enabled = useBloom;
+      if (useBloom) {
+        this.bloomPass.strength = bloomStrength;
+        this.bloomPass.radius = rtx ? 0.36 : 0.28;
+        // High threshold prevents white gloves, clouds, and sunlit terrain from blinding the screen
+        this.bloomPass.threshold = rtx ? 1.18 : 1.28;
+      }
+    }
+    if (this.smaaPass) {
+      this.smaaPass.enabled = useSmaa;
+    }
+    if (this.fxaaPass) {
+      this.fxaaPass.enabled = useFxaa;
+    }
+
+    this.oceanMat.uniforms.uRtxQuality.value = rtxOcean;
     this.onResize();
   }
 
@@ -2751,6 +3472,9 @@ export class StarfallGameEngine {
     this.cameraPitch = 0.24;
 
     if (fullCampaign) {
+      this.tailsRescued = false;
+      this.rescueTeleportQueued = false;
+      this.endingCutsceneTriggered = false;
       this.emeralds = 0;
       this.memoryTokens = 0;
       this.score = 0;
@@ -2908,6 +3632,9 @@ export class StarfallGameEngine {
   }
 
   public startIntroCutscene(): void {
+    if (this.comicActive) {
+      this.stopComicStory();
+    }
     if (this.activeCyberStage) {
       this.exitCyberStage(false);
     }
@@ -2933,6 +3660,528 @@ export class StarfallGameEngine {
     this.physics.resetPosition(0, 48, Math.PI);
     this.physics.position.y = renderedGroundHeightAt(0, 48) + 0.52;
     this.updateIntroCutscene(0);
+  }
+
+  public startComicStory(initialPanel = 0): void {
+    if (!this.comicActive) {
+      this.comicSavedPos.copy(this.physics.position);
+      this.comicSavedYaw = this.physics.facingYaw;
+      this.comicSavedVisible = this.hero.root.visible;
+      this.comicSavedFov = this.camera.fov;
+      this.comicSavedPaused = this.paused;
+      this.comicSavedTitleMusic = this.isTitleMusic;
+    }
+
+    this.comicActive = true;
+    this.paused = true;
+    this.isTitleMusic = true;
+    this.isDraggingCam = false;
+    this.keys.clear();
+    this.boostIntensity = 0;
+    soundEngine.setHypersonicState(0);
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.lastPointerLockExitAt = performance.now();
+      document.exitPointerLock?.();
+    }
+
+    if (!this.comicGroup) {
+      this.buildComicActors();
+    }
+    this.setComicPanel(initialPanel);
+  }
+
+  public setComicPanel(panelIdx: number): void {
+    if (!this.comicActive) return;
+    const clamped = Math.max(0, Math.min(4, Math.floor(panelIdx)));
+    this.comicPanelIdx = clamped;
+    this.comicPanelTime = 0;
+
+    if (this.comicPlaneRig) this.comicPlaneRig.group.visible = clamped === 0;
+    if (this.comicPortalGroup) this.comicPortalGroup.visible = clamped === 0;
+    if (this.comicBurstGroup) this.comicBurstGroup.visible = clamped === 1;
+    if (this.comicSageHolo) this.comicSageHolo.visible = clamped === 2;
+    if (this.comicTitanGroup) this.comicTitanGroup.visible = clamped === 3;
+    if (this.comicSuperGroup) this.comicSuperGroup.visible = clamped === 4;
+
+    const cliffY = renderedGroundHeightAt(0, 48) + 0.52;
+    if (clamped === 2) {
+      this.hero.root.visible = true;
+      this.physics.position.set(0, cliffY, 48);
+      this.physics.facingYaw = Math.PI - 0.12;
+      this.hero.root.position.set(0, cliffY, 48);
+      this.hero.root.rotation.set(0, this.physics.facingYaw, 0);
+    } else if (clamped === 4) {
+      this.hero.root.visible = true;
+      this.physics.position.set(0, cliffY, 48);
+      this.physics.facingYaw = Math.PI + 0.18;
+      this.hero.root.position.set(0, cliffY, 48);
+      this.hero.root.rotation.set(0, this.physics.facingYaw, 0);
+    } else {
+      this.hero.root.visible = false;
+    }
+
+    this.updateComicDirector(0);
+  }
+
+  public stopComicStory(): void {
+    if (!this.comicActive && !this.comicGroup) return;
+
+    if (this.comicGroup) {
+      this.scene.remove(this.comicGroup);
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      this.comicGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
+          const m = obj as THREE.Mesh;
+          if (m.geometry && !disposedGeos.has(m.geometry)) {
+            disposedGeos.add(m.geometry);
+            m.geometry.dispose();
+          }
+          if (Array.isArray(m.material)) {
+            for (const mat of m.material) {
+              if (mat && !disposedMats.has(mat)) {
+                disposedMats.add(mat);
+                mat.dispose();
+              }
+            }
+          } else if (m.material && !disposedMats.has(m.material)) {
+            disposedMats.add(m.material);
+            m.material.dispose();
+          }
+        }
+      });
+      this.comicGroup = null;
+      this.comicPlaneRig = null;
+      this.comicPortalGroup = null;
+      this.comicBurstGroup = null;
+      this.comicBurstShield = null;
+      this.comicBurstEmeralds = [];
+      this.comicBurstBeams = [];
+      this.comicSageHolo = null;
+      this.comicTitanGroup = null;
+      this.comicTitanRings = [];
+      this.comicSuperGroup = null;
+      this.comicSuperAura = null;
+      this.comicSuperEmeralds = [];
+      this.comicSuperFloorRing = null;
+      this.comicSpeedLines = [];
+    }
+
+    if (this.comicActive) {
+      this.physics.position.copy(this.comicSavedPos);
+      this.physics.facingYaw = this.comicSavedYaw;
+      this.hero.root.position.copy(this.comicSavedPos);
+      this.hero.root.rotation.set(0, this.comicSavedYaw, 0);
+      this.hero.root.visible = this.comicSavedVisible;
+      this.camera.fov = this.comicSavedFov;
+      this.currentFov = this.comicSavedFov;
+      this.camera.updateProjectionMatrix();
+      this.paused = this.comicSavedPaused;
+      this.isTitleMusic = this.comicSavedTitleMusic;
+      this.comicActive = false;
+    }
+  }
+
+  private buildComicActors(): void {
+    const root = new THREE.Group();
+    const emeraldColors = [0x22c55e, 0x06b6d4, 0x3b82f6, 0xfacc15, 0xef4444, 0xa855f7, 0xf8fafc];
+
+    // Panel 0: Tornado Biplane + giant spinning cyber-portal vortex high over Kronos
+    const tornado = createTornadoPlaneModel(this.textures);
+    tornado.group.up.set(0, 1, 0);
+    tornado.group.scale.setScalar(1.36);
+    const lineGeo = new THREE.BoxGeometry(0.06, 0.06, 4.6);
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 12; i++) {
+      const streak = new THREE.Mesh(lineGeo, lineMat);
+      const ang = (i / 12) * Math.PI * 2;
+      const rad = 4.4 + (i % 3) * 1.9;
+      streak.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad * 0.6 + 0.4, ((i * 2.9) % 12) - 6);
+      tornado.group.add(streak);
+      this.comicSpeedLines.push(streak);
+    }
+    root.add(tornado.group);
+    this.comicPlaneRig = tornado;
+
+    const portalGroup = new THREE.Group();
+    portalGroup.position.set(2, 68, -28);
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(13.5, 0.72, 16, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    outerRing.name = 'comicPortalOuter';
+    portalGroup.add(outerRing);
+    const midRing = new THREE.Mesh(
+      new THREE.TorusGeometry(10.2, 0.46, 14, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    midRing.name = 'comicPortalMid';
+    portalGroup.add(midRing);
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(6.8, 0.34, 12, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    innerRing.name = 'comicPortalInner';
+    portalGroup.add(innerRing);
+    const coreDisk = new THREE.Mesh(
+      new THREE.CircleGeometry(6.4, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    portalGroup.add(coreDisk);
+    const shardGeo = new THREE.OctahedronGeometry(0.95, 0);
+    for (let i = 0; i < 10; i++) {
+      const shard = new THREE.Mesh(
+        shardGeo,
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0x7dd3fc : 0xfde68a,
+          transparent: true,
+          opacity: 0.86,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      shard.name = `comicPortalShard_${i}`;
+      portalGroup.add(shard);
+    }
+    root.add(portalGroup);
+    this.comicPortalGroup = portalGroup;
+
+    // Panel 1: Shattering shield + 7 Chaos Emeralds spiraling outward across Kronos Island
+    const burstGroup = new THREE.Group();
+    burstGroup.position.set(0, 42, -10);
+    const shieldSphere = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(7.2, 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xfcd34d,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    burstGroup.add(shieldSphere);
+    this.comicBurstShield = shieldSphere;
+
+    const emeraldGeo = new THREE.OctahedronGeometry(1.55, 0);
+    const beamGeo = new THREE.CylinderGeometry(0.08, 0.36, 12, 8, 1, true);
+    for (let i = 0; i < 7; i++) {
+      const color = emeraldColors[i];
+      const em = new THREE.Mesh(
+        emeraldGeo,
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 1.5,
+          roughness: 0.14,
+          metalness: 0.35,
+        })
+      );
+      burstGroup.add(em);
+      this.comicBurstEmeralds.push(em);
+
+      const beam = new THREE.Mesh(
+        beamGeo,
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.44,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      burstGroup.add(beam);
+      this.comicBurstBeams.push(beam);
+    }
+    root.add(burstGroup);
+    this.comicBurstGroup = burstGroup;
+
+    // Panel 2: Floating holographic Sage model
+    const sageHolo = createSageModel(true);
+    sageHolo.scale.setScalar(1.22);
+    root.add(sageHolo);
+    this.comicSageHolo = sageHolo;
+
+    // Panel 3: Dramatic crimson energy rings framing Titan Giganto at northern Citadel
+    const titanGroup = new THREE.Group();
+    const ringGeoA = new THREE.TorusGeometry(24, 0.52, 12, 64);
+    const ringGeoB = new THREE.TorusGeometry(17.5, 0.38, 12, 56);
+    const ringGeoC = new THREE.TorusGeometry(12, 0.32, 12, 48);
+    const ringColors = [0xef4444, 0xf97316, 0xfca5a5];
+    const ringGeos = [ringGeoA, ringGeoB, ringGeoC];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(
+        ringGeos[i],
+        new THREE.MeshBasicMaterial({
+          color: ringColors[i],
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = Math.PI * 0.5;
+      titanGroup.add(ring);
+      this.comicTitanRings.push(ring);
+    }
+    root.add(titanGroup);
+    this.comicTitanGroup = titanGroup;
+
+    // Panel 4: Heroic Super-aura shell + 7 orbiting Chaos Emeralds around Sonic
+    const superGroup = new THREE.Group();
+    const auraMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.75, 24, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    superGroup.add(auraMesh);
+    this.comicSuperAura = auraMesh;
+
+    const floorRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.8, 0.08, 10, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    floorRing.rotation.x = Math.PI * 0.5;
+    superGroup.add(floorRing);
+    this.comicSuperFloorRing = floorRing;
+
+    const smallEmGeo = new THREE.OctahedronGeometry(0.42, 0);
+    for (let i = 0; i < 7; i++) {
+      const color = emeraldColors[i];
+      const em = new THREE.Mesh(
+        smallEmGeo,
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 1.75,
+          roughness: 0.12,
+          metalness: 0.3,
+        })
+      );
+      superGroup.add(em);
+      this.comicSuperEmeralds.push(em);
+    }
+    root.add(superGroup);
+    this.comicSuperGroup = superGroup;
+
+    this.scene.add(root);
+    this.comicGroup = root;
+  }
+
+  private updateComicDirector(dt: number): void {
+    this.comicPanelTime += dt;
+    const t = this.comicPanelTime;
+    const idx = this.comicPanelIdx;
+    let targetFov = 50;
+
+    if (idx === 0) {
+      // Panel 1: Tornado biplane soaring straight toward the spinning sky cyber-portal
+      const plane = this.comicPlaneRig;
+      const portal = this.comicPortalGroup;
+      const px = Math.sin(t * 0.55) * 1.4;
+      const py = 65.5 + Math.sin(t * 1.4) * 0.85;
+      const pz = 8 - ((t * 2.2) % 8);
+      if (plane) {
+        plane.group.position.set(px, py, pz);
+        plane.group.lookAt(2, 68, -28);
+        plane.group.rotateZ(Math.sin(t * 1.1) * 0.16 - 0.12);
+        plane.propeller.rotation.z += dt * 46;
+        const pulse = 0.9 + Math.sin(t * 28) * 0.25;
+        plane.leftFlame.scale.set(1.05, pulse, 1.05);
+        plane.rightFlame.scale.set(1.05, pulse, 1.05);
+        for (let qi = 0; qi < plane.sonicRig.quills.length; qi++) {
+          const q = plane.sonicRig.quills[qi];
+          q.mesh.rotation.x = q.baseRotX - 0.36 + Math.sin(t * 22 + qi) * 0.08;
+        }
+        for (let si = 0; si < this.comicSpeedLines.length; si++) {
+          const streak = this.comicSpeedLines[si];
+          streak.position.z -= dt * 36;
+          if (streak.position.z < -8) streak.position.z += 16;
+        }
+      }
+      if (portal) {
+        const oR = portal.getObjectByName('comicPortalOuter');
+        const mR = portal.getObjectByName('comicPortalMid');
+        const iR = portal.getObjectByName('comicPortalInner');
+        if (oR) oR.rotation.z += dt * 0.7;
+        if (mR) mR.rotation.z -= dt * 1.25;
+        if (iR) iR.rotation.z += dt * 2.1;
+        for (let i = 0; i < 10; i++) {
+          const shard = portal.getObjectByName(`comicPortalShard_${i}`);
+          if (shard) {
+            const ang = t * 0.95 + (i / 10) * Math.PI * 2;
+            const rad = 11.2 + Math.sin(t * 2.1 + i) * 2.4;
+            shard.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad, Math.sin(t * 1.5 + i) * 2.2);
+            shard.rotation.x += dt * 2.1;
+            shard.rotation.y += dt * 1.6;
+          }
+        }
+        portal.lookAt(px, py, pz + 16);
+      }
+      const drift = Math.sin(t * 0.42) * 3.4;
+      _cutCamPos.set(px + 13.5 + drift, py + 4.4, pz + 13.5);
+      _cutCamLook.set(2, 67.5, -24);
+      targetFov = 54;
+    } else if (idx === 1) {
+      // Panel 2: Shattering golden shield & 7 Chaos Emeralds bursting outward over Kronos
+      const burst = this.comicBurstGroup;
+      if (burst) {
+        burst.rotation.y = t * 0.14;
+      }
+      if (this.comicBurstShield) {
+        const pulse = 0.94 + Math.sin(t * 3.2) * 0.16;
+        this.comicBurstShield.scale.setScalar(pulse);
+        this.comicBurstShield.rotation.y += dt * 0.55;
+        this.comicBurstShield.rotation.x += dt * 0.25;
+      }
+      const cycle = (t * 0.32) % 1;
+      for (let i = 0; i < this.comicBurstEmeralds.length; i++) {
+        const em = this.comicBurstEmeralds[i];
+        const beam = this.comicBurstBeams[i];
+        const angle = (i / 7) * Math.PI * 2 + 0.35;
+        const spread = 8 + Math.sin(((cycle + i * 0.08) % 1) * Math.PI) * 22;
+        const height = Math.sin(angle * 2 + t * 1.1) * 7 + (i % 3) * 2.6 - 2;
+        em.position.set(Math.cos(angle) * spread, height, Math.sin(angle) * spread);
+        em.rotation.y += dt * 2.6;
+        em.rotation.x += dt * 1.4;
+        em.scale.set(1.0, 1.32, 1.0);
+        if (beam) {
+          beam.position.copy(em.position).multiplyScalar(0.65);
+          beam.lookAt(em.position);
+          beam.rotateX(Math.PI * 0.5);
+          beam.scale.set(1, 0.75 + (spread / 30) * 1.25, 1);
+        }
+      }
+      const orb = t * 0.16;
+      _cutCamPos.set(Math.sin(orb) * 44, 58 + Math.sin(t * 0.5) * 3, 28 + Math.cos(orb) * 18);
+      _cutCamLook.set(0, 40, -10);
+      targetFov = 54;
+    } else if (idx === 2) {
+      // Panel 3: Sonic facing floating holographic Sage on the emerald cliff
+      const cliffY = renderedGroundHeightAt(0, 48) + 0.52;
+      const sx = -1.65;
+      const sy = cliffY + 2.35 + Math.sin(t * 2.6) * 0.22;
+      const sz = 44.6;
+      if (this.comicSageHolo) {
+        this.comicSageHolo.position.set(sx, sy, sz);
+        this.comicSageHolo.lookAt(this.camera.position);
+        const sr1 = this.comicSageHolo.getObjectByName('sageRing1');
+        const sr2 = this.comicSageHolo.getObjectByName('sageRing2');
+        if (sr1) sr1.rotation.z += dt * 2.6;
+        if (sr2) sr2.rotation.y -= dt * 2.1;
+      }
+      const pan = Math.sin(t * 0.35) * 0.65;
+      _cutCamPos.set(2.85 + pan, cliffY + 2.05, 52.8);
+      _cutCamLook.set(-0.65, cliffY + 1.65, 45.6);
+      targetFov = 46;
+    } else if (idx === 3) {
+      // Panel 4: Dramatic low-angle look up at real Titan Giganto at the northern Citadel
+      const titan = this.getTitanEnemy();
+      const cY = renderedGroundHeightAt(0, -158);
+      const tx = titan ? titan.position.x : 0;
+      const ty = titan ? titan.position.y : cY;
+      const tz = titan ? titan.position.z : -158;
+      if (titan) {
+        const lArm = titan.mesh.getObjectByName('leftTitanArm');
+        const rArm = titan.mesh.getObjectByName('rightTitanArm');
+        if (lArm) lArm.rotation.x = -0.58 + Math.sin(t * 2.0) * 0.24;
+        if (rArm) rArm.rotation.x = -0.46 - Math.sin(t * 2.0) * 0.24;
+      }
+      if (this.comicTitanGroup) {
+        this.comicTitanGroup.position.set(tx, ty, tz);
+        for (let i = 0; i < this.comicTitanRings.length; i++) {
+          const ring = this.comicTitanRings[i];
+          const phase = ((t * 0.55 + i * 0.33) % 1);
+          ring.position.y = 4 + phase * 36;
+          const sc = 0.72 + Math.sin(phase * Math.PI) * 0.52;
+          ring.scale.setScalar(sc);
+          const mat = ring.material as THREE.MeshBasicMaterial;
+          mat.opacity = 0.28 + Math.sin(phase * Math.PI) * 0.55;
+        }
+      }
+      const sway = Math.sin(t * 0.34) * 6.5;
+      _cutCamPos.set(tx + 18 + sway, ty + 8.5, tz + 54);
+      _cutCamLook.set(tx, ty + 28, tz);
+      targetFov = 48;
+    } else {
+      // Panel 5: Heroic Sonic surrounded by golden Super-aura & 7 orbiting Chaos Emeralds
+      const cliffY = renderedGroundHeightAt(0, 48) + 0.52;
+      if (this.comicSuperGroup) {
+        this.comicSuperGroup.position.set(0, cliffY + 1.15, 48);
+      }
+      if (this.comicSuperAura) {
+        const pulse = 1.0 + Math.sin(t * 5.2) * 0.12;
+        this.comicSuperAura.scale.setScalar(pulse);
+      }
+      if (this.comicSuperFloorRing) {
+        const rp = 0.92 + Math.sin(t * 3.8) * 0.16;
+        this.comicSuperFloorRing.position.y = -0.95;
+        this.comicSuperFloorRing.scale.setScalar(rp);
+        this.comicSuperFloorRing.rotation.z += dt * 1.4;
+      }
+      for (let i = 0; i < this.comicSuperEmeralds.length; i++) {
+        const em = this.comicSuperEmeralds[i];
+        const ang = t * 1.45 + (i / 7) * Math.PI * 2;
+        const rad = 2.6 + Math.sin(t * 2.1 + i) * 0.25;
+        em.position.set(Math.cos(ang) * rad, Math.sin(t * 2.4 + i) * 0.55 + 0.25, Math.sin(ang) * rad);
+        em.rotation.y += dt * 3.0;
+        em.rotation.x += dt * 1.5;
+      }
+      const orb = Math.sin(t * 0.36) * 0.34;
+      _cutCamPos.set(Math.sin(orb) * 6.2, cliffY + 2.1, 48 + Math.cos(orb) * 6.2);
+      _cutCamLook.set(0, cliffY + 1.35, 48);
+      targetFov = 46;
+    }
+
+    this.camera.position.copy(_cutCamPos);
+    this.camera.lookAt(_cutCamLook);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private cleanupCityCutsceneActors(): void {
@@ -2972,11 +4221,28 @@ export class StarfallGameEngine {
     this.cutsceneStreamAccum = 0;
     this.cutsceneToAresCity = false;
     this.cutsceneCitySwapped = false;
+    this.cutsceneEndingFinale = false;
     this.hero.root.visible = true;
   }
 
   public skipIntroCutscene(): void {
     if (!this.cutsceneActive) return;
+    if (this.cutsceneEndingFinale) {
+      this.cleanupCityCutsceneActors();
+      this.cutsceneActive = false;
+      this.paused = true;
+      this.isTitleMusic = false;
+      this.onCutsceneUpdate?.({
+        active: false,
+        sceneTitle: '',
+        locationLabel: '',
+        speaker: '',
+        subtitle: '',
+        progress: 1,
+      });
+      this.onVictory();
+      return;
+    }
     const wasCityTransition = this.cutsceneToAresCity;
     if (wasCityTransition && !this.cutsceneCitySwapped) {
       this.loadAresCityWorldAndState();
@@ -3006,16 +4272,16 @@ export class StarfallGameEngine {
     if (wasCityTransition || this.currentWorldZone === 'ares_city') {
       this.triggerSageComm(
         'ares_arrive',
-        'Сектор Арес. Мои сенсоры фиксируют 7 Изумрудов Хаоса среди руин и джунглей. Будь осторожен — Виверн наблюдает с неба.',
+        'Акт II · Главное Ядро Ареса. «Виверн» готовит цифровую перезапись архипелага. Найди 7 Эхо-Изумрудов — я на вашей стороне.',
         'warn',
-        6.0
+        6.5
       );
     } else {
       this.triggerSageComm(
         'kronos_start',
-        'Я наблюдаю за тобой, Соник. Впереди Первый Монолит — но путь к Цитадели откроют только 7 Изумрудов Хаоса.',
+        'Сигнал SOS Тейлза активен у лагеря. Впереди Первый Монолит — но открыть Кибер-Тюрьму можно лишь победив «Гиганто».',
         'info',
-        5.5
+        5.8
       );
     }
     this.onCutsceneUpdate?.({
@@ -3027,6 +4293,110 @@ export class StarfallGameEngine {
       progress: 1,
     });
     this.onCutsceneFinish?.();
+  }
+
+  public startVictoryEndingCutscene(): void {
+    if (this.endingCutsceneTriggered) return;
+    this.endingCutsceneTriggered = true;
+    this.cleanupCityCutsceneActors();
+    this.cutsceneToAresCity = false;
+    this.cutsceneEndingFinale = true;
+    this.cutsceneActive = true;
+    this.cutsceneElapsed = 0;
+    this.lastCutsceneEmit = -1;
+    this.paused = true;
+    this.isTitleMusic = true;
+    this.boostIntensity = 0;
+    soundEngine.setHypersonicState(0);
+
+    const actors = new THREE.Group();
+    const tornado = createTornadoPlaneModel(this.textures);
+    tornado.group.up.set(0, 1, 0);
+    tornado.group.scale.setScalar(1.3);
+    tornado.sonicRig.root.visible = false; // Sonic is standing on the plaza below!
+    actors.add(tornado.group);
+
+    const sageHolo = createSageModel(true);
+    sageHolo.scale.setScalar(1.22);
+    actors.add(sageHolo);
+
+    const heroAura = new THREE.Mesh(
+      new THREE.SphereGeometry(2.1, 20, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.25,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    actors.add(heroAura);
+
+    // Distant sunlit rolling green hills silhouette + golden dawn sun on the horizon (Beat 3 destination)
+    const greenHillsGroup = new THREE.Group();
+    greenHillsGroup.name = 'endingGreenHillsHorizon';
+    greenHillsGroup.position.set(22, 6, -340);
+    const hillMatBright = new THREE.MeshBasicMaterial({ color: 0x22c55e, fog: true });
+    const hillMatMid = new THREE.MeshBasicMaterial({ color: 0x16a34a, fog: true });
+    const hillMatDeep = new THREE.MeshBasicMaterial({ color: 0x15803d, fog: true });
+    const hillDefs: Array<[number, number, number, number, number, number, THREE.MeshBasicMaterial]> = [
+      [-95, -8, 12, 62, 42, 36, hillMatDeep],
+      [-45, -4, -18, 56, 52, 34, hillMatMid],
+      [6, -2, -32, 66, 62, 40, hillMatBright],
+      [56, -4, -16, 58, 54, 34, hillMatMid],
+      [108, -10, 10, 64, 44, 36, hillMatDeep],
+      [-18, -14, 18, 48, 30, 30, hillMatBright],
+      [34, -12, 16, 50, 34, 32, hillMatBright],
+    ];
+    for (const [hx, hy, hz, sx, sy, sz, mat] of hillDefs) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat);
+      m.position.set(hx, hy, hz);
+      m.scale.set(sx, sy, sz);
+      greenHillsGroup.add(m);
+    }
+    const sunDisk = new THREE.Mesh(
+      new THREE.CircleGeometry(34, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.92,
+        fog: false,
+      })
+    );
+    sunDisk.position.set(16, 58, -58);
+    greenHillsGroup.add(sunDisk);
+    const sunHalo = new THREE.Mesh(
+      new THREE.CircleGeometry(68, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    sunHalo.position.set(16, 58, -60);
+    greenHillsGroup.add(sunHalo);
+    greenHillsGroup.visible = false;
+    actors.add(greenHillsGroup);
+
+    this.scene.add(actors);
+    this.cutsceneActorsGroup = actors;
+    this.tornadoRig = tornado;
+    this.cutsceneSage = sageHolo;
+    this.cutsceneHeroAura = heroAura;
+
+    const plazaY = aresGroundHeightAt(0, 48) + 0.52;
+    this.physics.resetPosition(0, 48, Math.PI);
+    this.physics.position.y = plazaY;
+    this.hero.root.position.set(0, plazaY, 48);
+    this.hero.root.rotation.set(0, Math.PI, 0);
+    this.hero.root.visible = true;
+
+    this.camera.fov = 52;
+    this.camera.updateProjectionMatrix();
+    this.updateIntroCutscene(0);
   }
 
   public jumpToAresCityCutscene(): void {
@@ -3322,8 +4692,182 @@ export class StarfallGameEngine {
     this.cutsceneElapsed += dt;
     const t = this.cutsceneElapsed;
 
+    if (this.cutsceneEndingFinale) {
+      const TOTAL_ENDING = 31.0;
+      if (t >= TOTAL_ENDING) {
+        this.skipIntroCutscene();
+        return;
+      }
+      const plazaY = aresGroundHeightAt(0, 48) + 0.52;
+      const coreY = aresGroundHeightAt(0, -165);
+      const tornado = this.tornadoRig;
+      const sage = this.cutsceneSage;
+      const aura = this.cutsceneHeroAura;
+      const greenHills = this.cutsceneActorsGroup?.getObjectByName('endingGreenHillsHorizon') ?? null;
+      let sceneTitle = 'ФИНАЛ · РАССВЕТ НАД АРЕСОМ';
+      let locationLabel = 'Заросший Город Арес · Главное Ядро';
+      let speaker = 'Сейдж';
+      let subtitle = '';
+      let targetFov = 50;
+
+      if (tornado) {
+        tornado.propeller.rotation.z += dt * 42;
+        const pulse = 0.86 + Math.sin(t * 28) * 0.22;
+        tornado.leftFlame.scale.set(1.0, pulse, 1.0);
+        tornado.rightFlame.scale.set(1.0, pulse, 1.0);
+      }
+      if (sage) {
+        const sr1 = sage.getObjectByName('sageRing1');
+        const sr2 = sage.getObjectByName('sageRing2');
+        if (sr1) sr1.rotation.z += dt * 2.4;
+        if (sr2) sr2.rotation.y -= dt * 1.9;
+      }
+      if (aura) {
+        aura.position.set(0, plazaY + 1.2, 48);
+        aura.scale.setScalar(0.95 + Math.sin(t * 4.5) * 0.14);
+      }
+
+      if (t < 9.0) {
+        const k = THREE.MathUtils.smoothstep(t / 9.0, 0, 1);
+        sceneTitle = 'РАЗРУШЕНИЕ ГЛАВНОГО ЯДРА';
+        locationLabel = 'Северная Цитадель Ареса';
+        speaker = 'Соник';
+        subtitle = 'Виверн повержен! Главное Ядро распадается — цифровой шторм над обоими островами наконец рассеивается!';
+        if (Math.random() < 0.45) {
+          this.spawnVfxBurst(
+            (Math.random() - 0.5) * 28,
+            coreY + 14 + Math.random() * 22,
+            -165 + (Math.random() - 0.5) * 18,
+            4,
+            Math.random() < 0.5 ? 0xfde047 : 0x38bdf8,
+            14,
+            1.6
+          );
+        }
+        if (tornado) {
+          tornado.group.visible = false;
+          tornado.sonicRig.root.visible = false;
+        }
+        this.hero.root.visible = true;
+        if (sage) sage.visible = false;
+        if (aura) aura.visible = false;
+        if (greenHills) greenHills.visible = false;
+        _cutCamPos.set(
+          THREE.MathUtils.lerp(42, -26, k),
+          THREE.MathUtils.lerp(coreY + 18, coreY + 46, k),
+          THREE.MathUtils.lerp(-95, -82, k)
+        );
+        _cutCamLook.set(0, coreY + 22, -165);
+        targetFov = THREE.MathUtils.lerp(56, 48, k);
+      } else if (t < 20.5) {
+        const k = THREE.MathUtils.smoothstep((t - 9.0) / 11.5, 0, 1);
+        sceneTitle = 'СПАСЁННЫЙ МИР';
+        locationLabel = 'Центральная Плаза · Союзники вместе';
+        speaker = k < 0.5 ? 'Сейдж' : 'Тейлз';
+        subtitle =
+          k < 0.5
+            ? 'Сеть Древних исцелена. Спасибо, Соник и Тейлз — вы остановили цифровую перезапись и спасли мой мир.'
+            : 'Смотри, Соник! Я подвожу «Торнадо» к плазе — залезай на крыло, летим к Зелёным Холмам!';
+        if (tornado) {
+          tornado.group.visible = true;
+          tornado.sonicRig.root.visible = false;
+          const px = THREE.MathUtils.lerp(-42, 11, k);
+          const py = THREE.MathUtils.lerp(plazaY + 34, plazaY + 9.5, k) + Math.sin(t * 2.2) * 0.5;
+          const pz = THREE.MathUtils.lerp(-48, 36, k);
+          tornado.group.position.set(px, py, pz);
+          tornado.group.lookAt(px + 6, py - 1.5, pz + 24);
+          tornado.group.rotateZ(Math.sin(t * 1.4) * 0.08);
+        }
+        this.hero.root.visible = true;
+        if (sage) {
+          sage.visible = true;
+          sage.position.set(-2.2, plazaY + 2.3 + Math.sin(t * 2.8) * 0.25, 45.2);
+          sage.lookAt(this.camera.position);
+        }
+        if (aura) aura.visible = true;
+        if (greenHills) greenHills.visible = false;
+        _cutCamPos.set(
+          THREE.MathUtils.lerp(7.5, -5.5, k),
+          THREE.MathUtils.lerp(plazaY + 3.4, plazaY + 5.2, k),
+          THREE.MathUtils.lerp(56.5, 58.0, k)
+        );
+        _cutCamLook.set(0.5, plazaY + 2.2, 42);
+        targetFov = 48;
+      } else {
+        const k = THREE.MathUtils.smoothstep((t - 20.5) / (TOTAL_ENDING - 20.5), 0, 1);
+        sceneTitle = 'ФИНАЛ · КУРС НА ЗЕЛЁНЫЕ ХОЛМЫ';
+        locationLabel = 'Рассвет над горизонтом';
+        speaker = 'Соник';
+        subtitle = 'Семь Изумрудов, два титана и спасённый мир... До встречи, Арес! Полный ход — в сторону Зелёных Холмов!';
+        // Sonic hops onto Tornado's wing so both friends fly together toward the distant green hills!
+        this.hero.root.visible = false;
+        if (aura) aura.visible = false;
+        if (greenHills) greenHills.visible = true;
+        if (tornado) {
+          tornado.group.visible = true;
+          tornado.sonicRig.root.visible = true;
+          for (let qi = 0; qi < tornado.sonicRig.quills.length; qi++) {
+            const q = tornado.sonicRig.quills[qi];
+            q.mesh.rotation.x = q.baseRotX - 0.3 + Math.sin(t * 20 + qi) * 0.08;
+          }
+          const tx = THREE.MathUtils.lerp(6, 26, k) + Math.sin(k * Math.PI) * 8;
+          const ty = THREE.MathUtils.lerp(plazaY + 11, plazaY + 34, k) + Math.sin(t * 2.0) * 0.7;
+          const tz = THREE.MathUtils.lerp(34, -145, k);
+          tornado.group.position.set(tx, ty, tz);
+          tornado.group.lookAt(34, plazaY + 46, -340);
+          tornado.group.rotateZ(THREE.MathUtils.lerp(-0.18, 0.06, k));
+
+          this.cutsceneStreamAccum += dt;
+          if (this.cutsceneStreamAccum >= 0.03) {
+            this.cutsceneStreamAccum = 0;
+            tornado.group.getWorldDirection(_cutForward);
+            tornado.exhaustAnchorL.getWorldPosition(_exhLPos);
+            tornado.exhaustAnchorR.getWorldPosition(_exhRPos);
+            this.spawnVfx(_exhLPos.x, _exhLPos.y, _exhLPos.z, -_cutForward.x * 12, -_cutForward.y * 12, -_cutForward.z * 12, 0xfef08a, 1.0, 0.42);
+            this.spawnVfx(_exhRPos.x, _exhRPos.y, _exhRPos.z, -_cutForward.x * 12, -_cutForward.y * 12, -_cutForward.z * 12, 0x38bdf8, 1.0, 0.42);
+          }
+
+          _cutCamPos.set(
+            THREE.MathUtils.lerp(-6, 10, k),
+            THREE.MathUtils.lerp(plazaY + 13, plazaY + 36, k),
+            THREE.MathUtils.lerp(56, -110, k)
+          );
+          _cutCamLook.set(
+            THREE.MathUtils.lerp(tx, 34, k * 0.55 + 0.25),
+            THREE.MathUtils.lerp(ty + 1.5, plazaY + 42, k * 0.55 + 0.25),
+            THREE.MathUtils.lerp(tz - 24, -340, k * 0.65 + 0.2)
+          );
+        }
+        if (sage) {
+          sage.visible = true;
+          sage.position.set(-2.2, plazaY + 2.5 + Math.sin(t * 2.8) * 0.25, 45.2);
+          sage.lookAt(this.camera.position);
+        }
+        targetFov = THREE.MathUtils.lerp(48, 60, k);
+      }
+
+      this.camera.position.copy(_cutCamPos);
+      this.camera.lookAt(_cutCamLook);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+      if (t - this.lastCutsceneEmit >= 0.06) {
+        this.lastCutsceneEmit = t;
+        this.onCutsceneUpdate?.({
+          active: true,
+          sceneTitle,
+          locationLabel,
+          speaker,
+          subtitle,
+          progress: Math.min(1, t / TOTAL_ENDING),
+        });
+      }
+      return;
+    }
+
     if (this.cutsceneToAresCity) {
-      const TOTAL_CITY_CUTSCENE = 21.5;
+      const TOTAL_CITY_CUTSCENE = 36.0;
       if (t >= TOTAL_CITY_CUTSCENE) {
         this.skipIntroCutscene();
         return;
@@ -3345,7 +4889,7 @@ export class StarfallGameEngine {
         }
         for (let si = 0; si < this.cutsceneSpeedLines.length; si++) {
           const streak = this.cutsceneSpeedLines[si];
-          streak.visible = t < 17.6;
+          streak.visible = t < 29.6;
           streak.position.z -= dt * 42;
           if (streak.position.z < -9) streak.position.z += 18;
         }
@@ -3366,13 +4910,13 @@ export class StarfallGameEngine {
       let subtitle = '';
       let targetFov = 58;
 
-      if (t < 3.4) {
+      if (t < 6.2) {
         // BEAT 1: Departure off Kronos Island's northern hills looking out over the sea toward the distant Ruined City!
-        const k = THREE.MathUtils.smoothstep(t / 3.4, 0, 1);
-        sceneTitle = 'ОТЛЁТ С ОСТРОВА КРОНОС';
-        locationLabel = 'Северное побережье Кроноса · Пролив впереди';
+        const k = THREE.MathUtils.smoothstep(t / 6.2, 0, 1);
+        sceneTitle = 'ПОБЕГ С КРОНОСА · ТЕЙЛЗ СВОБОДЕН';
+        locationLabel = 'Северное побережье Кроноса · Курс на Акт II';
         speaker = 'Тейлз';
-        subtitle = 'Гиганто повержен, но радар засёк 7 Изумрудов Хаоса там, за северным морем!';
+        subtitle = 'Спасибо, что вытащил меня из Кибер-Тюрьмы! Но сбой не утих — Главное Ядро сети ждёт за северным морем!';
 
         _tornadoPos.set(
           THREE.MathUtils.lerp(-18, 8, k),
@@ -3395,13 +4939,13 @@ export class StarfallGameEngine {
         );
         _cutCamLook.set(_tornadoPos.x * 0.5, _tornadoPos.y - 2.0, -2100);
         targetFov = 58;
-      } else if (t < 7.4) {
+      } else if (t < 13.2) {
         // BEAT 2: Supersonic Low-Altitude Ocean Crossing straight toward the ruined sea-bridge & skyscrapers across the sea!
-        const k = THREE.MathUtils.smoothstep((t - 3.4) / 4.0, 0, 1);
-        sceneTitle = 'ПЕРЕЛЁТ ЧЕРЕЗ МОРЕ';
-        locationLabel = 'Северный пролив · Приближение к руинам';
+        const k = THREE.MathUtils.smoothstep((t - 6.2) / 7.0, 0, 1);
+        sceneTitle = 'ПЕРЕЛЁТ К ГЛАВНОМУ ЯДРУ';
+        locationLabel = 'Северный пролив · Финальный Акт';
         speaker = 'Соник';
-        subtitle = 'Полный форсаж над волнами! Смотри, Тейлз — огромный разрушенный мегаполис за проливом!';
+        subtitle = 'Полный форсаж над волнами! Летим в Заросший Город Арес — не дадим сбою перезаписать этот мир!';
 
         _tornadoPos.set(
           THREE.MathUtils.lerp(8, 0, k) + Math.sin(k * Math.PI * 2) * 14,
@@ -3448,7 +4992,7 @@ export class StarfallGameEngine {
         );
         _cutCamLook.set(_tornadoPos.x * 0.4, _tornadoPos.y + 4, -2280);
         targetFov = 68;
-      } else if (t < 12.6) {
+      } else if (t < 21.8) {
         // Seamless world swap into Act II: Overgrown City Ares right as Tornado punches through the coastal mist wall!
         if (!this.cutsceneCitySwapped) {
           this.loadAresCityWorldAndState();
@@ -3458,14 +5002,14 @@ export class StarfallGameEngine {
         }
 
         // BEAT 3 (ACT II BEGINS): Swooping Canyon Dive right between the 4K mossy skyscrapers & jungle canopy!
-        const k = THREE.MathUtils.smoothstep((t - 7.4) / 5.2, 0, 1);
-        sceneTitle = 'АКТ II · ЗАРОСШИЙ ГОРОД АРЕС';
-        locationLabel = 'Пролёт между 4K-небоскрёбами и джунглями';
-        speaker = k > 0.52 ? 'Сейдж' : 'Тейлз';
+        const k = THREE.MathUtils.smoothstep((t - 13.2) / 8.6, 0, 1);
+        sceneTitle = 'АКТ II · ФИНАЛ · ГОРОД АРЕС';
+        locationLabel = 'Пролёт между небоскрёбами и джунглями';
+        speaker = k > 0.48 ? 'Сейдж' : 'Тейлз';
         subtitle =
-          k > 0.52
-            ? 'Предупреждение. Вы вошли в сектор Арес. Пробуждён воздушный Колосс «Виверн» — немедленно уходите вниз!'
-            : 'Мы перелетели море! Невероятно — гигантские небоскрёбы веками зарастали тропическими джунглями!';
+          k > 0.48
+            ? 'Я больше не ваш враг. «Виверн» вышел из-под контроля и запускает цифровую перезапись архипелага — остановите его!'
+            : 'Мы на месте! Вот он — древний мегаполис, где скрыто Главное Ядро сбоя!';
 
         const tx = Math.sin(k * Math.PI * 1.4) * 34;
         const ty = THREE.MathUtils.lerp(82, 44, k) + Math.sin(t * 3.0) * 0.8;
@@ -3497,12 +5041,12 @@ export class StarfallGameEngine {
         _cutCamPos.set(tx - 11.5, ty + 4.8, tz + 15.5);
         _cutCamLook.set(tx * 0.6, ty - 3.5, tz - 36);
         targetFov = 70;
-      } else if (t < 17.5) {
+      } else if (t < 29.5) {
         // BEAT 4: Wyvern Ambush! Plasma Charge + Missile Barrage + Laser Strike + Multi-Stage Wing Explosions!
         if (!this.cutsceneCitySwapped) {
           this.loadAresCityWorldAndState();
         }
-        const k = THREE.MathUtils.smoothstep((t - 12.6) / 4.9, 0, 1);
+        const k = THREE.MathUtils.smoothstep((t - 21.8) / 7.7, 0, 1);
         sceneTitle = 'АКТ II · ЗАСАДА КОЛОССА ВИВЕРНА';
         locationLabel = 'Небо над Центральной Плазой Ареса';
         speaker = k < 0.25 ? 'Сейдж' : k < 0.45 ? 'Тейлз' : 'Соник';
@@ -3669,11 +5213,11 @@ export class StarfallGameEngine {
         if (!this.cutsceneCitySwapped) {
           this.loadAresCityWorldAndState();
         }
-        const k = THREE.MathUtils.smoothstep((t - 17.5) / 4.0, 0, 1);
-        sceneTitle = 'АКТ II · ГОРОД АРЕС';
-        locationLabel = 'Центральная Плаза Пробуждения';
+        const k = THREE.MathUtils.smoothstep((t - 29.5) / 6.5, 0, 1);
+        sceneTitle = 'АКТ II · ФИНАЛ · ГОРОД АРЕС';
+        locationLabel = 'Центральная Плаза · Главное Ядро';
         speaker = 'Соник';
-        subtitle = 'Порядок, Тейлз! Найду все 7 Изумрудов Хаоса в этих руинах и доберусь до Виверна!';
+        subtitle = 'Соберу все 7 Эхо-Изумрудов, разрушу Главное Ядро и закрою эту историю раз и навсегда!';
 
         if (this.cutsceneSage) this.cutsceneSage.visible = false;
         if (this.cutsceneChargeOrb) this.cutsceneChargeOrb.visible = false;
@@ -3741,7 +5285,7 @@ export class StarfallGameEngine {
           );
         }
 
-        if (jumpK >= 1 && k - dt / 4.0 < 0.55) {
+        if (jumpK >= 1 && k - dt / 6.5 < 0.55) {
           this.spawnShockwave(this.physics.position, 0x22e8ff, 7.5);
           this.spawnShockwave(this.physics.position, 0x10ff68, 13.5);
           this.spawnVfxBurst(0, plazaY + 0.25, 48, 28, 0x86efac, 12, 1.4);
@@ -3761,7 +5305,7 @@ export class StarfallGameEngine {
       }
 
       // Continuous supersonic exhaust + wingtip contrail particles throughout flight!
-      if (tornado && t < 20.5) {
+      if (tornado && t < 34.0) {
         this.cutsceneStreamAccum += dt;
         if (this.cutsceneStreamAccum >= 0.024) {
           this.cutsceneStreamAccum = 0;
@@ -3852,8 +5396,8 @@ export class StarfallGameEngine {
     let subtitle = '';
     let targetFov = 52;
 
-    if (t < 5.2) {
-      const k = THREE.MathUtils.smoothstep(t / 5.2, 0, 1);
+    if (t < 7.5) {
+      const k = THREE.MathUtils.smoothstep(t / 7.5, 0, 1);
       sceneTitle = 'ПРОЛОГ · ОСТРОВ КРОНОС';
       locationLabel = 'Изумрудные долины и Древние леса';
       speaker = 'Хроника Звездопада';
@@ -3865,12 +5409,12 @@ export class StarfallGameEngine {
       );
       _cutCamLook.set(0, 12, -25);
       targetFov = THREE.MathUtils.lerp(50, 56, k);
-    } else if (t < 11.2) {
-      const k = THREE.MathUtils.smoothstep((t - 5.2) / 6.0, 0, 1);
-      sceneTitle = 'АКТ I · СИГНАЛ ИЗ КИБЕР-ПРОСТРАНСТВА';
-      locationLabel = 'Лагерь Пробуждения · Рядом с Тейлзом';
-      speaker = 'Тейлз';
-      subtitle = 'Соник! Энергия кибер-порталов нестабильна. Чтобы пробить защиту Цитадели, нам нужно найти все 7 Изумрудов Хаоса!';
+    } else if (t < 17.0) {
+      const k = THREE.MathUtils.smoothstep((t - 7.5) / 9.5, 0, 1);
+      sceneTitle = 'АКТ I · СИГНАЛ SOS ИЗ КИБЕР-ЯДРА';
+      locationLabel = 'Голограмма Тейлза · Помехи портала';
+      speaker = 'Тейлз (Сигнал SOS)';
+      subtitle = 'Соник! Меня заперло в цифровом пространстве острова! Собери 7 Изумрудов Хаоса и победи «Гиганто», чтобы пробить портал и спасти меня!';
       const campY = groundHeightAt(-8, 40);
       _cutCamPos.set(
         THREE.MathUtils.lerp(-34, -2, k),
@@ -3879,8 +5423,8 @@ export class StarfallGameEngine {
       );
       _cutCamLook.set(-8, campY + 2.2, 34);
       targetFov = 48;
-    } else if (t < 17.2) {
-      const k = THREE.MathUtils.smoothstep((t - 11.2) / 6.0, 0, 1);
+    } else if (t < 25.5) {
+      const k = THREE.MathUtils.smoothstep((t - 17.0) / 8.5, 0, 1);
       sceneTitle = 'АКТ II · ТЕНЬ НАД ЦИТАДЕЛЬЮ';
       locationLabel = 'Северная Цитадель · Колосс «Гиганто»';
       speaker = 'Сейдж';
@@ -3915,9 +5459,9 @@ export class StarfallGameEngine {
         if (lArm) lArm.rotation.x = -0.45 + Math.sin(t * 2.2) * 0.28;
         if (rArm) rArm.rotation.x = -0.35 - Math.sin(t * 2.2) * 0.28;
       }
-    } else if (t < 21.8) {
+    } else if (t < 32.0) {
       if (this.introSageMesh) this.introSageMesh.visible = false;
-      const k = THREE.MathUtils.smoothstep((t - 17.2) / 4.6, 0, 1);
+      const k = THREE.MathUtils.smoothstep((t - 25.5) / 6.5, 0, 1);
       sceneTitle = 'АКТ III · ПРОБУЖДЕНИЕ ГЕРОЯ';
       locationLabel = 'Алтарь Сверхзвука';
       speaker = 'Соник';
@@ -3933,7 +5477,7 @@ export class StarfallGameEngine {
       targetFov = 42;
     } else {
       if (this.introSageMesh) this.introSageMesh.visible = false;
-      const k = THREE.MathUtils.smoothstep((t - 21.8) / (CUTSCENE_TOTAL_DURATION - 21.8), 0, 1);
+      const k = THREE.MathUtils.smoothstep((t - 32.0) / (CUTSCENE_TOTAL_DURATION - 32.0), 0, 1);
       sceneTitle = 'НАЧАЛО ПУТЕШЕСТВИЯ';
       locationLabel = 'Первый Монолит впереди';
       speaker = 'Соник';
@@ -4015,13 +5559,23 @@ export class StarfallGameEngine {
 
     soundEngine.playPortalEnter();
     this.spawnShockwave(this.physics.position, stage.meta.accentHex, 10);
-    this.triggerSageComm(
-      `cyber_enter_${stage.meta.code}`,
-      `Синхронизация Кибер-Пространства ${stage.meta.code}: беги вперёд на полной скорости и собери Красные Звёздные Кольца!`,
-      'info',
-      4.8
-    );
-    this.onToast(`Кибер-Пространство ${stage.meta.code}: ${stage.meta.title}`);
+    if (stageId === RESCUE_STAGE_META.id) {
+      this.triggerSageComm(
+        'cyber_rescue_enter',
+        'Барьер Цитадели пал! Прорвись по цифровой магистрали к камере Тейлза и освободи его!',
+        'alert',
+        5.8
+      );
+      this.onToast('КИБЕР-ТЮРЬМА: Добеги до цифровой камеры и освободи Тейлза!');
+    } else {
+      this.triggerSageComm(
+        `cyber_enter_${stage.meta.code}`,
+        `Синхронизация Кибер-Пространства ${stage.meta.code}: беги вперёд на полной скорости и собери Красные Звёздные Кольца!`,
+        'info',
+        4.8
+      );
+      this.onToast(`Кибер-Пространство ${stage.meta.code}: ${stage.meta.title}`);
+    }
   }
 
   public restartCyberStage(): void {
@@ -4302,15 +5856,25 @@ export class StarfallGameEngine {
             : 'Колосс «Гиганто» повержен в объединённом мире! (+5000 очков)'
         );
       } else if (this.currentWorldZone === 'kronos') {
-        this.onToast('КОЛОСС «ГИГАНТО» ПОВЕРЖЕН! Перелёт на «Торнадо» в Заросший Город Арес!');
-        this.startCityTransitionCutscene();
+        this.triggerKronosBossCleared();
       } else {
         for (const ch of this.chapters) ch.completed = true;
         this.chapterIndex = this.chapters.length - 1;
-        this.onToast('КОЛОСС «ВИВЕРН» ПОВЕРЖЕН! Остров Кронос и Город Арес спасены!');
-        this.onVictory();
+        this.onToast('КОЛОСС «ВИВЕРН» ПОВЕРЖЕН! Перезапись остановлена — мир спасён!');
+        this.startVictoryEndingCutscene();
       }
     }
+  }
+
+  private triggerKronosBossCleared(): void {
+    if (this.tailsRescued) {
+      this.startCityTransitionCutscene();
+      return;
+    }
+    if (this.rescueTeleportQueued) return;
+    this.rescueTeleportQueued = true;
+    this.onToast('ГИГАНТО ПОВЕРЖЕН! Телепортация в Кибер-Тюрьму — спаси Тейлза!');
+    this.enterCyberStage(RESCUE_STAGE_META.id);
   }
 
   private advanceChapter(nextIdx: number, toastMsg: string): void {
@@ -4408,8 +5972,13 @@ export class StarfallGameEngine {
         this.onToast('Возврат к контрольной точке!');
       }
 
-      // Goal Portal Ring completion (Strict S-Rank: fast time AND >= sRankMinRedRings Red Star Rings)
-      if (pPos.distanceTo(cyber.goalPos) < 4.6) {
+      // Goal Portal Ring completion (extra-generous trigger on rescue stage so jumping/boosting never misses)
+      const isRescueGoal = cyber.meta.id === RESCUE_STAGE_META.id;
+      const goalTriggered = isRescueGoal
+        ? (Math.hypot(pPos.x - cyber.goalPos.x, pPos.z - cyber.goalPos.z) < 8.0 && Math.abs(pPos.y - cyber.goalPos.y) < 12.0) ||
+          (pPos.z <= cyber.goalPos.z + 4.5 && Math.abs(pPos.x - cyber.goalPos.x) < 22.0)
+        : pPos.distanceTo(cyber.goalPos) < 4.6;
+      if (goalTriggered) {
         const t = this.cyberTimer;
         const rank: 'S' | 'A' | 'B' | 'C' =
           t <= cyber.meta.sRankTime && collectedCount >= cyber.meta.sRankMinRedRings
@@ -4431,6 +6000,18 @@ export class StarfallGameEngine {
 
         soundEngine.playStageClear();
         this.spawnShockwave(cyber.goalPos, 0xffd700, 14);
+        if (cyber.meta.id === RESCUE_STAGE_META.id) {
+          this.tailsRescued = true;
+          this.rescueTeleportQueued = false;
+          this.rings += 30;
+          this.score += 3000;
+          this.spawnVfxBurst(cyber.goalPos.x, cyber.goalPos.y + 1.5, cyber.goalPos.z, 36, 0x38bdf8, 16, 1.8);
+          this.onToast('ТЕЙЛЗ ОСВОБОЖДЁН! Пора в Акт II — Главное Ядро Ареса!');
+          this.exitCyberStage(false);
+          this.startCityTransitionCutscene(true);
+          this.queuedInteract = false;
+          return { interactPrompt: null };
+        }
         if (this.multiplayerActive && this.cyberRaceState.status === 'racing') {
           this.mpClient.finishCyberRace(t);
         }
@@ -4609,7 +6190,7 @@ export class StarfallGameEngine {
                   'warn',
                   5.6
                 );
-                this.onToast(`Собрано 5/7 Изумрудов! Тейлз: «Почти у цели, ищи последние два!»`);
+                this.onToast(`Собрано 5/7 Изумрудов! Сигнал Тейлза: «Почти у цели, ещё два — и откроешь путь ко мне!»`);
               } else if (this.emeralds >= 7) {
                 this.advanceChapter(2, 'ВСЕ 7 ИЗУМРУДОВ ХАОСА СОБРАНЫ! Нажми [T], чтобы стать Супер Соником!');
                 this.triggerSageComm(
@@ -4621,7 +6202,7 @@ export class StarfallGameEngine {
                 this.onToast('ВСЕ 7 ИЗУМРУДОВ СОБРАНЫ! Нажми [T] для Супер-Формы и лети к Гиганто!');
                 const titan = this.world.enemies.find((e) => e.kind === 'titan');
                 if (titan && !titan.alive) {
-                  this.startCityTransitionCutscene();
+                  this.triggerKronosBossCleared();
                 }
               } else {
                 this.onToast(`Получен ${item.label}! (${this.emeralds}/7)`);
@@ -4914,7 +6495,7 @@ export class StarfallGameEngine {
           sb.visible = e.shielded;
         }
       } else if (e.kind === 'titan') {
-        const isPhase2 = e.hp < 250;
+        const isPhase2 = e.hp < e.maxHp * 0.55;
         e.phase = isPhase2 ? 2 : 1;
         const lArm = e.mesh.getObjectByName('leftTitanArm');
         const rArm = e.mesh.getObjectByName('rightTitanArm');
@@ -4928,21 +6509,21 @@ export class StarfallGameEngine {
         const shieldMesh = e.mesh.getObjectByName('titanShieldMesh');
         if (shieldMesh) {
           shieldMesh.visible = e.shielded;
-          shieldMesh.rotation.y += dt * 0.45;
+          shieldMesh.rotation.y += dt * (isPhase2 ? 0.85 : 0.48);
         }
         if (lWing && rWing) {
-          const flap = Math.sin(this.elapsed * (isPhase2 ? 5.2 : 3.2)) * 0.34;
+          const flap = Math.sin(this.elapsed * (isPhase2 ? 6.0 : 3.6)) * 0.38;
           lWing.rotation.z = flap;
           rWing.rotation.z = -flap;
-          e.mesh.position.y = e.position.y + Math.sin(this.elapsed * 2.2) * 1.4;
+          e.mesh.position.y = e.position.y + Math.sin(this.elapsed * 2.4) * 1.6;
         }
         if (wTail) {
-          wTail.rotation.y = Math.sin(this.elapsed * 2.8) * 0.24;
+          wTail.rotation.y = Math.sin(this.elapsed * 3.2) * 0.28;
         }
         for (let pi = 0; pi < 4; pi++) {
           const pylon = e.mesh.getObjectByName(`backPylon${pi}`);
           if (pylon) {
-            pylon.position.y = (pi < 2 ? 32.5 : 24.0) + Math.sin(this.elapsed * (isPhase2 ? 4.2 : 2.1) + pi) * 0.85;
+            pylon.position.y = (pi < 2 ? 34.2 : 24.5) + Math.sin(this.elapsed * (isPhase2 ? 4.8 : 2.3) + pi) * 0.95;
           }
         }
 
@@ -4950,89 +6531,124 @@ export class StarfallGameEngine {
         const dz = pPos.z - e.position.z;
         const distHoriz = Math.hypot(dx, dz);
 
-        if (distHoriz < 72) {
+        if (distHoriz < 84) {
           const targetAngle = Math.atan2(dx, dz);
-          const turnSpeed = e.attackState === 'sweep' ? 0.9 : e.attackState === 'laser' ? 0.55 : isPhase2 ? 2.4 : 1.7;
+          const turnSpeed = e.attackState === 'sweep' ? 1.15 : e.attackState === 'laser' ? 0.72 : isPhase2 ? 2.8 : 2.0;
           e.mesh.rotation.y +=
             Math.atan2(Math.sin(targetAngle - e.mesh.rotation.y), Math.cos(targetAngle - e.mesh.rotation.y)) *
             dt *
             turnSpeed;
 
           e.attackTimer += dt;
-          const stateDur = e.attackDuration || (isPhase2 ? 2.0 : 2.6);
+          const stateDur = e.attackDuration || (isPhase2 ? 1.65 : 2.2);
 
           if (!e.attackState || e.attackState === 'idle') {
             if (laser) laser.visible = false;
-            if (lArm) lArm.rotation.x = Math.sin(this.elapsed * 1.8) * 0.38;
-            if (rArm) rArm.rotation.x = -Math.sin(this.elapsed * 1.8) * 0.38;
+            if (lArm) lArm.rotation.x = Math.sin(this.elapsed * 2.2) * 0.44;
+            if (rArm) rArm.rotation.x = -Math.sin(this.elapsed * 2.2) * 0.44;
             if (lLeg) lLeg.rotation.x = THREE.MathUtils.damp(lLeg.rotation.x, 0, 8, dt);
             if (rLeg) rLeg.rotation.x = THREE.MathUtils.damp(rLeg.rotation.x, 0, 8, dt);
             if (head) head.rotation.y = THREE.MathUtils.damp(head.rotation.y, 0, 6, dt);
 
-            if (e.attackTimer >= (isPhase2 ? 1.55 : 2.3)) {
+            if (e.attackTimer >= (isPhase2 ? 1.15 : 1.75)) {
               e.attackTimer = 0;
               const nextRoll = Math.random();
-              if (distHoriz < 30 && nextRoll < 0.52) {
+              if (distHoriz < 34 && nextRoll < 0.42) {
                 e.attackState = 'stomp';
-                e.attackDuration = 1.35;
+                e.attackDuration = 1.18;
+              } else if (nextRoll < 0.68) {
+                e.attackState = 'barrage';
+                e.attackDuration = 1.85;
               } else {
                 e.attackState = isPhase2 ? 'sweep' : 'laser';
-                e.attackDuration = isPhase2 ? 2.6 : 2.2;
+                e.attackDuration = isPhase2 ? 2.5 : 2.1;
               }
             }
           } else if (e.attackState === 'stomp') {
             if (laser) laser.visible = false;
-            const k = Math.min(1, e.attackTimer / stateDur);
-            const lift = k < 0.55 ? Math.sin((k / 0.55) * Math.PI * 0.5) * 0.55 : (1 - (k - 0.55) / 0.45) * 0.55;
+            const k = Math.min(1, e.attackTimer / 1.18);
+            const lift = k < 0.52 ? Math.sin((k / 0.52) * Math.PI * 0.5) * 0.64 : (1 - (k - 0.52) / 0.48) * 0.64;
             if (rLeg) rLeg.rotation.x = -lift;
-            if (lArm) lArm.rotation.x = -lift * 1.3;
-            if (rArm) rArm.rotation.x = -lift * 1.3;
+            if (lArm) lArm.rotation.x = -lift * 1.4;
+            if (rArm) rArm.rotation.x = -lift * 1.4;
 
-            if (k >= 0.6 && (e.attackDuration ?? 0) > 0) {
+            if (k >= 0.56 && (e.attackDuration ?? 0) > 0) {
               e.attackDuration = -1; // impact once per stomp
-              this.cameraShake = Math.max(this.cameraShake, 0.55);
-              this.spawnShockwave(e.position, 0xff2244, 24);
+              this.cameraShake = Math.max(this.cameraShake, 0.68);
+              this.spawnShockwave(e.position, 0xff2244, 30);
               soundEngine.playThunder();
-              if (
-                distHoriz < 27 &&
-                pPos.y - e.position.y < 3.4 &&
-                this.physics.invulnTimer <= 0 &&
-                !this.physics.isSuperForm
-              ) {
+              if (distHoriz < 31 && pPos.y - e.position.y < 6.5 && this.physics.invulnTimer <= 0) {
                 if (this.physics.parryTimer > 0) {
                   this.triggerParryCounter(e);
                 } else {
-                  this.applyPlayerDamage(e.position, 'Ударная волна Гиганто', 23);
+                  this.applyPlayerDamage(
+                    e.position,
+                    this.currentWorldZone === 'ares_city' ? 'Ударная волна Виверна' : 'Ударная волна Гиганто',
+                    25,
+                    true,
+                    12
+                  );
                 }
               }
             }
-            if (e.attackTimer >= 1.35) {
+            if (e.attackTimer >= 1.18) {
               e.attackTimer = 0;
               e.attackState = 'idle';
-              e.attackDuration = 2.0;
+              e.attackDuration = 1.6;
+            }
+          } else if (e.attackState === 'barrage') {
+            if (laser) laser.visible = false;
+            const k = Math.min(1, e.attackTimer / 1.85);
+            if (lArm) lArm.rotation.x = -0.85 * Math.sin(k * Math.PI);
+            if (rArm) rArm.rotation.x = -0.85 * Math.sin(k * Math.PI);
+            if (
+              (Math.abs(e.attackTimer - 0.45) < dt * 0.9 || Math.abs(e.attackTimer - 1.15) < dt * 0.9) &&
+              distHoriz < 44
+            ) {
+              this.cameraShake = Math.max(this.cameraShake, 0.45);
+              this.spawnShockwave(e.position, 0xff3b5c, 42);
+              soundEngine.playThunder();
+              if (distHoriz < 40 && Math.abs(pPos.y - e.position.y) < 18 && this.physics.invulnTimer <= 0) {
+                if (this.physics.parryTimer > 0) {
+                  this.triggerParryCounter(e);
+                } else {
+                  this.applyPlayerDamage(
+                    e.position,
+                    'Импульс Колосса',
+                    22,
+                    true,
+                    10
+                  );
+                }
+              }
+            }
+            if (e.attackTimer >= 1.85) {
+              e.attackTimer = 0;
+              e.attackState = 'idle';
+              e.attackDuration = 1.5;
             }
           } else if (e.attackState === 'laser' || e.attackState === 'sweep') {
-            const warmup = 0.65;
+            const warmup = isPhase2 ? 0.48 : 0.58;
             const activeBeam = e.attackTimer >= warmup;
             if (laser) laser.visible = activeBeam;
             if (head) {
               head.rotation.y =
                 e.attackState === 'sweep'
-                  ? Math.sin((e.attackTimer - warmup) * 2.1) * 0.65
+                  ? Math.sin((e.attackTimer - warmup) * 2.45) * 0.72
                   : 0;
               head.rotation.x = 0.28;
             }
-            if (activeBeam && this.physics.invulnTimer <= 0 && !this.physics.isSuperForm) {
+            if (activeBeam && this.physics.invulnTimer <= 0) {
               const totalYaw = e.mesh.rotation.y + (head ? head.rotation.y : 0);
               const bx = Math.sin(totalYaw);
               const bz = Math.cos(totalYaw);
               const proj = dx * bx + dz * bz;
               const perp = Math.abs(dx * bz - dz * bx);
-              if (proj > 4 && proj < 62 && perp < 3.0 && pPos.y < e.position.y + 32) {
+              if (proj > 4 && proj < 70 && perp < 3.6 && pPos.y < e.position.y + 38) {
                 if (this.physics.parryTimer > 0) {
                   this.triggerParryCounter(e);
                 } else {
-                  this.applyPlayerDamage(e.position, 'Лазер Колосса', 22);
+                  this.applyPlayerDamage(e.position, 'Лазер Колосса', 24, true, 14);
                 }
               }
             }
@@ -5041,7 +6657,7 @@ export class StarfallGameEngine {
               if (head) head.rotation.x = 0;
               e.attackTimer = 0;
               e.attackState = 'idle';
-              e.attackDuration = 2.0;
+              e.attackDuration = 1.6;
             }
           }
         } else {
@@ -5050,22 +6666,25 @@ export class StarfallGameEngine {
         }
       }
 
-      // Damage check if player collides without attacking/boosting/super/parry
+      // Damage check if player collides without attacking/boosting/parry (boss slams also pierce Super Sonic!)
       const distToEnemy = e.position.distanceTo(pPos);
+      const isTitanHit = e.kind === 'titan';
       if (
         distToEnemy < e.radius + 0.65 &&
         this.physics.invulnTimer <= 0 &&
         this.physics.homingTimer <= 0 &&
-        !this.physics.isSuperForm &&
-        !this.physics.isBoosting
+        !this.physics.isBoosting &&
+        (!this.physics.isSuperForm || isTitanHit)
       ) {
         if (this.physics.parryTimer > 0) {
           this.triggerParryCounter(e);
         } else {
           this.applyPlayerDamage(
             e.position,
-            e.kind === 'titan' ? 'Титан' : 'Враг',
-            20
+            isTitanHit ? 'Титан' : 'Враг',
+            isTitanHit ? 22 : 20,
+            isTitanHit,
+            10
           );
         }
       }
@@ -5075,9 +6694,9 @@ export class StarfallGameEngine {
       const boss = this.world.enemies.find((e) => e.kind === 'titan');
       if (boss && !boss.alive) {
         if (this.currentWorldZone === 'kronos') {
-          this.startCityTransitionCutscene();
-        } else {
-          this.onVictory();
+          this.triggerKronosBossCleared();
+        } else if (!this.endingCutsceneTriggered) {
+          this.startVictoryEndingCutscene();
         }
       }
     }
@@ -5220,19 +6839,32 @@ export class StarfallGameEngine {
     }
   }
 
-  private applyMeleePose(rig: HeroRig, kind: string, rawProgress: number, _groundRefY = 0): void {
+  private applyMeleePose(
+    rig: HeroRig,
+    kind: string,
+    rawProgress: number,
+    moveSpeedRatio = 0,
+    isGrounded = true
+  ): void {
     const p = THREE.MathUtils.clamp(rawProgress, 0, 1);
-    // Smooth entry -> full biomechanical strike & follow-through -> smooth recovery blend back to locomotion
-    const envIn = THREE.MathUtils.smoothstep(p, 0.0, 0.14);
+    const speedBlend = THREE.MathUtils.clamp(moveSpeedRatio, 0, 1);
+    // Snappy entry -> crisp full-power strike with brief impact hold -> smooth recovery back to locomotion
+    const envIn = THREE.MathUtils.smoothstep(p, 0.0, 0.10);
     const envOut = 1.0 - THREE.MathUtils.smoothstep(p, 0.68, 1.0);
     const w = envIn * envOut;
     if (w <= 0.001) return;
 
     const baseY = rig.bodyGroup.position.y;
+    const baseBodyX = rig.bodyGroup.rotation.x;
+    const baseBodyY = rig.bodyGroup.rotation.y;
+    const baseBodyZ = rig.bodyGroup.rotation.z;
+    // Keep torso torque strong & expressive even while running
+    const yawScale = THREE.MathUtils.lerp(1.0, 0.90, speedBlend);
+
     let bodyY = baseY;
-    let bodyRotX = rig.bodyGroup.rotation.x;
-    let bodyRotY = rig.bodyGroup.rotation.y;
-    let bodyRotZ = rig.bodyGroup.rotation.z;
+    let bodyRotX = baseBodyX;
+    let bodyRotY = baseBodyY;
+    let bodyRotZ = baseBodyZ;
     let headRotX = rig.headGroup.rotation.x;
     let headRotY = rig.headGroup.rotation.y;
     let headRotZ = rig.headGroup.rotation.z;
@@ -5259,129 +6891,144 @@ export class StarfallGameEngine {
     let lShoeX = rig.leftShoe.rotation.x;
     let rShoeX = rig.rightShoe.rotation.x;
 
+    // Keep strong martial-arts split stance while letting moving combos lunge naturally
+    let lLegW = w * THREE.MathUtils.lerp(1.0, 0.56, speedBlend);
+    let rLegW = w * THREE.MathUtils.lerp(1.0, 0.56, speedBlend);
+    let bobKeep = THREE.MathUtils.lerp(1.0, 0.65, speedBlend);
+
     if (kind === 'punch_r') {
-      // Phase 1: Coil shoulder & hips back (0..0.22)
-      // Phase 2: Whip torso & drive right-side cross straight at target (0.18..0.40)
-      // Phase 3: Guard recovery (0.48..0.82)
-      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
-      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.40);
-      const settle = THREE.MathUtils.smoothstep(p, 0.48, 0.82);
+      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.18);
+      const snap = THREE.MathUtils.smoothstep(p, 0.14, 0.34);
+      const settle = THREE.MathUtils.smoothstep(p, 0.50, 0.84);
+      const lungeLean = 0.14 * speedBlend * Math.sin(p * Math.PI);
 
-      bodyY = baseY - 0.06 * coil + 0.02 * settle;
-      bodyRotY = 0.38 * coil - 0.88 * snap + 0.24 * settle;
-      bodyRotX = 0.06 * coil + 0.18 * snap - 0.06 * settle;
-      bodyRotZ = -0.06 * coil + 0.14 * snap - 0.05 * settle;
+      bodyY = baseY + (-0.07 * coil + 0.03 * settle) * bobKeep;
+      bodyRotY = (0.44 * coil - 0.96 * snap + 0.28 * settle) * yawScale + baseBodyY * 0.25;
+      bodyRotX = baseBodyX * 0.35 + 0.06 * coil + 0.22 * snap - 0.07 * settle + lungeLean;
+      bodyRotZ = -0.07 * coil + 0.16 * snap - 0.06 * settle;
 
-      // Eyes & head stay locked straight onto opponent
-      headRotY = -bodyRotY * 0.9;
-      headRotX = -bodyRotX * 0.78;
-      headRotZ = -bodyRotZ * 0.75;
+      headRotY = -bodyRotY * 0.88;
+      headRotX = -bodyRotX * 0.74;
+      headRotZ = -bodyRotZ * 0.74;
 
-      // Striking arm (+X side): chamber behind rib -> drive straight forward through center-line (+Z)
-      rArmX = THREE.MathUtils.lerp(0.62 * coil, -1.62 + 0.22 * settle, snap);
-      rArmZ = THREE.MathUtils.lerp(0.38 * coil, 0.42 - 0.12 * settle, snap);
-      rArmY = THREE.MathUtils.lerp(0.16 * coil, -0.18, snap);
-      rForeX = THREE.MathUtils.lerp(-1.82 * coil, -0.06 - 0.46 * settle, snap);
+      // Striking arm (+X side): crisp chamber -> explosive straight cross through center-line
+      rArmX = THREE.MathUtils.lerp(0.68 * coil, -1.72 + 0.18 * settle, snap);
+      rArmZ = THREE.MathUtils.lerp(0.42 * coil, 0.44 - 0.14 * settle, snap);
+      rArmY = THREE.MathUtils.lerp(0.18 * coil, -0.18, snap);
+      rForeX = THREE.MathUtils.lerp(-1.86 * coil, -0.04 - 0.46 * settle, snap);
       rForeZ = 0;
 
-      // Opposite arm (-X side): tight high boxing guard protecting jaw
-      lArmX = THREE.MathUtils.lerp(-0.96 * coil, -0.88, snap);
-      lArmZ = THREE.MathUtils.lerp(0.26 * coil, 0.32, snap);
+      // Opposite arm (-X side): crisp tight jaw guard with athletic elbow tuck
+      lArmX = THREE.MathUtils.lerp(-0.96 * coil, -0.84, snap);
+      lArmZ = THREE.MathUtils.lerp(0.24 * coil, 0.30, snap);
       lArmY = 0.14 * snap;
-      lForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.02, snap);
-      lForeZ = 0.44 * snap;
+      lForeX = THREE.MathUtils.lerp(-1.72 * coil, -2.02, snap);
+      lForeZ = 0.42 * snap;
 
-      // Grounded boxing split-stance: legs counter-yaw torso twist so shoes stay planted forward
-      lLegX = THREE.MathUtils.lerp(-0.24 * coil, -0.46, snap);
+      // Punchy boxing split-stance lunge
+      lLegX = THREE.MathUtils.lerp(-0.26 * coil, -0.50, snap);
       lLegY = -bodyRotY * 0.72;
-      lLegZ = -bodyRotZ * 0.55;
-      lShinX = THREE.MathUtils.lerp(0.36 * coil, 0.54, snap);
-      lShoeX = -0.08 * snap;
-      rLegX = THREE.MathUtils.lerp(0.20 * coil, 0.44, snap);
+      lLegZ = -bodyRotZ * 0.50;
+      lShinX = THREE.MathUtils.lerp(0.38 * coil, 0.58, snap);
+      lShoeX = -0.10 * snap;
+      rLegX = THREE.MathUtils.lerp(0.22 * coil, 0.48, snap);
       rLegY = -bodyRotY * 0.72;
-      rLegZ = -bodyRotZ * 0.55;
+      rLegZ = -bodyRotZ * 0.50;
       rShinX = THREE.MathUtils.lerp(0.30 * coil, 0.18, snap);
-      rShoeX = 0.22 * snap;
+      rShoeX = 0.24 * snap;
     } else if (kind === 'punch_l') {
-      // Sweeping Horizontal Hook (-X side) with crisp hip whip & jaw guard
-      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
-      const snap = THREE.MathUtils.smoothstep(p, 0.18, 0.42);
-      const settle = THREE.MathUtils.smoothstep(p, 0.50, 0.84);
+      const coil = THREE.MathUtils.smoothstep(p, 0.0, 0.18);
+      const snap = THREE.MathUtils.smoothstep(p, 0.14, 0.36);
+      const settle = THREE.MathUtils.smoothstep(p, 0.52, 0.86);
+      const lungeLean = 0.13 * speedBlend * Math.sin(p * Math.PI);
 
-      bodyY = baseY - 0.06 * coil + 0.02 * settle;
-      bodyRotY = -0.38 * coil + 0.90 * snap - 0.24 * settle;
-      bodyRotX = 0.05 * coil + 0.16 * snap - 0.05 * settle;
-      bodyRotZ = 0.08 * coil - 0.16 * snap + 0.05 * settle;
+      bodyY = baseY + (-0.07 * coil + 0.03 * settle) * bobKeep;
+      bodyRotY = (-0.44 * coil + 0.98 * snap - 0.28 * settle) * yawScale + baseBodyY * 0.25;
+      bodyRotX = baseBodyX * 0.35 + 0.06 * coil + 0.20 * snap - 0.06 * settle + lungeLean;
+      bodyRotZ = 0.09 * coil - 0.18 * snap + 0.06 * settle;
 
-      headRotY = -bodyRotY * 0.9;
-      headRotX = -bodyRotX * 0.78;
-      headRotZ = -bodyRotZ * 0.75;
-
-      // Hook arm (-X side): wide coil out -> horizontal sweep across chin height in front of torso
-      lArmX = THREE.MathUtils.lerp(-0.62 * coil, -1.50 + 0.16 * settle, snap);
-      lArmZ = THREE.MathUtils.lerp(-0.84 * coil, -0.08, snap);
-      lArmY = THREE.MathUtils.lerp(-0.20 * coil, 0.24, snap);
-      lForeX = THREE.MathUtils.lerp(-0.92 * coil, -0.22, snap);
-      lForeZ = THREE.MathUtils.lerp(0.24 * coil, 1.32 - 0.22 * settle, snap);
-
-      // Guard arm (+X side): tucked tight protecting chin
-      rArmX = THREE.MathUtils.lerp(-0.94 * coil, -0.88, snap);
-      rArmZ = THREE.MathUtils.lerp(-0.26 * coil, -0.32, snap);
-      rArmY = -0.14 * snap;
-      rForeX = THREE.MathUtils.lerp(-1.75 * coil, -2.02, snap);
-      rForeZ = -0.44 * snap;
-
-      // Grounded mirrored split-stance
-      rLegX = THREE.MathUtils.lerp(-0.24 * coil, -0.44, snap);
-      rLegY = -bodyRotY * 0.72;
-      rLegZ = -bodyRotZ * 0.55;
-      rShinX = THREE.MathUtils.lerp(0.36 * coil, 0.52, snap);
-      rShoeX = -0.08 * snap;
-      lLegX = THREE.MathUtils.lerp(0.20 * coil, 0.42, snap);
-      lLegY = -bodyRotY * 0.72;
-      lLegZ = -bodyRotZ * 0.55;
-      lShinX = THREE.MathUtils.lerp(0.30 * coil, 0.20, snap);
-      lShoeX = 0.20 * snap;
-    } else if (kind === 'kick') {
-      // High Martial-Arts Roundhouse Kick:
-      // 1) Chamber knee tightly (0..0.22)
-      // 2) Pivot hips & whip high side/roundhouse kick while standing leg stays planted vertically (0.18..0.42)
-      // 3) Clean knee re-chamber before returning foot to floor (0.52..0.78)
-      const chamber = THREE.MathUtils.smoothstep(p, 0.0, 0.22);
-      const extend = THREE.MathUtils.smoothstep(p, 0.18, 0.42);
-      const rechamber = THREE.MathUtils.smoothstep(p, 0.52, 0.78);
-
-      bodyY = baseY - 0.04 * chamber + 0.03 * extend;
-      bodyRotY = 0.30 * chamber - 0.96 * extend + 0.34 * rechamber;
-      bodyRotZ = 0.18 * chamber + 0.30 * extend - 0.18 * rechamber;
-      bodyRotX = 0.04 * chamber - 0.20 * extend + 0.10 * rechamber;
-
-      // Upright stabilized head locked onto target
       headRotY = -bodyRotY * 0.88;
-      headRotZ = -bodyRotZ * 0.86;
-      headRotX = -bodyRotX * 0.82;
+      headRotX = -bodyRotX * 0.74;
+      headRotZ = -bodyRotZ * 0.74;
 
-      // Kicking leg (+X side): high tight chamber -> full high extension -> clean knee re-chamber
-      rLegX = THREE.MathUtils.lerp(-1.10 * chamber, -1.28 + 0.48 * rechamber, extend);
-      rLegZ = THREE.MathUtils.lerp(0.46 * chamber, 0.94 - 0.40 * rechamber, extend);
-      rLegY = THREE.MathUtils.lerp(0.10 * chamber, -0.28 + 0.16 * rechamber, extend);
-      rShinX = THREE.MathUtils.lerp(1.78 * chamber, 0.04 + 1.24 * rechamber, extend);
-      rShoeX = THREE.MathUtils.lerp(0.32 * chamber, 0.48 - 0.26 * rechamber, extend);
+      // Hook arm (-X side): wide coil out -> explosive horizontal sweep across chin height
+      lArmX = THREE.MathUtils.lerp(-0.64 * coil, -1.56 + 0.16 * settle, snap);
+      lArmZ = THREE.MathUtils.lerp(-0.90 * coil, -0.06, snap);
+      lArmY = THREE.MathUtils.lerp(-0.22 * coil, 0.24, snap);
+      lForeX = THREE.MathUtils.lerp(-0.94 * coil, -0.20, snap);
+      lForeZ = THREE.MathUtils.lerp(0.26 * coil, 1.34 - 0.24 * settle, snap);
 
-      // Planted support leg (-X side): fully compensates body tilt & twist so foot stays grounded
-      lLegX = -bodyRotX * 0.82 + 0.06 * chamber;
-      lLegZ = -bodyRotZ * 0.95;
+      // Opposite arm (+X side): crisp tight jaw guard
+      rArmX = THREE.MathUtils.lerp(-0.96 * coil, -0.84, snap);
+      rArmZ = THREE.MathUtils.lerp(-0.24 * coil, -0.30, snap);
+      rArmY = -0.14 * snap;
+      rForeX = THREE.MathUtils.lerp(-1.72 * coil, -2.02, snap);
+      rForeZ = -0.42 * snap;
+
+      // Mirrored boxing split-stance lunge
+      rLegX = THREE.MathUtils.lerp(-0.26 * coil, -0.48, snap);
+      rLegY = -bodyRotY * 0.72;
+      rLegZ = -bodyRotZ * 0.50;
+      rShinX = THREE.MathUtils.lerp(0.38 * coil, 0.56, snap);
+      rShoeX = -0.10 * snap;
+      lLegX = THREE.MathUtils.lerp(0.22 * coil, 0.46, snap);
       lLegY = -bodyRotY * 0.72;
-      lShinX = 0.22;
-      lShoeX = -0.14 * extend;
+      lLegZ = -bodyRotZ * 0.50;
+      lShinX = THREE.MathUtils.lerp(0.30 * coil, 0.20, snap);
+      lShoeX = 0.22 * snap;
+    } else if (kind === 'kick') {
+      const chamber = THREE.MathUtils.smoothstep(p, 0.0, 0.18);
+      const extend = THREE.MathUtils.smoothstep(p, 0.15, 0.36);
+      const rechamber = THREE.MathUtils.smoothstep(p, 0.54, 0.80);
+      const airKick = isGrounded ? 0 : 1;
+
+      // Full iconic kick silhouette on both ground and mid-air!
+      rLegW = w;
+      lLegW = airKick ? w * 0.90 : w;
+      bobKeep = airKick ? 0.6 : THREE.MathUtils.lerp(1.0, 0.7, speedBlend);
+
+      bodyY = baseY + (-0.05 * chamber + 0.05 * extend) * bobKeep;
+      bodyRotY = (0.34 * chamber - 1.02 * extend + 0.38 * rechamber) * yawScale;
+      bodyRotZ = 0.20 * chamber + 0.32 * extend - 0.20 * rechamber;
+      bodyRotX =
+        0.04 * chamber -
+        THREE.MathUtils.lerp(0.24, 0.12, speedBlend) * extend +
+        0.12 * rechamber +
+        0.18 * airKick * extend;
+
+      headRotY = -bodyRotY * 0.84;
+      headRotZ = -bodyRotZ * 0.82;
+      headRotX = -bodyRotX * 0.78;
+
+      // Kicking leg (+X side): high chamber -> snappy full-height roundhouse / side extension
+      rLegX = THREE.MathUtils.lerp(-1.14 * chamber, -1.36 + 0.48 * rechamber, extend);
+      rLegZ = THREE.MathUtils.lerp(0.46 * chamber, THREE.MathUtils.lerp(1.0, 0.72, airKick) - 0.38 * rechamber, extend);
+      rLegY = THREE.MathUtils.lerp(0.12 * chamber, -0.28 + 0.18 * rechamber, extend);
+      rShinX = THREE.MathUtils.lerp(1.84 * chamber, 0.03 + 1.26 * rechamber, extend);
+      rShoeX = THREE.MathUtils.lerp(0.34 * chamber, 0.48 - 0.28 * rechamber, extend);
+
+      // Support leg (-X side): planted cleanly on ground, tucked dynamically in mid-air
+      if (airKick) {
+        lLegX = THREE.MathUtils.lerp(-0.24 * chamber, -0.64 + 0.30 * rechamber, extend);
+        lLegZ = -0.22 * extend;
+        lLegY = -bodyRotY * 0.35;
+        lShinX = THREE.MathUtils.lerp(1.02 * chamber, 1.32, extend);
+        lShoeX = 0.30 * extend;
+      } else {
+        lLegX = -bodyRotX * 0.78 + 0.06 * chamber;
+        lLegZ = -bodyRotZ * 0.90;
+        lLegY = -bodyRotY * 0.68;
+        lShinX = 0.24;
+        lShoeX = -0.14 * extend;
+      }
 
       // Athletic guard & rotational counterbalance
-      lArmX = THREE.MathUtils.lerp(-0.92 * chamber, -0.78, extend);
-      lArmZ = THREE.MathUtils.lerp(-0.18 * chamber, -0.44, extend);
+      lArmX = THREE.MathUtils.lerp(-0.96 * chamber, -0.82, extend);
+      lArmZ = THREE.MathUtils.lerp(-0.20 * chamber, -0.46, extend);
       lForeX = -1.66;
       lForeZ = 0.38;
-      rArmX = THREE.MathUtils.lerp(-0.76 * chamber, 0.38, extend);
-      rArmZ = THREE.MathUtils.lerp(0.26 * chamber, 0.62, extend);
+      rArmX = THREE.MathUtils.lerp(-0.80 * chamber, 0.40, extend);
+      rArmZ = THREE.MathUtils.lerp(0.28 * chamber, 0.62, extend);
       rForeX = THREE.MathUtils.lerp(-1.58 * chamber, -0.84, extend);
       rForeZ = 0;
     }
@@ -5407,17 +7054,17 @@ export class StarfallGameEngine {
     rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, rForeX, w);
     rig.rightForearm.rotation.z = THREE.MathUtils.lerp(rig.rightForearm.rotation.z, rForeZ, w);
 
-    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, lLegX, w);
-    rig.leftLeg.rotation.y = THREE.MathUtils.lerp(rig.leftLeg.rotation.y, lLegY, w);
-    rig.leftLeg.rotation.z = THREE.MathUtils.lerp(rig.leftLeg.rotation.z, lLegZ, w);
-    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, rLegX, w);
-    rig.rightLeg.rotation.y = THREE.MathUtils.lerp(rig.rightLeg.rotation.y, rLegY, w);
-    rig.rightLeg.rotation.z = THREE.MathUtils.lerp(rig.rightLeg.rotation.z, rLegZ, w);
+    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, lLegX, lLegW);
+    rig.leftLeg.rotation.y = THREE.MathUtils.lerp(rig.leftLeg.rotation.y, lLegY, lLegW);
+    rig.leftLeg.rotation.z = THREE.MathUtils.lerp(rig.leftLeg.rotation.z, lLegZ, lLegW);
+    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, rLegX, rLegW);
+    rig.rightLeg.rotation.y = THREE.MathUtils.lerp(rig.rightLeg.rotation.y, rLegY, rLegW);
+    rig.rightLeg.rotation.z = THREE.MathUtils.lerp(rig.rightLeg.rotation.z, rLegZ, rLegW);
 
-    rig.leftShin.rotation.x = THREE.MathUtils.lerp(rig.leftShin.rotation.x, lShinX, w);
-    rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, rShinX, w);
-    rig.leftShoe.rotation.x = THREE.MathUtils.lerp(rig.leftShoe.rotation.x, lShoeX, w);
-    rig.rightShoe.rotation.x = THREE.MathUtils.lerp(rig.rightShoe.rotation.x, rShoeX, w);
+    rig.leftShin.rotation.x = THREE.MathUtils.lerp(rig.leftShin.rotation.x, lShinX, lLegW);
+    rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, rShinX, rLegW);
+    rig.leftShoe.rotation.x = THREE.MathUtils.lerp(rig.leftShoe.rotation.x, lShoeX, lLegW);
+    rig.rightShoe.rotation.x = THREE.MathUtils.lerp(rig.rightShoe.rotation.x, rShoeX, rLegW);
   }
 
   private updateHeroVisualsAndTrails(dt: number): void {
@@ -5577,21 +7224,24 @@ export class StarfallGameEngine {
         rForeX = -0.22;
       }
 
-      // Twin-boot friction sparks streaming behind front & rear shoes along the rail
+      // Twin-boot friction sparks streaming behind front & rear shoes along the rail (extra cyan glow on 360° loop tubes!)
+      const isLoopRail = Boolean(p.activeRail?.isLoopTube);
       const fwdX = Math.sin(p.facingYaw);
       const fwdZ = Math.cos(p.facingYaw);
-      if (Math.random() < 0.92) {
+      if (isLoopRail || Math.random() < 0.92) {
         const footOff = Math.random() < 0.5 ? 0.18 : -0.3;
         this.spawnVfx(
-          p.position.x + fwdX * footOff + (Math.random() - 0.5) * 0.1,
+          p.position.x + fwdX * footOff + (Math.random() - 0.5) * 0.12,
           p.position.y + 0.05,
-          p.position.z + fwdZ * footOff + (Math.random() - 0.5) * 0.1,
-          -fwdX * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.8,
-          1.2 + Math.random() * 3.6,
-          -fwdZ * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.8,
-          Math.random() < 0.74 ? 0xfbbf24 : 0x38bdf8,
-          0.95,
-          0.25
+          p.position.z + fwdZ * footOff + (Math.random() - 0.5) * 0.12,
+          -p.velocity.x * 0.25 + (Math.random() - 0.5) * 2.8,
+          -p.velocity.y * 0.2 + 1.2 + Math.random() * 3.0,
+          -p.velocity.z * 0.25 + (Math.random() - 0.5) * 2.8,
+          isLoopRail
+            ? Math.random() < 0.58 ? 0x38bdf8 : 0xfacc15
+            : Math.random() < 0.74 ? 0xfbbf24 : 0x38bdf8,
+          isLoopRail ? 1.15 : 0.95,
+          isLoopRail ? 0.34 : 0.25
         );
       }
     } else if (isAirFalling) {
@@ -5850,7 +7500,13 @@ export class StarfallGameEngine {
     if (this.meleeAnimTimer > 0 && !isBall) {
       this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
       const meleeProgress = 1 - this.meleeAnimTimer / this.meleeAnimDuration;
-      this.applyMeleePose(this.hero, this.meleeAnimKind, meleeProgress, p.position.y);
+      this.applyMeleePose(
+        this.hero,
+        this.meleeAnimKind,
+        meleeProgress,
+        THREE.MathUtils.clamp(p.speed / 22, 0, 1),
+        p.grounded
+      );
       if (meleeProgress >= 0.18 && meleeProgress <= 0.48) {
         const fwdX = Math.sin(p.facingYaw);
         const fwdZ = Math.cos(p.facingYaw);
@@ -6790,9 +8446,44 @@ export class StarfallGameEngine {
   }
 
   // ================== AUTHENTIC SONIC RING SCATTER & ZERO-RING DEATH ==================
-  private applyPlayerDamage(sourcePos: THREE.Vector3, sourceLabel: string, knockSpeed = 21): void {
+  private applyPlayerDamage(
+    sourcePos: THREE.Vector3,
+    sourceLabel: string,
+    knockSpeed = 21,
+    pierceSuper = false,
+    superRingDrain = 12
+  ): void {
     const p = this.physics;
-    if (this.playerDeathState?.active || p.invulnTimer > 0 || p.isSuperForm) return;
+    if (this.playerDeathState?.active || p.invulnTimer > 0) return;
+
+    if (p.isSuperForm) {
+      if (!pierceSuper) return;
+      const drain = Math.min(this.rings, superRingDrain);
+      this.rings = Math.max(0, this.rings - drain);
+      p.invulnTimer = 1.25;
+      this.cameraShake = Math.max(this.cameraShake, 0.62);
+      soundEngine.playRingScatter();
+      this.scatterRings(p.position, Math.min(12, Math.max(4, drain)));
+      this.spawnShockwave(p.position, 0xff2244, 9);
+      this.spawnVfxBurst(p.position.x, p.position.y + 1.0, p.position.z, 20, 0xfde047, 13, 1.2);
+      if (this.rings <= 0) {
+        p.isSuperForm = false;
+        this.hero.setSuperMode(false);
+        this.onToast(`${sourceLabel}! Кольца иссякли — Супер-форма снята! Берегись следующего удара!`);
+      } else {
+        this.onToast(`${sourceLabel}! Пробитие Супер-формы (−${drain} колец)!`);
+      }
+
+      const away = p.position.clone().sub(sourcePos).setY(0);
+      if (away.lengthSq() < 0.001) {
+        away.set(-Math.sin(p.facingYaw), 0, -Math.cos(p.facingYaw));
+      } else {
+        away.normalize();
+      }
+      p.velocity.set(away.x * knockSpeed, 13.0, away.z * knockSpeed);
+      p.grounded = false;
+      return;
+    }
 
     if (this.rings > 0) {
       const lostCount = Math.max(1, Math.ceil(this.rings * 0.5));
@@ -7534,7 +9225,8 @@ export class StarfallGameEngine {
           bot.rig,
           bot.swingKind,
           1 - bot.swingTimer / this.meleeAnimDuration,
-          bot.pos.y
+          THREE.MathUtils.clamp(bSpeed / 22, 0, 1),
+          true
         );
       } else if (bot.hitFlash > 0) {
         bot.rig.bodyGroup.rotation.x = -0.32;
@@ -7744,26 +9436,28 @@ export class StarfallGameEngine {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsAccum = 0;
       this.fpsFrames = 0;
-      if (!this.paused && !this.isSoftwareGl) {
-        if (this.currentFps < 32) {
-          // Low-end GPU / Chrome software mode emergency throttling
-          if (this.bloomPass && this.bloomPass.enabled) {
+      if (!this.paused && !this.isSoftwareGl && !this.recordingActive) {
+        if (this.currentFps < (this.isMobile ? 38 : 30)) {
+          // Smooth emergency throttling when frame time spikes (never overrides user's RTX/AA toggle permanently)
+          if (this.bloomPass && this.bloomPass.enabled && this.currentFps < 28) {
             this.bloomPass.enabled = false;
           }
           if (this.renderer.getPixelRatio() > 1) {
             this.renderer.setPixelRatio(1);
+            this.onResize();
           }
           if (this.sunLight.castShadow && this.currentFps < 24) {
             this.sunLight.castShadow = false;
           }
-          this.adaptiveScale = Math.max(0.42, this.adaptiveScale - 0.12);
-        } else if (this.currentFps < 44) {
-          this.adaptiveScale = Math.max(0.58, this.adaptiveScale - 0.08);
-        } else if (this.currentFps >= 56 && this.adaptiveScale < 1.0) {
+          this.adaptiveScale = Math.max(this.isMobile ? 0.38 : 0.44, this.adaptiveScale - 0.1);
+        } else if (this.currentFps < 46) {
+          this.adaptiveScale = Math.max(0.56, this.adaptiveScale - 0.06);
+        } else if (this.currentFps >= 55 && this.adaptiveScale < 1.0) {
           this.adaptiveScale = Math.min(1.0, this.adaptiveScale + 0.04);
           if (
-            this.adaptiveScale >= 0.95 &&
-            this.quality !== 'performance' &&
+            this.adaptiveScale >= 0.96 &&
+            this.rtxEnabled &&
+            this.quality !== 'low' &&
             this.bloomPass &&
             !this.bloomPass.enabled &&
             !this.isMobile
@@ -7789,7 +9483,14 @@ export class StarfallGameEngine {
     this.updateWeatherSystem(dt);
 
     let interactPrompt: string | null = null;
-    if (this.cutsceneActive) {
+    if (this.comicActive) {
+      this.boostIntensity = 0;
+      soundEngine.setHypersonicState(0);
+      this.updateComicDirector(dt);
+      if (this.comicPanelIdx === 2 || this.comicPanelIdx === 4) {
+        this.updateHeroVisualsAndTrails(dt);
+      }
+    } else if (this.cutsceneActive) {
       this.boostIntensity = 0;
       soundEngine.setHypersonicState(0);
       this.updateIntroCutscene(dt);
@@ -7825,10 +9526,11 @@ export class StarfallGameEngine {
         this.meleeComboStep = (this.meleeComboStep + 1) % 3;
         this.meleeAnimTimer = this.meleeAnimDuration;
         this.meleeAnimSparkFired = false;
-        if (this.physics.grounded && this.physics.speed < 6.5) {
+        if (this.physics.grounded && this.physics.speed < 12) {
           const fwdX = Math.sin(this.physics.facingYaw);
           const fwdZ = Math.cos(this.physics.facingYaw);
-          const nextSpeed = Math.min(6.5, this.physics.speed + 3.2);
+          const lungeBoost = this.meleeAnimKind === 'kick' ? 4.4 : 3.2;
+          const nextSpeed = Math.min(13.5, Math.max(this.physics.speed + lungeBoost * 0.65, 5.8));
           this.physics.velocity.x = fwdX * nextSpeed;
           this.physics.velocity.z = fwdZ * nextSpeed;
         }
@@ -7996,7 +9698,7 @@ export class StarfallGameEngine {
       const rightX = Math.cos(camAng) * shift;
       const rightZ = -Math.sin(camAng) * shift;
       this.camera.lookAt(hp.x + rightX, hp.y + (isNarrow ? 0.55 : 1.12), hp.z + rightZ);
-    } else {
+    } else if (!this.comicActive) {
       this.boostIntensity = THREE.MathUtils.lerp(this.boostIntensity, 0, Math.min(1, dt * 10));
       soundEngine.setHypersonicState(0);
       if (this.isTitleMusic) {
@@ -8019,6 +9721,62 @@ export class StarfallGameEngine {
           hp.y + (isPortrait ? -0.15 : 1.18),
           hp.z + Math.sin(angle) * sideShift + 0.6
         );
+      } else if (this.photoMode) {
+        // Free Photo Mode camera orbiting around target with WASD/Q/E pan, FOV, and Dutch roll
+        if (this.photoKeys.has('ArrowLeft')) this.photoYaw += 1.65 * dt;
+        if (this.photoKeys.has('ArrowRight')) this.photoYaw -= 1.65 * dt;
+        if (this.photoKeys.has('ArrowUp')) this.photoPitch = THREE.MathUtils.clamp(this.photoPitch + 1.2 * dt, -0.45, 1.3);
+        if (this.photoKeys.has('ArrowDown')) this.photoPitch = THREE.MathUtils.clamp(this.photoPitch - 1.2 * dt, -0.45, 1.3);
+
+        const panSpeed = 10 * dt;
+        const fwdX = -Math.sin(this.photoYaw);
+        const fwdZ = -Math.cos(this.photoYaw);
+        const rightX = Math.cos(this.photoYaw);
+        const rightZ = -Math.sin(this.photoYaw);
+        if (this.photoKeys.has('KeyW')) {
+          this.photoTarget.x += fwdX * panSpeed;
+          this.photoTarget.z += fwdZ * panSpeed;
+        }
+        if (this.photoKeys.has('KeyS')) {
+          this.photoTarget.x -= fwdX * panSpeed;
+          this.photoTarget.z -= fwdZ * panSpeed;
+        }
+        if (this.photoKeys.has('KeyA')) {
+          this.photoTarget.x -= rightX * panSpeed;
+          this.photoTarget.z -= rightZ * panSpeed;
+        }
+        if (this.photoKeys.has('KeyD')) {
+          this.photoTarget.x += rightX * panSpeed;
+          this.photoTarget.z += rightZ * panSpeed;
+        }
+        if (this.photoKeys.has('KeyE') || this.photoKeys.has('Space')) {
+          this.photoPanY = THREE.MathUtils.clamp(this.photoPanY + 5 * dt, -2, 6);
+        }
+        if (this.photoKeys.has('KeyQ') || this.photoKeys.has('ControlLeft')) {
+          this.photoPanY = THREE.MathUtils.clamp(this.photoPanY - 5 * dt, -2, 6);
+        }
+
+        if (Math.abs(this.camera.fov - this.photoFov) > 0.05) {
+          this.camera.fov = this.photoFov;
+          this.camera.updateProjectionMatrix();
+        }
+        const tx = this.photoTarget.x;
+        const ty = this.photoTarget.y + this.photoPanY;
+        const tz = this.photoTarget.z;
+        const horizDist = Math.cos(this.photoPitch) * this.photoDist;
+        const vertDist = Math.sin(this.photoPitch) * this.photoDist;
+        let cx = tx + Math.sin(this.photoYaw) * horizDist;
+        let cy = ty + vertDist;
+        let cz = tz + Math.cos(this.photoYaw) * horizDist;
+        if (!this.activeCyberStage) {
+          const camGround = this.sampleWorldGroundHeight(cx, cz, this.physics.position.y) + 0.45;
+          if (cy < camGround) cy = camGround;
+        }
+        this.camera.position.set(cx, cy, cz);
+        this.camera.lookAt(tx, ty, tz);
+        if (Math.abs(this.photoRoll) > 0.05) {
+          this.camera.rotateZ(THREE.MathUtils.degToRad(this.photoRoll));
+        }
       } else {
         // Gentle scenic orbit on Pause screen
         const angle = this.elapsed * 0.14;
@@ -8035,9 +9793,16 @@ export class StarfallGameEngine {
       this.updateRemotePlayers(dt);
     }
 
-    // Center Sky Dome on camera XZ so the 4.5 km combined world never clips sky horizon
+    // Center Sky Dome & subtle volumetric RTX sun shafts on camera
     if (this.skyDome) {
       this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+    }
+    if (this.rtxRaysGroup && this.rtxRaysGroup.visible) {
+      this.rtxRaysGroup.position.set(
+        this.camera.position.x,
+        this.camera.position.y + 18,
+        this.camera.position.z
+      );
     }
 
     // Adaptive HD Web Audio Soundtrack Selection
@@ -8098,10 +9863,14 @@ export class StarfallGameEngine {
       this.emitHud(interactPrompt);
     }
 
-    if (this.isSoftwareGl || !this.composer || !this.bloomPass?.enabled) {
-      this.renderer.render(this.scene, this.camera);
-    } else {
+    const useComposer =
+      !this.isSoftwareGl &&
+      Boolean(this.composer) &&
+      Boolean(this.bloomPass?.enabled || this.smaaPass?.enabled || this.fxaaPass?.enabled);
+    if (useComposer && this.composer) {
       this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
     }
 
     if (this.isSoftwareGl) {
@@ -8440,6 +10209,10 @@ export class StarfallGameEngine {
       return;
     }
     soundEngine.init();
+    if (this.photoMode) {
+      this.photoKeys.add(e.code);
+      return;
+    }
     if (this.cutsceneActive || this.paused) {
       return;
     }
@@ -8466,6 +10239,7 @@ export class StarfallGameEngine {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    this.photoKeys.delete(e.code);
   };
 
   private tryAcquirePointerLock(): void {
@@ -8485,6 +10259,12 @@ export class StarfallGameEngine {
   }
 
   private onMouseDown = (e: MouseEvent) => {
+    if (this.photoMode && e.target === this.renderer.domElement) {
+      this.photoDragging = true;
+      this.photoLastPointerX = e.clientX;
+      this.photoLastPointerY = e.clientY;
+      return;
+    }
     if (this.paused) return;
     soundEngine.init();
     if (e.target === this.renderer.domElement) {
@@ -8500,14 +10280,69 @@ export class StarfallGameEngine {
 
   private onMouseUp = (e: MouseEvent) => {
     if (e.button === 2) this.isDraggingCam = false;
+    this.photoDragging = false;
   };
 
   private onMouseMove = (e: MouseEvent) => {
+    if (this.photoMode && this.photoDragging) {
+      const dx = e.clientX - this.photoLastPointerX;
+      const dy = e.clientY - this.photoLastPointerY;
+      this.photoLastPointerX = e.clientX;
+      this.photoLastPointerY = e.clientY;
+      this.photoYaw -= dx * 0.0052;
+      this.photoPitch = THREE.MathUtils.clamp(this.photoPitch + dy * 0.0044, -0.45, 1.3);
+      return;
+    }
     if (this.paused) return;
     if (this.pointerLocked || this.isDraggingCam) {
       this.cameraYaw -= e.movementX * 0.0028;
       this.cameraPitch = THREE.MathUtils.clamp(this.cameraPitch + e.movementY * 0.0022, -0.15, 1.05);
     }
+  };
+
+  private onPhotoTouchStart = (e: TouchEvent) => {
+    if (!this.photoMode) return;
+    if (e.touches.length === 1) {
+      this.photoDragging = true;
+      this.photoLastPointerX = e.touches[0].clientX;
+      this.photoLastPointerY = e.touches[0].clientY;
+      this.photoPinchDist = 0;
+    } else if (e.touches.length === 2) {
+      this.photoDragging = false;
+      this.photoPinchDist = Math.hypot(
+        e.touches[1].clientX - e.touches[0].clientX,
+        e.touches[1].clientY - e.touches[0].clientY
+      );
+    }
+  };
+
+  private onPhotoTouchMove = (e: TouchEvent) => {
+    if (!this.photoMode) return;
+    e.preventDefault();
+    if (e.touches.length === 1 && this.photoDragging) {
+      const dx = e.touches[0].clientX - this.photoLastPointerX;
+      const dy = e.touches[0].clientY - this.photoLastPointerY;
+      this.photoLastPointerX = e.touches[0].clientX;
+      this.photoLastPointerY = e.touches[0].clientY;
+      this.photoYaw -= dx * 0.0062;
+      this.photoPitch = THREE.MathUtils.clamp(this.photoPitch + dy * 0.0052, -0.45, 1.3);
+    } else if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[1].clientX - e.touches[0].clientX,
+        e.touches[1].clientY - e.touches[0].clientY
+      );
+      if (this.photoPinchDist > 0) {
+        const delta = this.photoPinchDist - dist;
+        this.photoDist = THREE.MathUtils.clamp(this.photoDist + delta * 0.035, 2.8, 26);
+        this.photoDistCallback?.(this.photoDist);
+      }
+      this.photoPinchDist = dist;
+    }
+  };
+
+  private onPhotoTouchEnd = () => {
+    this.photoDragging = false;
+    this.photoPinchDist = 0;
   };
 
   private onPointerLockChange = () => {
@@ -8561,23 +10396,38 @@ export class StarfallGameEngine {
   }
 
   private onWheel = (e: WheelEvent) => {
+    if (this.photoMode) {
+      this.photoDist = THREE.MathUtils.clamp(this.photoDist + e.deltaY * 0.008, 2.8, 26);
+      this.photoDistCallback?.(this.photoDist);
+      return;
+    }
     this.cameraDist = THREE.MathUtils.clamp(this.cameraDist + e.deltaY * 0.006, 5.5, 18);
   };
 
   private onResize = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.recordingActive) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    const dpr = this.renderer.getPixelRatio();
+    const rw = Math.max(1, Math.floor(w * dpr));
+    const rh = Math.max(1, Math.floor(h * dpr));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.composer) {
+      this.composer.setPixelRatio(dpr);
       this.composer.setSize(w, h);
     }
     if (this.bloomPass) {
       const bw = this.isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
       const bh = this.isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
       this.bloomPass.resolution.set(bw, bh);
+    }
+    if (this.smaaPass) {
+      this.smaaPass.setSize(rw, rh);
+    }
+    if (this.fxaaPass) {
+      this.fxaaPass.material.uniforms['resolution'].value.set(1 / rw, 1 / rh);
     }
   };
 
@@ -8590,6 +10440,9 @@ export class StarfallGameEngine {
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('pointerlockerror', this.onPointerLockError);
     this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
+    this.renderer.domElement.addEventListener('touchstart', this.onPhotoTouchStart, { passive: true });
+    this.renderer.domElement.addEventListener('touchmove', this.onPhotoTouchMove, { passive: false });
+    this.renderer.domElement.addEventListener('touchend', this.onPhotoTouchEnd, { passive: true });
     this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('resize', this.onResize);
   }
@@ -8597,6 +10450,8 @@ export class StarfallGameEngine {
   public dispose(): void {
     this.disposed = true;
     this.lastTime = 0;
+    this.stopComicStory();
+    this.stopGameplayRecording();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.mpClient?.disconnect(false);
@@ -8611,6 +10466,10 @@ export class StarfallGameEngine {
     window.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('pointerlockerror', this.onPointerLockError);
+    this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.renderer.domElement.removeEventListener('touchstart', this.onPhotoTouchStart);
+    this.renderer.domElement.removeEventListener('touchmove', this.onPhotoTouchMove);
+    this.renderer.domElement.removeEventListener('touchend', this.onPhotoTouchEnd);
     window.removeEventListener('resize', this.onResize);
 
     this.scene.traverse((obj) => {

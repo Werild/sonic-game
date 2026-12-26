@@ -54,6 +54,10 @@ const _lookMat = new THREE.Matrix4();
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
+const _vD = new THREE.Vector3();
+const _vE = new THREE.Vector3();
+const _loopBankQuat = new THREE.Quaternion();
+const _fwdZAxis = new THREE.Vector3(0, 0, 1);
 
 export class CharacterPhysics {
   public position = new THREE.Vector3(0, groundHeightAt(0, 48), 48);
@@ -349,9 +353,15 @@ export class CharacterPhysics {
       return;
     }
 
-    if (!this.grounded && this.railCooldown <= 0 && this.velocity.y < 10) {
-      if (this.tryAttachGrindRail(grindRails)) {
-        return;
+    if (this.railCooldown <= 0) {
+      if (!this.grounded && this.velocity.y < 10) {
+        if (this.tryAttachGrindRail(grindRails, false)) {
+          return;
+        }
+      } else if (this.grounded && this.speed > 5.5) {
+        if (this.tryAttachGrindRail(grindRails, true)) {
+          return;
+        }
       }
     }
 
@@ -943,6 +953,25 @@ export class CharacterPhysics {
     this.orientation.slerp(_targetQuat, 1 - Math.exp(-16 * dt));
   }
 
+  private alignOrientationToFrame(forward: THREE.Vector3, normal: THREE.Vector3, dt: number): void {
+    const f = _vD.copy(forward).normalize();
+    const n = _vE.copy(normal).normalize();
+    const right = _vB.crossVectors(n, f);
+    if (right.lengthSq() < 0.0001) {
+      this.alignOrientation(n, dt);
+      return;
+    }
+    right.normalize();
+    const orthoForward = _vC.crossVectors(right, n).normalize();
+    _lookMat.makeBasis(right, n, orthoForward);
+    _targetQuat.setFromRotationMatrix(_lookMat);
+    if (Math.abs(this.bankAngle) > 0.001) {
+      _loopBankQuat.setFromAxisAngle(_fwdZAxis, -this.bankAngle * 0.45);
+      _targetQuat.multiply(_loopBankQuat);
+    }
+    this.orientation.slerp(_targetQuat, 1 - Math.exp(-18 * dt));
+  }
+
   // ---- SOLID WORLD COLLIDER RESOLUTION (2-Pass Anti-Tunneling) ----
   private resolveSolidColliders(colliders: SolidCollider[]): number | null {
     const playerRadius = 0.48;
@@ -1452,24 +1481,45 @@ export class CharacterPhysics {
   }
 
   // ---- GRIND RAIL TRAVERSAL ----
-  private tryAttachGrindRail(rails: GrindRail[]): boolean {
+  private tryAttachGrindRail(rails: GrindRail[], loopOnly = false): boolean {
     for (const rail of rails) {
-      const samples = 28;
+      const isLoop = Boolean(rail.isLoopTube);
+      if (loopOnly && !isLoop) continue;
+      const samples = Math.min(200, Math.max(28, Math.ceil(rail.length / (isLoop ? 2.4 : 3.2))));
+      const attachDist = isLoop ? (loopOnly ? 5.2 : 4.8) : 2.4;
+      let bestT = -1;
+      let bestDist = attachDist;
       for (let i = 0; i <= samples; i++) {
         const t = i / samples;
+        if (loopOnly && t > 0.12 && t < 0.88) continue;
         const pt = rail.curve.getPointAt(t, _vA);
-        if (pt.distanceTo(this.position) < 2.4) {
-          this.activeRail = rail;
-          this.railT = t;
-          const tan = rail.curve.getTangentAt(t, _vB);
-          const dot = tan.x * this.velocity.x + tan.z * this.velocity.z;
-          this.railDir = dot >= 0 ? 1 : -1;
-          this.railSpeed = Math.max(Math.hypot(this.velocity.x, this.velocity.z), 34);
-          this.canAirBoost = true;
-          this.grounded = false;
-          soundEngine.playRing();
-          return true;
+        const d = pt.distanceTo(this.position);
+        if (d < bestDist) {
+          bestDist = d;
+          bestT = t;
         }
+      }
+      if (bestT >= 0) {
+        this.activeRail = rail;
+        this.railT = bestT;
+        const tan = rail.curve.getTangentAt(bestT, _vB);
+        if (isLoop && bestT < 0.14) {
+          this.railDir = 1;
+        } else if (isLoop && bestT > 0.86) {
+          this.railDir = -1;
+        } else {
+          const dot = tan.x * this.velocity.x + tan.y * this.velocity.y + tan.z * this.velocity.z;
+          this.railDir = dot >= 0 ? 1 : -1;
+        }
+        const curSpd = Math.hypot(this.velocity.x, this.velocity.z);
+        this.railSpeed = isLoop ? Math.max(curSpd, 48) : Math.max(curSpd, 34);
+        this.canAirBoost = true;
+        this.grounded = false;
+        soundEngine.playRing();
+        if (isLoop) {
+          soundEngine.playBoost(false);
+        }
+        return true;
       }
     }
     return false;
@@ -1477,7 +1527,11 @@ export class CharacterPhysics {
 
   private updateRailGrind(dt: number, input: InputState, onBoostTrigger: (isAir: boolean) => void): void {
     const rail = this.activeRail!;
+    const isLoop = Boolean(rail.isLoopTube);
     this.movementState = 'rail_grind';
+
+    const boostTarget = isLoop ? 68 : 52;
+    const cruiseTarget = isLoop ? 48 : 34;
 
     if (input.boostHeld && this.boostEnergy > 2) {
       if (!this.isBoosting) {
@@ -1485,11 +1539,11 @@ export class CharacterPhysics {
         onBoostTrigger(false);
       }
       this.isBoosting = true;
-      this.boostEnergy = Math.max(0, this.boostEnergy - 8 * dt);
-      this.railSpeed = THREE.MathUtils.damp(this.railSpeed, 52, 5, dt);
+      this.boostEnergy = Math.max(0, this.boostEnergy - (isLoop ? 5 : 8) * dt);
+      this.railSpeed = THREE.MathUtils.damp(this.railSpeed, boostTarget, 6, dt);
     } else {
       this.isBoosting = false;
-      this.railSpeed = THREE.MathUtils.damp(this.railSpeed, 34, 3, dt);
+      this.railSpeed = THREE.MathUtils.damp(this.railSpeed, cruiseTarget, 4, dt);
     }
 
     if (this.jumpBufferTimer > 0) {
@@ -1498,7 +1552,7 @@ export class CharacterPhysics {
       this.velocity.copy(tan).multiplyScalar(this.railSpeed * 0.72);
       this.velocity.y = this.JUMP_IMPULSE * 0.95;
       this.activeRail = null;
-      this.railCooldown = 0.35;
+      this.railCooldown = 0.4;
       this.canAirBoost = true;
       soundEngine.playJump(false);
       return;
@@ -1507,32 +1561,48 @@ export class CharacterPhysics {
     this.railT += (this.railDir * this.railSpeed * dt) / rail.length;
     if (this.railT <= 0 || this.railT >= 1) {
       const clampedT = THREE.MathUtils.clamp(this.railT, 0, 1);
-      const tan = rail.curve.getTangentAt(clampedT, _vB).multiplyScalar(this.railDir);
-      this.velocity.copy(tan).multiplyScalar(this.railSpeed * 0.85);
-      this.velocity.y = Math.max(this.velocity.y, 10);
+      const tan = rail.curve.getTangentAt(clampedT, _vB).multiplyScalar(this.railDir).normalize();
+      this.velocity.copy(tan).multiplyScalar(this.railSpeed * (isLoop ? 0.88 : 0.85));
+      this.velocity.y = Math.max(this.velocity.y, isLoop ? 9 : 10);
       this.activeRail = null;
-      this.railCooldown = 0.35;
+      this.railCooldown = isLoop ? 0.55 : 0.35;
       this.canAirBoost = true;
       return;
     }
 
     const pt = rail.curve.getPointAt(this.railT, _vA);
     const tan = rail.curve.getTangentAt(this.railT, _vB).multiplyScalar(this.railDir).normalize();
-    this.position.copy(pt);
-    this.position.y += 0.22;
-    this.velocity.copy(tan).multiplyScalar(this.railSpeed);
-    this.speed = this.railSpeed;
-    this.facingYaw = Math.atan2(tan.x, tan.z);
 
-    // Compute true rail normal so Sonic's body and shoes tilt naturally with uphill/downhill rail slopes
-    const railRight = _vC.crossVectors(_up, tan);
-    if (railRight.lengthSq() > 0.0001) {
-      railRight.normalize();
-      _groundNorm.crossVectors(tan, railRight).normalize();
+    // Compute true rail normal: constant loopNormal gives singularity-free 360-degree upside-down rotation!
+    if (isLoop && rail.loopNormal) {
+      const sideX = rail.loopNormal.x * this.railDir;
+      const sideY = rail.loopNormal.y * this.railDir;
+      const sideZ = rail.loopNormal.z * this.railDir;
+      _vC.set(sideX, sideY, sideZ);
+      _groundNorm.crossVectors(tan, _vC).normalize();
+      this.position.copy(pt).addScaledVector(_groundNorm, 0.28);
+      this.velocity.copy(tan).multiplyScalar(this.railSpeed);
+      this.speed = this.railSpeed;
+      if (Math.hypot(tan.x, tan.z) > 0.2) {
+        this.facingYaw = Math.atan2(tan.x, tan.z);
+      }
+      this.alignOrientationToFrame(tan, _groundNorm, dt);
     } else {
-      _groundNorm.copy(_up);
+      this.position.copy(pt);
+      this.position.y += 0.22;
+      this.velocity.copy(tan).multiplyScalar(this.railSpeed);
+      this.speed = this.railSpeed;
+      this.facingYaw = Math.atan2(tan.x, tan.z);
+
+      const railRight = _vC.crossVectors(_up, tan);
+      if (railRight.lengthSq() > 0.0001) {
+        railRight.normalize();
+        _groundNorm.crossVectors(tan, railRight).normalize();
+      } else {
+        _groundNorm.copy(_up);
+      }
+      this.alignOrientation(_groundNorm, dt);
     }
-    this.alignOrientation(_groundNorm, dt);
   }
 
   // ---- HOMING TARGET LOCK-ON ----

@@ -1,5 +1,6 @@
 // Live Acoustic, Orchestral & Modern Band Web Audio Synthesizer + Sonic Gameplay SFX
 import { WeatherType } from './types';
+import { soundtrackComposer, type SoundtrackHost } from './soundtrack';
 
 export type MusicMode = 'title' | 'kronos' | 'ares' | 'cyberspace' | 'titan' | 'super';
 
@@ -114,8 +115,9 @@ class SoundEngine {
 
   private muted = false;
   private initialized = false;
+  private recDest: MediaStreamAudioDestinationNode | null = null;
 
-  // Living 256-Step (16-Bar) Studio Sequencer State
+  // Full Multi-Section Studio Sequencer State
   private mode: MusicMode = 'title';
   private cyberStageId = 'portal_1_1';
   private weather: WeatherType = 'clear';
@@ -123,6 +125,8 @@ class SoundEngine {
   private step = 0;
   private nextNoteTime = 0;
   private schedulerId: number | null = null;
+  private soundtrackHost: SoundtrackHost | null = null;
+  private modeSwitchTimer: number | null = null;
 
   public init(): void {
     if (this.initialized) {
@@ -391,6 +395,41 @@ class SoundEngine {
       this.hallConvolver = hallConvolver;
       this.noiseBuffer = noiseBuf;
       this.rainGain = rainGain;
+      this.soundtrackHost = {
+        ctx,
+        waves: this.waves,
+        guitarCurve: this.guitarCurve,
+        noiseBuffer: noiseBuf,
+        hatClosedBuf: this.hatClosedBuf,
+        hatOpenBuf: this.hatOpenBuf,
+        rideBuf: this.rideBuf,
+        crashBuf: this.crashBuf,
+        isCompactAudio: this.isCompactAudio,
+        routeToStage: (node, pan, reverbAmt, delayAmt) => this.routeToStage(node, pan, reverbAmt, delayAmt),
+        playGrandPiano: (f, t, d, v, p) => this.playGrandPiano(f, t, d, v, p),
+        playGrandPianoChord: (fs, t, d, v) => this.playGrandPianoChord(fs, t, d, v),
+        playRhodesChord: (fs, t, d, v, p) => this.playRhodesChord(fs, t, d, v, p),
+        playAcousticGuitar: (f, t, d, v, p, m) => this.playAcousticGuitar(f, t, d, v, p, m),
+        playAcousticGuitarChord: (fs, t, d, v, p) => this.playAcousticGuitarChord(fs, t, d, v, p),
+        playCleanElectricGuitar: (f, t, d, v, p) => this.playCleanElectricGuitar(f, t, d, v, p),
+        playOverdriveGuitar: (f, t, d, v, p) => this.playOverdriveGuitar(f, t, d, v, p),
+        playLeadGuitar: (f, t, d, v, p) => this.playLeadGuitar(f, t, d, v, p),
+        playStringEnsemble: (fs, t, d, v) => this.playStringEnsemble(fs, t, d, v),
+        playSoloViolin: (f, t, d, v, p) => this.playSoloViolin(f, t, d, v, p),
+        playWarmCello: (f, t, d, v) => this.playWarmCello(f, t, d, v),
+        playConcertFlute: (f, t, d, v, vib) => this.playConcertFlute(f, t, d, v, vib),
+        playFrenchHorn: (f, t, d, v) => this.playFrenchHorn(f, t, d, v),
+        playSymphonicChoir: (f, t, d, v) => this.playSymphonicChoir(f, t, d, v),
+        playConcertHarp: (f, t, d, v) => this.playConcertHarp(f, t, d, v),
+        playFretlessBass: (f, t, d, v) => this.playFretlessBass(f, t, d, v),
+        playTimpaniRoll: (f, t, v) => this.playTimpaniRoll(f, t, v),
+        playAcousticKick: (t, v) => this.playAcousticKick(t, v),
+        playAcousticSnare: (t, v, g) => this.playAcousticSnare(t, v, g),
+        playSoftBrushSnare: (t, v) => this.playSoftBrushSnare(t, v),
+        playAcousticHat: (t, v, o) => this.playAcousticHat(t, v, o),
+        playAcousticRide: (t, v) => this.playAcousticRide(t, v),
+        playAcousticCrash: (t, v, p) => this.playAcousticCrash(t, v, p),
+      };
       this.initialized = true;
 
       this.nextNoteTime = ctx.currentTime + 0.08;
@@ -409,6 +448,25 @@ class SoundEngine {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public getRecordingAudioStream(): MediaStream | null {
+    try {
+      this.init();
+      if (!this.ctx || !this.masterGain || typeof this.ctx.createMediaStreamDestination !== 'function') {
+        return null;
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      if (!this.recDest) {
+        this.recDest = this.ctx.createMediaStreamDestination();
+        this.masterGain.connect(this.recDest);
+      }
+      return this.recDest.stream;
+    } catch {
+      return null;
+    }
   }
 
   public setWeather(weather: WeatherType, rainLevel: number, mutedByStage = false): void {
@@ -435,6 +493,31 @@ class SoundEngine {
       this.mode = mode;
       this.cyberStageId = nextStageId;
       this.step = 0;
+
+      // Smooth micro-crossfade on track change to avoid abrupt cuts
+      if (this.ctx && this.musicBus) {
+        const now = this.ctx.currentTime;
+        this.musicBus.gain.cancelScheduledValues(now);
+        this.musicBus.gain.setTargetAtTime(0.08, now, 0.04);
+        if (this.modeSwitchTimer !== null) window.clearTimeout(this.modeSwitchTimer);
+        this.modeSwitchTimer = window.setTimeout(() => {
+          this.modeSwitchTimer = null;
+          if (this.ctx && this.musicBus) {
+            this.musicBus.gain.setTargetAtTime(0.54, this.ctx.currentTime, 0.14);
+          }
+        }, 120);
+        this.nextNoteTime = Math.max(this.nextNoteTime, now + 0.06);
+      }
+
+      if (this.ctx && this.musicToneFilter) {
+        const targetCutoff =
+          (mode === 'kronos' || mode === 'ares') && this.weather === 'rain'
+            ? 6400
+            : (mode === 'kronos' || mode === 'ares') && this.weather === 'cloudy'
+            ? 10500
+            : 16500;
+        this.musicToneFilter.frequency.setTargetAtTime(targetCutoff, this.ctx.currentTime, 0.35);
+      }
     }
     this.intensity = Math.max(0, Math.min(1, intensity));
   }
@@ -456,733 +539,38 @@ class SoundEngine {
 
   private startSequencer(): void {
     if (this.schedulerId !== null) window.clearInterval(this.schedulerId);
-    const intervalMs = this.isCompactAudio ? 55 : 42;
+    const intervalMs = this.isCompactAudio ? 55 : 40;
     this.schedulerId = window.setInterval(() => {
-      if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
+      if (!this.ctx || !this.soundtrackHost || this.muted || this.ctx.state !== 'running') return;
       if (this.nextNoteTime < this.ctx.currentTime - 0.18) {
         this.nextNoteTime = this.ctx.currentTime + 0.05;
       }
       const scheduleAhead = this.isCompactAudio ? 0.24 : 0.18;
       while (this.nextNoteTime < this.ctx.currentTime + scheduleAhead) {
-        const bpm =
-          this.mode === 'title'
-            ? 80
-            : this.mode === 'kronos'
-            ? 94
-            : this.mode === 'ares'
-            ? 104
-            : this.mode === 'cyberspace'
-            ? this.cyberStageId === 'portal_1_1'
-              ? 138
-              : this.cyberStageId === 'portal_1_2'
-              ? 162
-              : this.cyberStageId === 'portal_1_3'
-              ? 144
-              : this.cyberStageId === 'portal_1_4'
-              ? 126
-              : this.cyberStageId === 'portal_1_5'
-              ? 142
-              : 148
-            : this.mode === 'titan'
-            ? 150
-            : 154;
-        const secPer16th = 60 / bpm / 4;
-        // Organic live drummer swing & pocket
-        const swingRatio =
-          this.mode === 'kronos'
-            ? 0.075
-            : this.mode === 'ares'
-            ? 0.11
-            : this.mode === 'cyberspace' && (this.cyberStageId === 'portal_1_2' || this.cyberStageId === 'portal_1_3')
-            ? 0.085
-            : 0.03;
-        const swing = this.step % 2 === 1 ? secPer16th * swingRatio : 0;
-        this.scheduleStep(this.step, this.nextNoteTime + swing, secPer16th);
+        const spec = soundtrackComposer.getTrackSpec(this.mode, this.cyberStageId);
+        const totalSteps = spec.totalBars * 16;
+        const loopStartStep = spec.loopStartBar * 16;
+        const secPer16th = 60 / spec.bpm / 4;
+        const swing = this.step % 2 === 1 ? secPer16th * spec.swingRatio : 0;
+
+        soundtrackComposer.scheduleStep(
+          this.soundtrackHost,
+          this.mode,
+          this.cyberStageId,
+          this.weather,
+          this.intensity,
+          this.step,
+          this.nextNoteTime + swing,
+          secPer16th
+        );
+
         this.nextNoteTime += secPer16th;
-        this.step = (this.step + 1) % 256; // Full 16-bar live form (A + B + Dynamic Lift)
+        this.step += 1;
+        if (this.step >= totalSteps) {
+          this.step = loopStartStep;
+        }
       }
     }, intervalMs);
-  }
-
-  private scheduleStep(step: number, t: number, stepDur: number): void {
-    const bar16 = Math.floor(step / 16); // 0..15
-    const bar = bar16 % 8; // 0..7
-    const isSecondCycle = bar16 >= 8;
-    const beat16 = step % 16;
-    const isBSection = bar >= 4;
-    // Gentle organic performer timing offset so acoustic instruments breathe naturally
-    const human = (offsetMs: number) => t + (Math.sin(step * 2.17 + offsetMs) * 0.5 + 0.5) * (offsetMs / 1000);
-
-    // =========================================================================
-    // 1. TITLE — "Horizon of Starfall" (80 BPM)
-    // Felt Grand Piano, Fingerpicked Nylon Guitar, Warm Strings, Cello & Flute
-    // =========================================================================
-    if (this.mode === 'title') {
-      // Dmaj9 -> Bm11 -> Gmaj9 -> Asus4 | F#m7 -> Bm9 -> Gmaj7 -> A6/E
-      const roots = [38, 35, 43, 45, 42, 35, 43, 40];
-      const chords = [
-        [54, 57, 61, 64],
-        [50, 54, 57, 64],
-        [55, 59, 62, 66],
-        [52, 57, 59, 62],
-        [54, 57, 61, 64],
-        [50, 54, 57, 61],
-        [55, 59, 62, 66],
-        [52, 57, 61, 64],
-      ];
-      const melody = [
-        [76, 0, 0, 74, 73, 0, 0, 71, 69, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 74, 0, 76, 0, 0, 78, 76, 0, 74, 0, 71, 0, 0, 0],
-        [74, 0, 0, 78, 81, 0, 0, 78, 76, 0, 0, 0, 74, 0, 0, 0],
-        [76, 0, 0, 74, 73, 0, 0, 71, 69, 0, 0, 0, 0, 0, 0, 0],
-        [81, 0, 0, 79, 78, 0, 0, 76, 74, 0, 73, 0, 74, 0, 0, 0],
-        [78, 0, 0, 76, 74, 0, 0, 71, 69, 0, 0, 0, 73, 0, 0, 0],
-        [74, 0, 78, 0, 81, 0, 0, 83, 81, 0, 78, 0, 76, 0, 0, 0],
-        [76, 0, 0, 74, 73, 0, 0, 71, 69, 0, 0, 0, 0, 0, 0, 0],
-      ];
-
-      if (beat16 === 0) {
-        this.playWarmCello(midiToFreq(roots[bar]), t, stepDur * 15.5, isSecondCycle ? 0.145 : 0.11);
-        this.playStringEnsemble(
-          chords[bar].map(midiToFreq),
-          t,
-          stepDur * 16.2,
-          isSecondCycle ? 0.042 : 0.028
-        );
-        if (isSecondCycle) {
-          this.playFrenchHorn(midiToFreq(chords[bar][1]), t, stepDur * 13, 0.044);
-        }
-        if (isSecondCycle && (bar === 0 || bar === 4)) {
-          this.playTimpaniRoll(midiToFreq(roots[bar]), t, 0.16);
-        }
-      }
-
-      // Live fingerpicked acoustic nylon guitar pattern (0, 3, 6, 8, 10, 14)
-      const pickSlots: Record<number, number> = { 0: 0, 3: 1, 6: 2, 8: 3, 10: 2, 14: 1 };
-      if (beat16 in pickSlots) {
-        const idx = pickSlots[beat16];
-        const vel = beat16 === 0 || beat16 === 8 ? 0.072 : 0.052;
-        this.playAcousticGuitar(midiToFreq(chords[bar][idx]), human(5), stepDur * 5.2, vel, -0.34, false);
-      }
-
-      // Soft grand piano chord swell on beat 3 (beat16 === 8)
-      if (beat16 === 8 && isBSection) {
-        this.playGrandPianoChord(chords[bar].slice(0, 3).map(midiToFreq), human(4), stepDur * 7.5, 0.045);
-      }
-
-      // Lyrical Piano & Concert Flute duet
-      const m = melody[bar][beat16];
-      if (m > 0) {
-        this.playGrandPiano(midiToFreq(m), human(3), stepDur * 8.5, 0.108, (m - 68) * 0.02);
-        if (isSecondCycle && (beat16 === 0 || beat16 === 4 || beat16 === 7)) {
-          this.playConcertFlute(midiToFreq(m), human(6), stepDur * 6.2, 0.068, true);
-        }
-      }
-
-      // Gentle brushed snare & soft pulse in second cycle
-      if (isSecondCycle) {
-        if (beat16 === 0 || beat16 === 10) this.playAcousticKick(t, 0.11);
-        if (beat16 === 8) this.playSoftBrushSnare(t, 0.055);
-        if (beat16 % 4 === 2) this.playAcousticRide(t, 0.024);
-      }
-      return;
-    }
-
-    // =========================================================================
-    // 2. KRONOS ISLAND — "Wind Over Emerald Meadows" (94 BPM)
-    // Acoustic Nylon Guitar, Grand Piano, Cello, Flute, Fretless Bass & Live Kit
-    // =========================================================================
-    if (this.mode === 'kronos') {
-      // Cmaj9 -> G6/B -> Am11 -> Fmaj9 | Dm9 -> Em7 -> Fmaj7 -> G13sus4
-      const roots = [36, 35, 33, 41, 38, 40, 41, 43];
-      const chords = [
-        [52, 55, 59, 62],
-        [50, 55, 59, 64],
-        [52, 55, 60, 64],
-        [53, 57, 60, 64],
-        [53, 57, 60, 64],
-        [52, 55, 59, 62],
-        [53, 57, 60, 64],
-        [53, 55, 60, 62],
-      ];
-      const fluteOrPiano = [
-        [76, 0, 0, 74, 72, 0, 74, 0, 76, 0, 79, 0, 0, 0, 0, 0],
-        [74, 0, 0, 72, 71, 0, 72, 0, 74, 0, 79, 0, 76, 0, 0, 0],
-        [72, 0, 74, 0, 76, 0, 0, 79, 76, 0, 74, 0, 72, 0, 0, 0],
-        [72, 0, 0, 76, 77, 0, 0, 76, 74, 0, 72, 0, 0, 0, 0, 0],
-        [77, 0, 0, 76, 74, 0, 72, 0, 74, 0, 76, 0, 0, 0, 0, 0],
-        [79, 0, 0, 76, 74, 0, 71, 0, 72, 0, 74, 0, 76, 0, 0, 0],
-        [81, 0, 0, 79, 77, 0, 76, 0, 72, 0, 74, 0, 76, 0, 0, 0],
-        [79, 0, 0, 76, 74, 0, 0, 72, 74, 0, 0, 0, 0, 0, 0, 0],
-      ];
-
-      if (beat16 === 0) {
-        this.playWarmCello(midiToFreq(roots[bar]), t, stepDur * 14.8, 0.125 + this.intensity * 0.04);
-        this.playStringEnsemble(
-          chords[bar].map(midiToFreq),
-          t,
-          stepDur * 15.5,
-          isBSection || isSecondCycle ? 0.044 : 0.028
-        );
-        if (isSecondCycle || this.intensity > 0.55) {
-          this.playFrenchHorn(midiToFreq(chords[bar][1]), t, stepDur * 12, 0.042);
-        }
-      }
-
-      // Live acoustic guitar folk-groove picking
-      const folkPick: Record<number, number> = { 0: 0, 2: 1, 4: 2, 6: 3, 8: 1, 10: 2, 12: 3, 14: 2 };
-      if (beat16 in folkPick) {
-        const note = chords[bar][folkPick[beat16]];
-        const vel = beat16 % 4 === 0 ? 0.068 : 0.046;
-        this.playAcousticGuitar(midiToFreq(note), human(5), stepDur * 4.4, vel, -0.35, false);
-      }
-
-      // Rhodes electric piano warm pad comping on beat 1 & 3
-      if (beat16 === 0 || (beat16 === 10 && isBSection)) {
-        this.playRhodesChord(chords[bar].slice(0, 3).map(midiToFreq), human(3), stepDur * 6.5, 0.045, 0.32);
-      }
-
-      // Warm Fretless Bass moving organically
-      if (beat16 === 0 || beat16 === 6 || beat16 === 10 || (beat16 === 14 && bar % 2 === 1)) {
-        const bNote = beat16 === 14 ? roots[(bar + 1) % 8] + 12 : beat16 === 10 ? roots[bar] + 7 : roots[bar];
-        this.playFretlessBass(midiToFreq(bNote), human(2), stepDur * 4.5, 0.165 + this.intensity * 0.05);
-      }
-
-      // Expressive Grand Piano + Concert Flute solo
-      const mel = fluteOrPiano[bar][beat16];
-      if (mel > 0) {
-        this.playGrandPiano(midiToFreq(mel), human(3), stepDur * 6.2, 0.1, (mel - 72) * 0.02);
-        if (isBSection || isSecondCycle || this.intensity > 0.48) {
-          this.playConcertFlute(midiToFreq(mel), human(5), stepDur * 5.2, 0.064, true);
-        }
-      }
-
-      // Starlight Acoustic Harp shimmer under Starfall weather
-      if ((this.weather === 'starfall' || isSecondCycle) && (beat16 === 3 || beat16 === 11)) {
-        this.playConcertHarp(midiToFreq(chords[bar][beat16 === 3 ? 3 : 2] + 12), human(4), stepDur * 6, 0.045);
-      }
-
-      // Organic Live Drums scale smoothly with exploration speed
-      const drive = this.intensity;
-      if (drive > 0.18 && (beat16 === 0 || beat16 === 10 || (isBSection && beat16 === 6))) {
-        this.playAcousticKick(t, 0.12 + drive * 0.16);
-      }
-      if (drive > 0.25) {
-        if (beat16 === 4 || beat16 === 12) {
-          if (drive < 0.55) {
-            this.playSoftBrushSnare(t, 0.05 + drive * 0.05);
-          } else {
-            this.playAcousticSnare(t, 0.08 + drive * 0.11, false);
-          }
-        } else if (drive > 0.6 && (beat16 === 7 || beat16 === 15)) {
-          this.playAcousticSnare(t, 0.05, true); // subtle live ghost note
-        }
-      }
-      if (drive > 0.34 && beat16 % 2 === 0) {
-        this.playAcousticHat(human(4), beat16 % 4 === 2 ? 0.036 : 0.02, beat16 === 14 && isBSection);
-      }
-      return;
-    }
-
-    // =========================================================================
-    // 3. ARES RUINED CYBER CITY — "Neon Overgrowth" (104 BPM)
-    // Velvet Rhodes Maj9, Clean Chorus Guitar, Live Breakbeat Kit, Analog Sub & Strings
-    // =========================================================================
-    if (this.mode === 'ares') {
-      // Fm9 -> Dbmaj9 -> Bbm11 -> C7sus4 | Abmaj9 -> Bbm7 -> Cm7 -> DbMaj7/Eb
-      const roots = [41, 37, 34, 36, 44, 34, 36, 39];
-      const chords = [
-        [53, 56, 60, 67],
-        [53, 56, 60, 63],
-        [53, 56, 60, 65],
-        [53, 55, 58, 63],
-        [56, 60, 63, 67],
-        [53, 56, 60, 65],
-        [55, 58, 62, 67],
-        [53, 56, 60, 65],
-      ];
-      const cityMel = [
-        [75, 0, 0, 77, 79, 0, 0, 75, 72, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 72, 0, 75, 0, 0, 77, 75, 0, 72, 0, 68, 0, 0, 0],
-        [77, 0, 0, 75, 73, 0, 0, 72, 70, 0, 0, 0, 72, 0, 0, 0],
-        [75, 0, 0, 72, 70, 0, 0, 67, 68, 0, 70, 0, 0, 0, 0, 0],
-        [79, 0, 0, 80, 82, 0, 0, 79, 75, 0, 0, 0, 72, 0, 0, 0],
-        [77, 0, 0, 75, 73, 0, 0, 72, 73, 0, 75, 0, 0, 0, 0, 0],
-        [79, 0, 0, 77, 75, 0, 0, 74, 75, 0, 77, 0, 79, 0, 0, 0],
-        [80, 0, 79, 0, 77, 0, 75, 0, 72, 0, 0, 0, 0, 0, 0, 0],
-      ];
-
-      if (beat16 === 0) {
-        this.playRhodesChord(chords[bar].map(midiToFreq), t, stepDur * 15.2, 0.068, -0.18);
-        this.playStringEnsemble(
-          chords[bar].map(midiToFreq),
-          t,
-          stepDur * 15.8,
-          isSecondCycle ? 0.044 : 0.028
-        );
-        if (isSecondCycle) {
-          this.playSymphonicChoir(midiToFreq(chords[bar][2]), t, stepDur * 14, 0.036);
-        }
-      }
-
-      // Clean Neo-Soul / Post-Rock Electric Guitar delayed arpeggio licks
-      if (beat16 === 2 || beat16 === 6 || beat16 === 10 || beat16 === 13) {
-        const gIdx = beat16 === 2 ? 0 : beat16 === 6 ? 2 : beat16 === 10 ? 3 : 1;
-        this.playCleanElectricGuitar(midiToFreq(chords[bar][gIdx] + 12), human(4), stepDur * 4.2, 0.058, 0.36);
-      }
-
-      // Deep warm Fretless Bass groove
-      if (beat16 === 0 || beat16 === 3 || beat16 === 6 || beat16 === 10 || beat16 === 14) {
-        const bMidi = beat16 === 14 ? roots[bar] + 7 : roots[bar];
-        this.playFretlessBass(midiToFreq(bMidi), t, stepDur * 3.8, 0.21);
-      }
-
-      // Expressive Grand Piano & Violin moody theme
-      const m = cityMel[bar][beat16];
-      if (m > 0) {
-        this.playGrandPiano(midiToFreq(m), human(3), stepDur * 6.5, 0.095, 0.08);
-        if (isBSection || isSecondCycle) {
-          this.playSoloViolin(midiToFreq(m), human(6), stepDur * 5.8, 0.058, -0.24);
-        }
-      }
-
-      // Live Pocket Breakbeat Kit
-      if (beat16 === 0 || beat16 === 6 || beat16 === 10 || (beat16 === 14 && bar % 2 === 1)) {
-        this.playAcousticKick(t, 0.26);
-      }
-      if (beat16 === 4 || beat16 === 12) {
-        this.playAcousticSnare(t, 0.17, false);
-      } else if (beat16 === 7 || beat16 === 9 || beat16 === 15) {
-        this.playAcousticSnare(t, 0.055, true);
-      }
-      if (beat16 % 2 === 0 || (isBSection && beat16 % 4 === 3)) {
-        this.playAcousticHat(human(4), beat16 % 4 === 2 ? 0.044 : 0.024, beat16 === 10 && bar % 2 === 1);
-      }
-      return;
-    }
-
-    // =========================================================================
-    // 4. CYBER SPACE STAGES (Modern Live Band / Liquid DnB / Jazz-Fusion / Post-Rock)
-    // =========================================================================
-    if (this.mode === 'cyberspace') {
-      if (this.cyberStageId === 'portal_1_1') {
-        // 1-1: Uplifting Modern Pop-Rock & Acoustic Piano ("Emerald Coastline", 138 BPM)
-        const roots = [40, 36, 43, 38, 33, 41, 36, 38];
-        const chords = [
-          [59, 64, 67, 71],
-          [55, 60, 64, 67],
-          [59, 62, 67, 71],
-          [57, 62, 66, 69],
-          [57, 60, 64, 69],
-          [53, 57, 60, 65],
-          [55, 60, 64, 67],
-          [57, 62, 66, 69],
-        ];
-        const lead = [
-          [76, 0, 79, 0, 83, 0, 0, 79, 76, 0, 74, 0, 76, 0, 0, 0],
-          [72, 0, 76, 0, 79, 0, 0, 76, 74, 0, 72, 0, 74, 0, 0, 0],
-          [74, 0, 79, 0, 83, 0, 0, 81, 79, 0, 76, 0, 74, 0, 0, 0],
-          [78, 0, 76, 0, 74, 0, 71, 0, 74, 0, 76, 0, 78, 0, 0, 0],
-          [81, 0, 79, 0, 76, 0, 0, 74, 72, 0, 74, 0, 76, 0, 0, 0],
-          [77, 0, 76, 0, 72, 0, 0, 74, 76, 0, 79, 0, 76, 0, 0, 0],
-          [79, 0, 83, 0, 84, 0, 0, 83, 79, 0, 76, 0, 74, 0, 0, 0],
-          [81, 0, 78, 0, 74, 0, 78, 0, 81, 0, 83, 0, 86, 0, 0, 0],
-        ];
-        this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'indie_rock');
-        return;
-      }
-
-      if (this.cyberStageId === 'portal_1_2') {
-        // 1-2: Liquid Drum'n'Bass with Rhodes & Warm Sub ("Neon Refinery", 162 BPM)
-        const roots = [33, 41, 38, 40, 33, 41, 38, 40];
-        const chords = [
-          [57, 60, 64, 67],
-          [53, 57, 60, 64],
-          [50, 53, 57, 64],
-          [52, 55, 59, 62],
-          [57, 60, 64, 71],
-          [53, 57, 60, 69],
-          [50, 53, 57, 64],
-          [52, 56, 59, 64],
-        ];
-        const lead = [
-          [76, 0, 0, 79, 0, 0, 76, 0, 72, 0, 74, 0, 76, 0, 0, 0],
-          [77, 0, 0, 76, 0, 0, 72, 0, 69, 0, 72, 0, 74, 0, 0, 0],
-          [74, 0, 0, 76, 0, 0, 72, 0, 69, 0, 72, 0, 76, 0, 0, 0],
-          [79, 0, 0, 76, 0, 0, 74, 0, 71, 0, 72, 0, 74, 0, 0, 0],
-          [81, 0, 0, 79, 0, 0, 76, 0, 74, 0, 76, 0, 79, 0, 0, 0],
-          [77, 0, 0, 76, 0, 0, 72, 0, 76, 0, 79, 0, 76, 0, 0, 0],
-          [74, 0, 0, 77, 0, 0, 76, 0, 74, 0, 72, 0, 74, 0, 0, 0],
-          [76, 0, 0, 79, 0, 0, 81, 0, 79, 0, 76, 0, 74, 0, 0, 0],
-        ];
-        this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'liquid_dnb');
-        return;
-      }
-
-      if (this.cyberStageId === 'portal_1_3') {
-        // 1-3: Live Jazz-Fusion Brass, Rhodes & Slap Bass ("Midnight Expressway", 144 BPM)
-        const roots = [40, 36, 38, 35, 40, 36, 38, 47];
-        const chords = [
-          [55, 59, 62, 66],
-          [52, 55, 59, 62],
-          [54, 57, 60, 64],
-          [50, 54, 57, 62],
-          [55, 59, 62, 64],
-          [52, 55, 59, 60],
-          [54, 57, 60, 64],
-          [51, 54, 57, 63],
-        ];
-        const lead = [
-          [76, 0, 79, 0, 83, 0, 79, 0, 76, 0, 74, 0, 76, 0, 0, 0],
-          [72, 0, 76, 0, 79, 0, 76, 0, 74, 0, 72, 0, 74, 0, 0, 0],
-          [74, 0, 78, 0, 81, 0, 78, 0, 76, 0, 78, 0, 81, 0, 0, 0],
-          [83, 0, 81, 0, 79, 0, 78, 0, 76, 0, 74, 0, 71, 0, 0, 0],
-          [83, 0, 86, 0, 88, 0, 86, 0, 83, 0, 79, 0, 81, 0, 0, 0],
-          [84, 0, 83, 0, 79, 0, 76, 0, 79, 0, 81, 0, 79, 0, 0, 0],
-          [81, 0, 83, 0, 86, 0, 83, 0, 81, 0, 78, 0, 79, 0, 0, 0],
-          [83, 0, 81, 0, 79, 0, 78, 0, 76, 0, 79, 0, 83, 0, 0, 0],
-        ];
-        this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'jazz_fusion');
-        return;
-      }
-
-      if (this.cyberStageId === 'portal_1_4') {
-        // 1-4: Ethereal Acoustic Piano, Nylon Guitar, Harp & Solo Violin ("Cloud Sanctuary", 126 BPM)
-        const roots = [45, 43, 41, 40, 45, 43, 41, 40];
-        const chords = [
-          [57, 60, 64, 69],
-          [55, 59, 62, 67],
-          [53, 57, 60, 65],
-          [52, 56, 59, 64],
-          [57, 60, 64, 72],
-          [55, 59, 62, 71],
-          [53, 57, 60, 69],
-          [52, 56, 59, 68],
-        ];
-        const lead = [
-          [81, 0, 84, 0, 83, 0, 79, 0, 76, 0, 79, 0, 81, 0, 0, 0],
-          [79, 0, 83, 0, 81, 0, 76, 0, 74, 0, 76, 0, 79, 0, 0, 0],
-          [77, 0, 81, 0, 79, 0, 76, 0, 72, 0, 74, 0, 77, 0, 0, 0],
-          [76, 0, 79, 0, 76, 0, 74, 0, 71, 0, 74, 0, 76, 0, 0, 0],
-          [84, 0, 88, 0, 86, 0, 83, 0, 81, 0, 83, 0, 84, 0, 0, 0],
-          [83, 0, 86, 0, 84, 0, 81, 0, 79, 0, 81, 0, 83, 0, 0, 0],
-          [81, 0, 84, 0, 83, 0, 79, 0, 77, 0, 79, 0, 81, 0, 0, 0],
-          [83, 0, 84, 0, 80, 0, 76, 0, 79, 0, 80, 0, 83, 0, 0, 0],
-        ];
-        this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'acoustic_sky');
-        return;
-      }
-
-      if (this.cyberStageId === 'portal_1_5') {
-        // 1-5: Cinematic Post-Rock Orchestra & Guitar ("Skyline Sprint", 142 BPM)
-        const roots = [38, 45, 43, 41, 38, 43, 45, 40];
-        const chords = [
-          [57, 62, 66, 69],
-          [57, 61, 64, 69],
-          [55, 59, 62, 67],
-          [53, 57, 60, 65],
-          [53, 57, 62, 65],
-          [55, 58, 62, 67],
-          [57, 60, 64, 69],
-          [56, 59, 64, 68],
-        ];
-        const lead = [
-          [74, 0, 78, 0, 81, 0, 78, 0, 74, 0, 76, 0, 81, 0, 0, 0],
-          [81, 0, 85, 0, 88, 0, 85, 0, 81, 0, 79, 0, 81, 0, 0, 0],
-          [79, 0, 83, 0, 86, 0, 83, 0, 79, 0, 78, 0, 79, 0, 0, 0],
-          [77, 0, 81, 0, 84, 0, 81, 0, 77, 0, 76, 0, 77, 0, 0, 0],
-          [74, 0, 77, 0, 81, 0, 84, 0, 81, 0, 79, 0, 77, 0, 0, 0],
-          [79, 0, 82, 0, 86, 0, 82, 0, 79, 0, 77, 0, 82, 0, 0, 0],
-          [81, 0, 84, 0, 88, 0, 84, 0, 81, 0, 83, 0, 86, 0, 0, 0],
-          [88, 0, 86, 0, 83, 0, 80, 0, 79, 0, 83, 0, 88, 0, 0, 0],
-        ];
-        this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'post_rock');
-        return;
-      }
-
-      // 1-6: Hybrid Modern Action Rock & Symphonic Choir ("Crimson Inferno", 148 BPM)
-      const roots = [36, 32, 34, 31, 36, 39, 34, 31];
-      const chords = [
-        [55, 60, 63, 67],
-        [56, 60, 63, 68],
-        [53, 58, 62, 65],
-        [55, 59, 62, 67],
-        [55, 60, 63, 67],
-        [55, 58, 63, 67],
-        [53, 58, 62, 65],
-        [55, 59, 62, 67],
-      ];
-      const lead = [
-        [72, 0, 75, 0, 79, 0, 75, 0, 74, 0, 72, 0, 75, 0, 0, 0],
-        [68, 0, 72, 0, 75, 0, 79, 0, 75, 0, 74, 0, 72, 0, 0, 0],
-        [70, 0, 74, 0, 77, 0, 82, 0, 77, 0, 75, 0, 74, 0, 0, 0],
-        [71, 0, 74, 0, 79, 0, 77, 0, 74, 0, 72, 0, 74, 0, 0, 0],
-        [84, 0, 82, 0, 79, 0, 75, 0, 79, 0, 84, 0, 87, 0, 0, 0],
-        [87, 0, 86, 0, 82, 0, 79, 0, 82, 0, 86, 0, 84, 0, 0, 0],
-        [82, 0, 84, 0, 86, 0, 82, 0, 79, 0, 77, 0, 79, 0, 0, 0],
-        [83, 0, 86, 0, 87, 0, 86, 0, 83, 0, 79, 0, 86, 0, 0, 0],
-      ];
-      this.scheduleModernBandLayer(roots, chords, lead, bar, beat16, isBSection, isSecondCycle, t, stepDur, 'hybrid_action');
-      return;
-    }
-
-    // =========================================================================
-    // 5. TITAN BOSS — Modern Symphonic Metal & Hybrid Trailer Score (150 BPM)
-    // =========================================================================
-    if (this.mode === 'titan') {
-      const roots = [38, 34, 36, 33, 31, 34, 36, 33];
-      const chords = [
-        [53, 57, 62, 65],
-        [50, 53, 58, 62],
-        [52, 55, 60, 64],
-        [49, 52, 57, 61],
-        [50, 55, 58, 62],
-        [53, 58, 62, 65],
-        [52, 55, 60, 64],
-        [52, 57, 61, 64],
-      ];
-      const lead = [
-        [74, 0, 77, 0, 81, 0, 79, 0, 77, 0, 74, 0, 72, 0, 0, 0],
-        [74, 0, 77, 0, 82, 0, 81, 0, 77, 0, 74, 0, 72, 0, 0, 0],
-        [76, 0, 79, 0, 84, 0, 83, 0, 79, 0, 76, 0, 74, 0, 0, 0],
-        [73, 0, 76, 0, 81, 0, 85, 0, 81, 0, 79, 0, 76, 0, 0, 0],
-        [79, 0, 82, 0, 86, 0, 84, 0, 82, 0, 79, 0, 77, 0, 0, 0],
-        [82, 0, 81, 0, 79, 0, 77, 0, 74, 0, 77, 0, 82, 0, 0, 0],
-        [84, 0, 83, 0, 81, 0, 79, 0, 76, 0, 79, 0, 84, 0, 0, 0],
-        [81, 0, 0, 0, 85, 0, 0, 0, 86, 0, 85, 0, 81, 0, 0, 0],
-      ];
-
-      if (beat16 === 0) {
-        this.playWarmCello(midiToFreq(roots[bar]), t, stepDur * 15, 0.145);
-        this.playStringEnsemble(chords[bar].map(midiToFreq), t, stepDur * 15.5, 0.044);
-        this.playSymphonicChoir(midiToFreq(chords[bar][2] + 12), t, stepDur * 14, isSecondCycle ? 0.068 : 0.048);
-        this.playFrenchHorn(midiToFreq(chords[bar][0]), t, stepDur * 12, 0.065);
-        this.playTimpaniRoll(midiToFreq(roots[bar]), t, 0.24);
-        if (bar === 0 || bar === 4) this.playAcousticCrash(t, 0.1, -0.35);
-      }
-
-      // Live Double-Kick Metal Groove
-      if (beat16 === 0 || beat16 === 2 || beat16 === 3 || beat16 === 6 || beat16 === 8 || beat16 === 10 || beat16 === 11) {
-        this.playAcousticKick(t, 0.34);
-      }
-      if (beat16 === 4 || beat16 === 12) {
-        this.playAcousticSnare(t, 0.24, false);
-      } else if (bar === 7 && beat16 >= 12) {
-        this.playAcousticSnare(t, 0.17, false);
-      }
-      if (beat16 % 2 === 0) {
-        this.playAcousticRide(t, 0.055);
-      }
-
-      // Dual-tracked stereo distorted rock rhythm guitars + tight electric bass
-      const chug = beat16 === 0 || beat16 === 2 || beat16 === 3 || beat16 === 6 || beat16 === 8 || beat16 === 10 || beat16 === 14;
-      if (chug) {
-        this.playFretlessBass(midiToFreq(roots[bar]), t, stepDur * 2.2, 0.22);
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 12), t, stepDur * 2.4, 0.082, -0.45);
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 19), t, stepDur * 2.4, 0.072, 0.45);
-      }
-      const mel = lead[bar][beat16];
-      if (mel > 0) {
-        this.playLeadGuitar(midiToFreq(mel), t, stepDur * 4.5, 0.092, 0.12);
-        this.playSoloViolin(midiToFreq(mel), t, stepDur * 4.8, 0.055, -0.15);
-      }
-      return;
-    }
-
-    // =========================================================================
-    // 6. SUPER SONIC — Triumphant Post-Rock & Orchestral Anthem (154 BPM)
-    // =========================================================================
-    const roots = [40, 36, 38, 35, 36, 38, 40, 35];
-    const chords = [
-      [59, 64, 67, 71],
-      [55, 60, 64, 67],
-      [57, 62, 66, 69],
-      [54, 59, 62, 66],
-      [55, 60, 64, 67],
-      [57, 62, 66, 69],
-      [59, 64, 67, 71],
-      [54, 59, 63, 66],
-    ];
-    const superMel = [
-      [76, 0, 79, 0, 83, 0, 86, 0, 83, 0, 79, 0, 76, 0, 0, 0],
-      [79, 0, 83, 0, 84, 0, 83, 0, 79, 0, 76, 0, 79, 0, 0, 0],
-      [81, 0, 83, 0, 86, 0, 83, 0, 81, 0, 78, 0, 74, 0, 0, 0],
-      [83, 0, 81, 0, 78, 0, 74, 0, 76, 0, 78, 0, 83, 0, 0, 0],
-      [84, 0, 83, 0, 79, 0, 76, 0, 79, 0, 84, 0, 86, 0, 0, 0],
-      [86, 0, 83, 0, 81, 0, 78, 0, 81, 0, 86, 0, 88, 0, 0, 0],
-      [88, 0, 86, 0, 83, 0, 79, 0, 83, 0, 86, 0, 88, 0, 0, 0],
-      [87, 0, 83, 0, 81, 0, 78, 0, 83, 0, 87, 0, 91, 0, 0, 0],
-    ];
-    if (beat16 === 0) {
-      if (bar === 0 || bar === 4) {
-        this.playAcousticCrash(t, 0.095, 0.36);
-        this.playTimpaniRoll(midiToFreq(roots[bar]), t, 0.22);
-      }
-      this.playWarmCello(midiToFreq(roots[bar]), t, stepDur * 15, 0.14);
-      this.playStringEnsemble(chords[bar].map(midiToFreq), t, stepDur * 15.2, 0.048);
-      this.playFrenchHorn(midiToFreq(chords[bar][0]), t, stepDur * 12, 0.072);
-      this.playSymphonicChoir(midiToFreq(chords[bar][2]), t, stepDur * 14, 0.052);
-    }
-    if (beat16 % 4 === 0 || beat16 === 10) this.playAcousticKick(t, 0.32);
-    if (beat16 === 4 || beat16 === 12) this.playAcousticSnare(t, 0.22, false);
-    if (beat16 % 2 === 1) this.playAcousticRide(t, 0.055);
-    if (beat16 % 2 === 0) {
-      this.playFretlessBass(midiToFreq(roots[bar]), t, stepDur * 2.2, 0.21);
-      if (beat16 === 0 || beat16 === 4 || beat16 === 8 || beat16 === 12) {
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 12), t, stepDur * 4.2, 0.078, -0.38);
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 19), t, stepDur * 4.2, 0.07, 0.38);
-      }
-      if (beat16 % 4 === 2) {
-        this.playGrandPianoChord(chords[bar].slice(0, 3).map(midiToFreq), t, stepDur * 3.2, 0.058);
-      }
-    }
-    const sm = superMel[bar][beat16];
-    if (sm > 0) {
-      this.playLeadGuitar(midiToFreq(sm), t, stepDur * 4.2, 0.088, 0.1);
-      this.playSoloViolin(midiToFreq(sm), t, stepDur * 4.5, 0.06, -0.15);
-    }
-  }
-
-  private scheduleModernBandLayer(
-    roots: number[],
-    chords: number[][],
-    lead8: number[][],
-    bar: number,
-    beat16: number,
-    isBSection: boolean,
-    isSecondCycle: boolean,
-    t: number,
-    stepDur: number,
-    style: 'indie_rock' | 'liquid_dnb' | 'jazz_fusion' | 'acoustic_sky' | 'post_rock' | 'hybrid_action'
-  ): void {
-    const human = (ms: number) => t + (Math.sin(beat16 * 1.9 + ms) * 0.5 + 0.5) * (ms / 1000);
-
-    // 1. Live Orchestral Cushion & Chord Instruments
-    if (beat16 === 0) {
-      this.playWarmCello(midiToFreq(roots[bar]), t, stepDur * 14.5, 0.125);
-      this.playStringEnsemble(
-        chords[bar].map(midiToFreq),
-        t,
-        stepDur * 15,
-        isSecondCycle ? 0.044 : 0.03
-      );
-      if (style === 'liquid_dnb' || style === 'jazz_fusion') {
-        this.playRhodesChord(chords[bar].map(midiToFreq), t, stepDur * 11, 0.072, -0.22);
-      }
-      if (isBSection || isSecondCycle) {
-        if (style === 'post_rock' || style === 'hybrid_action' || style === 'jazz_fusion') {
-          this.playFrenchHorn(midiToFreq(chords[bar][0]), t, stepDur * 10, 0.052);
-        }
-      }
-      if (style === 'acoustic_sky' || style === 'hybrid_action' || isSecondCycle) {
-        this.playSymphonicChoir(
-          midiToFreq(chords[bar][2]),
-          t,
-          stepDur * 13,
-          style === 'hybrid_action' ? 0.056 : 0.038
-        );
-      }
-      if (bar === 0 || bar === 4) {
-        this.playAcousticCrash(t, style === 'acoustic_sky' ? 0.055 : 0.088, bar === 0 ? -0.4 : 0.4);
-      }
-    }
-
-    // 2. Live Acoustic Drum Groove per Genre
-    if (style === 'liquid_dnb') {
-      // Classic authentic Liquid DnB two-step breakbeat
-      if (beat16 === 0 || beat16 === 10) this.playAcousticKick(t, 0.31);
-      if (beat16 === 4 || beat16 === 12) this.playAcousticSnare(t, 0.22, false);
-      else if (beat16 === 7 || beat16 === 9 || beat16 === 15) this.playAcousticSnare(t, 0.075, true);
-      if (beat16 % 2 === 0) {
-        this.playAcousticHat(human(4), beat16 % 4 === 2 ? 0.052 : 0.028, beat16 === 14);
-      }
-    } else if (style === 'acoustic_sky') {
-      // Soft live acoustic percussion groove
-      if (beat16 === 0 || beat16 === 10) this.playAcousticKick(t, 0.2);
-      if (beat16 === 4 || beat16 === 12) this.playSoftBrushSnare(t, 0.095);
-      if (beat16 % 2 === 0) this.playAcousticRide(human(4), 0.034);
-    } else {
-      // Punchy live rock / fusion stadium drums
-      if (beat16 === 0 || beat16 === 6 || beat16 === 8 || (beat16 === 14 && bar % 2 === 1)) {
-        this.playAcousticKick(t, 0.3);
-      }
-      if (beat16 === 4 || beat16 === 12) {
-        this.playAcousticSnare(t, 0.21, false);
-      } else if ((beat16 === 7 || beat16 === 15) && (bar === 3 || bar === 7 || style === 'jazz_fusion')) {
-        this.playAcousticSnare(t, 0.085, true);
-      }
-      if (beat16 % 2 === 0) {
-        this.playAcousticHat(human(3), beat16 % 4 === 2 ? 0.05 : 0.028, beat16 === 14);
-      }
-    }
-
-    // 3. Live Electric / Fretless Bass (groove phrasing rather than robotic square wave)
-    if (beat16 === 0 || beat16 === 4 || beat16 === 6 || beat16 === 10 || beat16 === 12 || beat16 === 14) {
-      const bMidi = beat16 === 14 ? roots[bar] + 7 : beat16 === 10 && style === 'jazz_fusion' ? roots[bar] + 12 : roots[bar];
-      this.playFretlessBass(midiToFreq(bMidi), t, stepDur * 2.5, 0.205);
-    }
-
-    // 4. Rhythm Guitar / Grand Piano / Harp Accompaniment
-    if (style === 'indie_rock' || style === 'post_rock') {
-      if (beat16 === 0 || beat16 === 6 || beat16 === 12) {
-        this.playAcousticGuitarChord(chords[bar].slice(0, 3).map(midiToFreq), human(5), stepDur * 4.5, 0.058, -0.35);
-      }
-      if (beat16 % 4 === 0) {
-        this.playGrandPiano(midiToFreq(chords[bar][beat16 / 4] + 12), human(3), stepDur * 4.2, 0.068, 0.25);
-      }
-      if ((isBSection || isSecondCycle) && (beat16 === 0 || beat16 === 6 || beat16 === 8)) {
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 12), t, stepDur * 3.4, 0.064, 0.42);
-      }
-    } else if (style === 'liquid_dnb') {
-      if (beat16 === 6 || beat16 === 14) {
-        this.playRhodesChord(chords[bar].slice(0, 3).map(midiToFreq), human(4), stepDur * 4, 0.052, 0.34);
-      }
-      if (beat16 % 4 === 2) {
-        this.playCleanElectricGuitar(midiToFreq(chords[bar][(beat16 - 2) / 4] + 12), human(4), stepDur * 3.5, 0.048, -0.36);
-      }
-    } else if (style === 'jazz_fusion') {
-      if (beat16 === 3 || beat16 === 6 || beat16 === 10 || beat16 === 14) {
-        this.playRhodesChord(chords[bar].map(midiToFreq), human(4), stepDur * 2.4, 0.056, 0.32);
-      }
-      if (beat16 === 0 || beat16 === 10) {
-        this.playCleanElectricGuitar(midiToFreq(chords[bar][2]), human(3), stepDur * 3.5, 0.054, -0.34);
-      }
-    } else if (style === 'acoustic_sky') {
-      if (beat16 % 2 === 0) {
-        this.playAcousticGuitar(midiToFreq(chords[bar][beat16 % 4]), human(5), stepDur * 4.8, 0.056, -0.36, false);
-      }
-      if (beat16 % 4 === 0) {
-        this.playConcertHarp(midiToFreq(chords[bar][beat16 / 4] + 12), human(4), stepDur * 5.2, 0.048);
-      }
-    } else if (style === 'hybrid_action') {
-      if (beat16 === 0 || beat16 === 3 || beat16 === 6 || beat16 === 10 || beat16 === 12) {
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 12), t, stepDur * 2.5, 0.072, -0.4);
-        this.playOverdriveGuitar(midiToFreq(roots[bar] + 19), t, stepDur * 2.5, 0.062, 0.4);
-      }
-      if (beat16 % 4 === 0) {
-        this.playGrandPiano(midiToFreq(chords[bar][beat16 / 4] + 12), t, stepDur * 3.2, 0.068, 0.1);
-      }
-    }
-
-    // 5. Expressive Live Lead Melody (Piano / Flute / Violin / Lead Guitar)
-    const lead = lead8[bar][beat16];
-    if (lead > 0) {
-      if (style === 'acoustic_sky') {
-        this.playGrandPiano(midiToFreq(lead), human(3), stepDur * 5.2, 0.092, 0.12);
-        this.playSoloViolin(midiToFreq(lead), human(6), stepDur * 5.4, 0.062, -0.2);
-      } else if (style === 'liquid_dnb') {
-        this.playConcertFlute(midiToFreq(lead), human(4), stepDur * 4.5, 0.078, true);
-        this.playGrandPiano(midiToFreq(lead - 12), human(2), stepDur * 4.2, 0.064, 0.18);
-      } else if (style === 'jazz_fusion') {
-        this.playFrenchHorn(midiToFreq(lead - 12), t, stepDur * 3.8, 0.072);
-        this.playCleanElectricGuitar(midiToFreq(lead), human(3), stepDur * 4.2, 0.074, 0.2);
-      } else {
-        this.playLeadGuitar(midiToFreq(lead), t, stepDur * 4.2, 0.082, 0.12);
-        if (isBSection || isSecondCycle) {
-          this.playSoloViolin(midiToFreq(lead), human(5), stepDur * 4.6, 0.052, -0.2);
-        }
-      }
-    }
   }
 
   // ===========================================================================

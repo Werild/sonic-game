@@ -13,13 +13,16 @@ import {
   Trophy,
   BookmarkPlus,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
-import { GraphicsQuality } from '../game/types';
+import { AntiAliasingMode, GraphicsQuality } from '../game/types';
 import { YandexProfile } from '../game/yandex';
 
 interface TitleOverlayProps {
   hasSave: boolean;
   quality: GraphicsQuality;
+  rtxEnabled: boolean;
+  aaMode: AntiAliasingMode;
   muted: boolean;
   touchMode: boolean;
   lang?: 'ru' | 'en';
@@ -30,8 +33,11 @@ interface TitleOverlayProps {
   onYandexLogin?: () => void;
   onStartNew: () => void;
   onContinue: () => void;
+  onOpenStory?: () => void;
   onOpenMultiplayer: () => void;
   onChangeQuality: (q: GraphicsQuality) => void;
+  onToggleRtx: () => void;
+  onChangeAaMode: (mode: AntiAliasingMode) => void;
   onToggleMute: () => void;
 }
 
@@ -76,6 +82,8 @@ const TX = '[text-shadow:0_1px_3px_rgba(8,20,40,0.52)]';
 export function TitleOverlay({
   hasSave,
   quality,
+  rtxEnabled,
+  aaMode,
   muted,
   touchMode,
   lang = 'ru',
@@ -86,8 +94,11 @@ export function TitleOverlay({
   onYandexLogin,
   onStartNew,
   onContinue,
+  onOpenStory,
   onOpenMultiplayer,
   onChangeQuality,
+  onToggleRtx,
+  onChangeAaMode,
   onToggleMute,
 }: TitleOverlayProps) {
   const [codexOpen, setCodexOpen] = useState(false);
@@ -158,6 +169,18 @@ export function TitleOverlay({
             >
               <Trophy className="w-4 h-4 text-amber-200" />
               <span className="hidden sm:inline">{en ? 'Leaders' : 'Лидеры'}</span>
+            </button>
+          )}
+
+          {onOpenStory && (
+            <button
+              type="button"
+              onClick={onOpenStory}
+              className={`min-h-[42px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${AIRY_MIST}`}
+              aria-label={en ? 'Story Comic' : 'Сюжет (комикс)'}
+            >
+              <BookOpen className="w-4 h-4 text-amber-200" />
+              <span className="hidden sm:inline">{en ? 'Story' : 'Сюжет'}</span>
             </button>
           )}
 
@@ -275,33 +298,76 @@ export function TitleOverlay({
             </div>
           </div>
 
-          {/* Airy Graphics Quality Switcher */}
-          <div className="pt-2 border-t border-white/14 space-y-2">
-            <div className={`flex items-center gap-2 text-[11px] font-medium text-sky-100/75 ${TX}`}>
-              <Sliders className="w-3.5 h-3.5 text-sky-200" />
-              <span>{en ? 'Graphics & Reflections' : 'Качество графики и отражений'}</span>
+          {/* Airy Graphics Quality, RTX & Anti-Aliasing Panel */}
+          <div className="pt-2.5 border-t border-white/14 space-y-2.5">
+            <div className="space-y-1.5">
+              <div className={`flex items-center gap-2 text-[11px] font-medium text-sky-100/80 ${TX}`}>
+                <Sliders className="w-3.5 h-3.5 text-sky-200" />
+                <span>{en ? 'Graphics Quality' : 'Качество графики'}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 p-1 bg-white/8 border border-white/15 rounded-2xl">
+                {(
+                  [
+                    { id: 'extreme', label: en ? 'Extreme' : 'Экстрим' },
+                    { id: 'high', label: en ? 'High' : 'Высокие' },
+                    { id: 'medium', label: en ? 'Medium' : 'Средние' },
+                    { id: 'low', label: en ? 'Low' : 'Низкие' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeQuality(opt.id)}
+                    className={`min-h-[36px] px-1.5 py-1.5 text-[11px] font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+                      quality === opt.id
+                        ? 'bg-sky-100/92 text-slate-900 shadow-[0_4px_14px_rgba(186,230,253,0.28)]'
+                        : 'text-white/80 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-white/8 border border-white/15 rounded-2xl">
-              {(
-                [
-                  { id: 'ultra4k', label: en ? '4K RTX' : '4K RTX' },
-                  { id: 'high', label: en ? 'High' : 'Высокое' },
-                  { id: 'performance', label: en ? '60 FPS' : '60 FPS' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onChangeQuality(opt.id)}
-                  className={`min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-                    quality === opt.id
-                      ? 'bg-sky-100/90 text-slate-900 shadow-[0_4px_14px_rgba(186,230,253,0.28)]'
-                      : 'text-white/80 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+
+            <div className="grid grid-cols-[auto_1fr] gap-2 items-center">
+              <button
+                type="button"
+                onClick={onToggleRtx}
+                className={`min-h-[36px] min-w-[104px] px-3 py-1.5 text-[11px] font-semibold rounded-xl border transition-all whitespace-nowrap cursor-pointer ${
+                  rtxEnabled
+                    ? 'bg-sky-100/92 text-slate-900 border-white shadow-[0_4px_14px_rgba(186,230,253,0.32)]'
+                    : 'bg-white/8 text-white/80 border-white/15 hover:bg-white/14 hover:text-white'
+                }`}
+              >
+                {rtxEnabled ? (en ? 'RTX: On' : 'RTX: Вкл') : en ? 'RTX: Off' : 'RTX: Выкл'}
+              </button>
+
+              <div className="flex items-center gap-1 p-1 bg-white/8 border border-white/15 rounded-xl">
+                <span className={`hidden sm:inline text-[10px] font-medium text-sky-100/70 pl-1.5 pr-1 ${TX}`}>
+                  {en ? 'AA' : 'Сглаж.'}
+                </span>
+                {(
+                  [
+                    { id: 'off', label: en ? 'Off' : 'Выкл' },
+                    { id: 'fxaa', label: 'FXAA' },
+                    { id: 'smaa', label: 'SMAA' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeAaMode(opt.id)}
+                    className={`flex-1 min-h-[28px] px-2 py-1 text-[11px] font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                      aaMode === opt.id
+                        ? 'bg-sky-100/92 text-slate-900 shadow-[0_3px_10px_rgba(186,230,253,0.24)]'
+                        : 'text-white/75 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>

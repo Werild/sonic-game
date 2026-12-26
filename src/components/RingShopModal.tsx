@@ -23,12 +23,14 @@ export interface UpgradeDef {
   accent: string;
 }
 
+export const REFILL_RING_COST = 75;
+
 export const RING_UPGRADE_DEFS: UpgradeDef[] = [
   {
     key: 'boostCapLevel',
     title: 'Энерго-ядро',
     desc: 'Больше запаса энергии ускорения на Shift',
-    costs: [40, 85, 140],
+    costs: [150, 350, 650],
     statPerLevel: '+25 макс. буст',
     accent: 'text-sky-200',
   },
@@ -36,7 +38,7 @@ export const RING_UPGRADE_DEFS: UpgradeDef[] = [
     key: 'magnetLevel',
     title: 'Магнит колец',
     desc: 'Притягивает кольца с большего расстояния',
-    costs: [35, 75, 130],
+    costs: [120, 280, 520],
     statPerLevel: '+45% радиус',
     accent: 'text-amber-200',
   },
@@ -44,7 +46,7 @@ export const RING_UPGRADE_DEFS: UpgradeDef[] = [
     key: 'speedLevel',
     title: 'Турбо-привод',
     desc: 'Выше скорость и разгон при ускорении',
-    costs: [50, 100, 160],
+    costs: [180, 420, 780],
     statPerLevel: '+8% скорость',
     accent: 'text-cyan-200',
   },
@@ -52,7 +54,7 @@ export const RING_UPGRADE_DEFS: UpgradeDef[] = [
     key: 'damageLevel',
     title: 'Боевая мощь',
     desc: 'Сильнее удары в Колизее, по ботам и дронам',
-    costs: [45, 95, 150],
+    costs: [160, 380, 700],
     statPerLevel: '+25% урон',
     accent: 'text-rose-200',
   },
@@ -72,21 +74,21 @@ export const RING_AURA_DEFS: AuraDef[] = [
     id: 'supernova',
     name: 'Сверхновая',
     color: '#fb923c',
-    cost: 60,
+    cost: 240,
     desc: 'Огненно-золотой след при беге',
   },
   {
     id: 'emerald_storm',
     name: 'Изумрудный шторм',
     color: '#34d399',
-    cost: 60,
+    cost: 260,
     desc: 'Мятно-изумрудная аура (или награда Востока)',
   },
   {
     id: 'neon_sakura',
     name: 'Неоновая сакура',
     color: '#f472b6',
-    cost: 80,
+    cost: 320,
     desc: 'Розовое сияние (или награда Ареса)',
   },
   {
@@ -151,7 +153,7 @@ export function RingShopModal({
 }: RingShopModalProps) {
   if (!open) return null;
 
-  const canRefill = rings >= 15;
+  const canRefill = rings >= REFILL_RING_COST;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/38 backdrop-blur-md pointer-events-auto">
@@ -206,7 +208,7 @@ export function RingShopModal({
                   : 'bg-white/5 border-white/10 text-white/35 cursor-not-allowed'
               }`}
             >
-              15 колец
+              {REFILL_RING_COST} колец
             </button>
           </div>
 

@@ -13,6 +13,21 @@ interface MobileControlsProps {
   onCameraSwipe: (dx: number, dy: number) => void;
 }
 
+type TouchAction = 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super' | 'ability';
+
+// Translucent sky-glass surface built from CSS gradients & specular hairlines —
+// avoids expensive backdrop-blur over the active WebGL canvas on mobile GPUs.
+const SKY_GLASS_REST =
+  'bg-gradient-to-br from-white/24 via-sky-100/12 to-slate-900/20 border-white/38 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.48),inset_0_-1px_0_rgba(125,211,252,0.16),0_8px_20px_rgba(8,22,44,0.22)]';
+
+const SKY_GLASS_ACTIVE =
+  'bg-gradient-to-br from-white/92 via-sky-100/88 to-sky-200/80 border-white text-slate-900 scale-92 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_0_20px_rgba(186,230,253,0.62)]';
+
+const PEARL_GOLD_ACTIVE =
+  'bg-gradient-to-br from-amber-50/95 via-amber-100/90 to-amber-200/84 border-white text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_0_22px_rgba(253,230,138,0.65)]';
+
+const LABEL_SHADOW = '[text-shadow:0_1px_3px_rgba(8,22,44,0.55)]';
+
 export function MobileControls({
   hud,
   onAnalogMove,
@@ -23,8 +38,10 @@ export function MobileControls({
   const joyTouchId = useRef<number | null>(null);
   const camTouchId = useRef<number | null>(null);
   const camLastPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const peakCooldownRef = useRef<number>(1);
 
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [joyActive, setJoyActive] = useState(false);
   const [activeBtns, setActiveBtns] = useState<Record<string, boolean>>({});
 
   const MAX_RADIUS = 44;
@@ -43,7 +60,6 @@ export function MobileControls({
       dy = (dy / dist) * MAX_RADIUS;
     }
     setKnobOffset({ x: dx, y: dy });
-    // Screen Y up is negative clientY, forward is +1
     onAnalogMove(dx / MAX_RADIUS, -dy / MAX_RADIUS);
   };
 
@@ -53,6 +69,7 @@ export function MobileControls({
     const touch = e.changedTouches[0];
     if (!touch) return;
     joyTouchId.current = touch.identifier;
+    setJoyActive(true);
     updateJoystickFromTouch(touch);
   };
 
@@ -73,6 +90,7 @@ export function MobileControls({
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === joyTouchId.current) {
         joyTouchId.current = null;
+        setJoyActive(false);
         setKnobOffset({ x: 0, y: 0 });
         onAnalogMove(0, 0);
         break;
@@ -80,7 +98,6 @@ export function MobileControls({
     }
   };
 
-  // Camera touch swipe on open background
   const handleCamStart = (e: React.TouchEvent) => {
     if (camTouchId.current !== null) return;
     const t = e.changedTouches[0];
@@ -113,10 +130,26 @@ export function MobileControls({
   };
 
   const abilityMeta = getCharacterAbilityMeta(hud.characterId);
+  const onCooldown = hud.abilityCooldown > 0.05;
+  if (onCooldown) {
+    if (hud.abilityCooldown > peakCooldownRef.current) {
+      peakCooldownRef.current = hud.abilityCooldown;
+    }
+  } else {
+    peakCooldownRef.current = 1;
+  }
+  const cdRatio = onCooldown
+    ? Math.max(0, Math.min(1, hud.abilityCooldown / Math.max(0.5, peakCooldownRef.current)))
+    : 0;
+  const cdCircumference = 2 * Math.PI * 24;
+  const cdOffset = cdCircumference * (1 - cdRatio);
 
-  const bindActionTouch = (
-    action: 'jump' | 'boost' | 'attack' | 'cyloop' | 'stomp' | 'interact' | 'super' | 'ability'
-  ) => ({
+  const knobDist = Math.hypot(knobOffset.x, knobOffset.y);
+  const knobAngleDeg = (Math.atan2(knobOffset.y, knobOffset.x) * 180) / Math.PI;
+  const joyIntensity = Math.min(1, knobDist / MAX_RADIUS);
+  const isAirborne = hud.movementState === 'air' || hud.movementState === 'air_boost';
+
+  const bindActionTouch = (action: TouchAction) => ({
     onTouchStart: (e: React.TouchEvent) => {
       e.stopPropagation();
       setActiveBtns((s) => ({ ...s, [action]: true }));
@@ -135,19 +168,19 @@ export function MobileControls({
   });
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none select-none touch-none-canvas">
-      {/* Full-viewport swipe surface for 3D Camera Rotation */}
+    <div className="fixed inset-0 z-10 pointer-events-none select-none touch-none">
+      {/* Full-viewport swipe surface for 3D camera rotation */}
       <div
-        className="absolute inset-0 pointer-events-auto touch-none-canvas"
+        className="absolute inset-0 pointer-events-auto touch-none"
         onTouchStart={handleCamStart}
         onTouchMove={handleCamMove}
         onTouchEnd={handleCamEnd}
         onTouchCancel={handleCamEnd}
       />
 
-      {/* Left Thumb Zone: 360° Analog Virtual Joystick */}
+      {/* Left Thumb Zone: Airy Sky-Glass Compass Joystick */}
       <div
-        className="absolute bottom-6 left-5 md:bottom-8 md:left-8 pointer-events-auto touch-none-canvas"
+        className="absolute bottom-5 left-4 sm:bottom-7 sm:left-7 pointer-events-auto touch-none"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <div
@@ -156,35 +189,76 @@ export function MobileControls({
           onTouchMove={handleJoyMove}
           onTouchEnd={handleJoyEnd}
           onTouchCancel={handleJoyEnd}
-          className="relative w-32 h-32 rounded-full bg-slate-900/24 backdrop-blur-md border border-white/24 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(8,22,44,0.28)] flex items-center justify-center touch-none-canvas"
+          className={`relative w-34 h-34 rounded-full border flex items-center justify-center touch-none transition-transform duration-150 ${
+            joyActive
+              ? 'bg-gradient-to-br from-white/24 via-sky-100/14 to-slate-900/18 border-white/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_0_24px_rgba(186,230,253,0.28)]'
+              : 'bg-gradient-to-br from-white/16 via-sky-100/8 to-slate-900/14 border-white/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_8px_22px_rgba(8,22,44,0.18)]'
+          }`}
         >
-          {/* Inner precision ring & cardinal guides */}
-          <div className="absolute w-18 h-18 rounded-full border border-white/18 pointer-events-none" />
-          <div className="absolute top-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
-          <div className="absolute bottom-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
-          <div className="absolute left-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
-          <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-sky-100/60 pointer-events-none" />
-          {/* Ergonomic Airy Thumb Knob */}
+          {/* Outer delicate compass ring & cardinal hairline ticks */}
+          <svg
+            viewBox="0 0 136 136"
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            aria-hidden="true"
+          >
+            <circle
+              cx="68"
+              cy="68"
+              r="58"
+              fill="none"
+              stroke="rgba(224,242,254,0.26)"
+              strokeWidth="1"
+              strokeDasharray="3 5"
+            />
+            <circle
+              cx="68"
+              cy="68"
+              r="36"
+              fill="none"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth="1"
+            />
+            <line x1="68" y1="6" x2="68" y2="14" stroke="rgba(255,255,255,0.62)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="68" y1="122" x2="68" y2="130" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="6" y1="68" x2="14" y2="68" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="122" y1="68" x2="130" y2="68" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+
+          {/* Luminous directional vector line tracking thumb angle */}
+          {joyIntensity > 0.08 && (
+            <div
+              className="absolute left-1/2 top-1/2 h-0.5 origin-left rounded-full bg-gradient-to-r from-sky-100/20 via-sky-200/75 to-white pointer-events-none"
+              style={{
+                width: `${Math.max(12, knobDist)}px`,
+                transform: `translateY(-50%) rotate(${knobAngleDeg}deg)`,
+                opacity: 0.45 + joyIntensity * 0.55,
+              }}
+            />
+          )}
+
+          {/* Frosted Sky-Glass Thumb Puck */}
           <div
-            className="w-13 h-13 rounded-full bg-white/88 border-2 border-white shadow-[0_6px_18px_rgba(186,230,253,0.45)] pointer-events-none"
+            className="relative w-13 h-13 rounded-full border border-white/82 bg-gradient-to-br from-white/78 via-sky-50/50 to-sky-200/36 shadow-[inset_0_1px_1px_rgba(255,255,255,0.92),inset_0_-2px_6px_rgba(125,211,252,0.32),0_6px_16px_rgba(8,22,44,0.24)] flex items-center justify-center pointer-events-none"
             style={{
-              transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
+              transform: `translate(${knobOffset.x}px, ${knobOffset.y}px) scale(${joyActive ? 0.94 : 1})`,
             }}
-          />
+          >
+            <div className="w-4 h-4 rounded-full border border-white/75 bg-white/45" />
+          </div>
         </div>
       </div>
 
-      {/* Right Thumb Zone: Multi-Touch Action Cluster */}
+      {/* Right Thumb Zone: Airy Sky-Glass Action Arc */}
       <div
-        className="absolute bottom-6 right-5 md:bottom-8 md:right-8 pointer-events-auto flex flex-col items-end gap-3 touch-none-canvas"
+        className="absolute bottom-5 right-4 sm:bottom-7 sm:right-7 pointer-events-auto flex flex-col items-end gap-2.5 touch-none"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
-        {/* Contextual Interact / Super Form Buttons */}
+        {/* Contextual Interact / Super Form pills */}
         {hud.interactPrompt && (
           <button
             type="button"
             {...bindActionTouch('interact')}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-200/88 text-slate-900 font-bold text-xs border border-amber-100 shadow-[0_6px_18px_rgba(251,191,36,0.32)] active:scale-95 transition-transform"
+            className={`min-h-[44px] px-4 py-2 rounded-2xl border font-semibold text-xs active:scale-95 transition-transform touch-none ${PEARL_GOLD_ACTIVE}`}
           >
             {hud.interactPrompt.replace('[G] ', '')}
           </button>
@@ -194,109 +268,158 @@ export function MobileControls({
           <button
             type="button"
             {...bindActionTouch('super')}
-            className="min-h-[46px] px-4 py-2 rounded-xl bg-amber-200/90 text-slate-900 font-bold text-xs flex items-center gap-1.5 border border-amber-100 shadow-[0_6px_18px_rgba(251,191,36,0.36)] active:scale-95 transition-transform"
+            className={`min-h-[46px] px-4 py-2 rounded-2xl border font-semibold text-xs flex items-center gap-1.5 active:scale-95 transition-transform touch-none ${PEARL_GOLD_ACTIVE}`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>Супер-Форма</span>
+            <span>Супер-форма</span>
           </button>
         )}
 
-        {/* Arc Layout of Core Airy Sky-Glass Action Medallions (>= 48px hitboxes) */}
-        <div className="relative w-56 h-48">
+        {/* Balanced Arc of Frosted Medallions (>= 48px hit targets) */}
+        <div className="relative w-58 h-50">
           {/* Cyloop (Top-Center-Right) */}
           <button
             type="button"
             {...bindActionTouch('cyloop')}
             aria-label="Циклоп"
-            className={`absolute top-0 right-16 w-13 h-13 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
-              activeBtns.cyloop
-                ? 'bg-sky-200/85 text-slate-900 border-white scale-90 shadow-[0_0_20px_rgba(186,230,253,0.65)]'
-                : 'bg-slate-900/26 text-sky-100 border-sky-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
+            className={`absolute top-1 right-17 w-13 h-13 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
+              activeBtns.cyloop ? SKY_GLASS_ACTIVE : SKY_GLASS_REST
             }`}
           >
             <Disc className="w-4 h-4" />
-            <span className="text-[8px] font-bold tracking-wider mt-0.5">ЦИКЛОП</span>
+            <span className={`text-[9px] font-semibold mt-0.5 leading-none ${activeBtns.cyloop ? '' : LABEL_SHADOW}`}>
+              Циклоп
+            </span>
           </button>
 
           {/* Attack / Homing Strike (Middle-Left) */}
           <button
             type="button"
             {...bindActionTouch('attack')}
-            aria-label="Атака"
-            className={`absolute top-9 left-2 w-14 h-14 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
+            aria-label="Удар"
+            className={`absolute top-10 left-1 w-14 h-14 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
               hud.hasHomingTarget
-                ? 'bg-amber-200/90 text-slate-900 border-white shadow-[0_0_20px_rgba(253,230,138,0.65)] scale-105'
+                ? `${PEARL_GOLD_ACTIVE} scale-105`
                 : activeBtns.attack
-                ? 'bg-rose-200/85 text-slate-900 border-white scale-90'
-                : 'bg-slate-900/26 text-rose-100 border-rose-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
+                ? SKY_GLASS_ACTIVE
+                : SKY_GLASS_REST
             }`}
           >
             <Crosshair className="w-4 h-4" />
-            <span className="text-[8px] font-bold tracking-wider mt-0.5">УДАР</span>
+            <span
+              className={`text-[9px] font-semibold mt-0.5 leading-none ${
+                hud.hasHomingTarget || activeBtns.attack ? '' : LABEL_SHADOW
+              }`}
+            >
+              Удар
+            </span>
           </button>
 
-          {/* Unique Character Skill / Parry [Q] (Bottom-Left of cluster) */}
+          {/* Unique Ability [Q] with radial cooldown progress ring */}
           <button
             type="button"
             {...bindActionTouch('ability')}
             aria-label={hud.abilityLabel}
-            className={`absolute bottom-2 left-2 w-13 h-13 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-2 left-2 w-14 h-14 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
               hud.parryActive || hud.abilityActive
-                ? 'bg-rose-200/85 text-slate-900 border-white scale-95 shadow-[0_0_22px_rgba(254,205,211,0.7)]'
-                : hud.abilityCooldown > 0.05
-                ? 'bg-slate-900/20 text-white/55 border-white/18 opacity-80'
+                ? `${PEARL_GOLD_ACTIVE} scale-95`
+                : onCooldown
+                ? 'bg-gradient-to-br from-white/10 to-slate-900/24 border-white/22 text-white/70'
                 : activeBtns.ability
-                ? 'bg-amber-200/85 text-slate-900 border-white scale-90'
-                : 'bg-slate-900/26 text-amber-100 border-amber-100/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(8,22,44,0.28)]'
+                ? SKY_GLASS_ACTIVE
+                : SKY_GLASS_REST
             }`}
           >
-            <Shield className="w-4 h-4" />
-            <span className="text-[8px] font-bold tracking-wider mt-0.5">
-              {hud.abilityCooldown > 0.05 ? `${hud.abilityCooldown.toFixed(1)}с` : abilityMeta.shortLabel}
+            {onCooldown && (
+              <svg
+                viewBox="0 0 56 56"
+                className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="28"
+                  cy="28"
+                  r="24"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.16)"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="28"
+                  cy="28"
+                  r="24"
+                  fill="none"
+                  stroke="rgba(186,230,253,0.92)"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeDasharray={cdCircumference}
+                  strokeDashoffset={cdOffset}
+                />
+              </svg>
+            )}
+            <Shield className="w-4 h-4 relative z-10" />
+            <span
+              className={`text-[9px] font-semibold mt-0.5 leading-none relative z-10 tabular-nums ${
+                hud.parryActive || hud.abilityActive || activeBtns.ability ? '' : LABEL_SHADOW
+              }`}
+            >
+              {onCooldown ? `${hud.abilityCooldown.toFixed(1)}с` : abilityMeta.shortLabel}
             </span>
           </button>
 
-          {/* Stomp (shown in air) */}
-          {hud.movementState === 'air' || hud.movementState === 'air_boost' ? (
+          {/* Contextual Stomp button (airborne only) */}
+          {isAirborne && (
             <button
               type="button"
               {...bindActionTouch('stomp')}
               aria-label="Пике вниз"
-              className="absolute top-0 right-0 w-12 h-12 rounded-full backdrop-blur-md border bg-slate-900/26 text-white/90 border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_16px_rgba(8,22,44,0.28)] flex flex-col items-center justify-center active:scale-90 transition-transform"
+              className={`absolute top-1 right-0 w-12 h-12 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
+                activeBtns.stomp ? SKY_GLASS_ACTIVE : SKY_GLASS_REST
+              }`}
             >
               <ArrowDown className="w-4 h-4" />
-              <span className="text-[8px] font-bold tracking-wider">ПИКЕ</span>
+              <span className={`text-[9px] font-semibold leading-none ${activeBtns.stomp ? '' : LABEL_SHADOW}`}>
+                Пике
+              </span>
             </button>
-          ) : null}
+          )}
 
           {/* Boost / Air Boost (Bottom-Center) */}
           <button
             type="button"
             {...bindActionTouch('boost')}
             aria-label="Рывок"
-            className={`absolute bottom-1 right-18 w-15 h-15 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-1 right-19 w-15 h-15 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
               activeBtns.boost || hud.isBoosting
-                ? 'bg-sky-200/90 text-slate-900 border-white scale-90 shadow-[0_0_22px_rgba(186,230,253,0.75)]'
-                : 'bg-slate-900/26 text-sky-100 border-sky-100/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_20px_rgba(8,22,44,0.3)]'
+                ? SKY_GLASS_ACTIVE
+                : 'bg-gradient-to-br from-sky-100/28 via-sky-200/14 to-slate-900/18 border-sky-100/52 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.52),0_8px_22px_rgba(14,116,144,0.24)]'
             }`}
           >
             <Zap className="w-5 h-5" />
-            <span className="text-[9px] font-bold tracking-wider mt-0.5">РЫВОК</span>
+            <span
+              className={`text-[9px] font-semibold mt-0.5 leading-none ${
+                activeBtns.boost || hud.isBoosting ? '' : LABEL_SHADOW
+              }`}
+            >
+              Рывок
+            </span>
           </button>
 
-          {/* Jump (Primary Bottom-Right thumb rest) */}
+          {/* Primary Jump Medallion (Bottom-Right thumb rest) */}
           <button
             type="button"
             {...bindActionTouch('jump')}
             aria-label="Прыжок"
-            className={`absolute bottom-0 right-0 w-16 h-16 rounded-full backdrop-blur-md border flex flex-col items-center justify-center transition-all ${
+            className={`absolute bottom-0 right-0 w-17 h-17 rounded-full border flex flex-col items-center justify-center transition-all touch-none ${
               activeBtns.jump
-                ? 'bg-emerald-200/90 text-slate-900 border-white scale-90 shadow-[0_0_22px_rgba(167,243,208,0.75)]'
-                : 'bg-slate-900/26 text-emerald-100 border-emerald-100/42 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_22px_rgba(8,22,44,0.3)]'
+                ? SKY_GLASS_ACTIVE
+                : 'bg-gradient-to-br from-white/36 via-sky-100/18 to-slate-900/18 border-white/58 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.62),0_10px_24px_rgba(8,22,44,0.24)]'
             }`}
           >
             <ArrowUp className="w-5 h-5" />
-            <span className="text-[10px] font-bold tracking-wider mt-0.5">ПРЫЖОК</span>
+            <span className={`text-[10px] font-semibold mt-0.5 leading-none ${activeBtns.jump ? '' : LABEL_SHADOW}`}>
+              Прыжок
+            </span>
           </button>
         </div>
       </div>

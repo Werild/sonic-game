@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   ChevronUp,
   Pause,
@@ -27,9 +28,11 @@ import {
   Swords,
   Trophy,
   Users,
+  Video,
+  Square,
   X,
 } from 'lucide-react';
-import { DialogueEntry, GraphicsQuality, HudSnapshot, WeatherType } from '../game/types';
+import { AntiAliasingMode, DialogueEntry, GraphicsQuality, HudSnapshot, WeatherType } from '../game/types';
 import { getCharacterAbilityMeta, getCharacterPreset } from '../game/characters';
 import { CYBER_STAGES } from '../game/cyberspace';
 import { WORLD_ACTIVITY_DEFS } from '../game/worldActivities';
@@ -53,6 +56,8 @@ function formatShortClock(sec: number): string {
 interface GameHudProps {
   hud: HudSnapshot;
   quality: GraphicsQuality;
+  rtxEnabled: boolean;
+  aaMode: AntiAliasingMode;
   muted: boolean;
   touchMode: boolean;
   toast: string | null;
@@ -60,7 +65,13 @@ interface GameHudProps {
   dialogueIdx: number;
   onAdvanceDialogue: () => void;
   onPause: () => void;
+  onEnterPhotoMode?: () => void;
+  isRecording?: boolean;
+  recordingSeconds?: number;
+  onToggleRecording?: () => void;
   onChangeQuality: (q: GraphicsQuality) => void;
+  onToggleRtx: () => void;
+  onChangeAaMode: (mode: AntiAliasingMode) => void;
   onToggleMute: () => void;
   onToggleTouchMode: () => void;
   onCycleWeather: () => void;
@@ -125,6 +136,8 @@ const TX = '[text-shadow:0_1px_2px_rgba(0,0,0,0.45)]';
 export function GameHud({
   hud,
   quality,
+  rtxEnabled,
+  aaMode,
   muted,
   touchMode,
   toast,
@@ -132,7 +145,13 @@ export function GameHud({
   dialogueIdx,
   onAdvanceDialogue,
   onPause,
+  onEnterPhotoMode,
+  isRecording = false,
+  recordingSeconds = 0,
+  onToggleRecording,
   onChangeQuality,
+  onToggleRtx,
+  onChangeAaMode,
   onToggleMute,
   onToggleTouchMode,
   onCycleWeather,
@@ -1152,6 +1171,44 @@ export function GameHud({
               </div>
             </div>
 
+            {onToggleRecording && (
+              <button
+                type="button"
+                onClick={onToggleRecording}
+                title={isRecording ? 'Остановить запись Full HD [F9]' : 'Запись геймплея Full HD 1920×1080 [F9]'}
+                aria-label={isRecording ? 'Остановить запись' : 'Запись геймплея'}
+                className={`min-h-[40px] flex items-center justify-center gap-1.5 rounded-xl active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
+                  isRecording
+                    ? 'px-2.5 bg-rose-500/28 hover:bg-rose-500/40 border border-rose-300/60 text-rose-50'
+                    : `min-w-[40px] ${BTN_MIST}`
+                }`}
+              >
+                {isRecording ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" />
+                    <span className="text-[11px] font-semibold tabular-nums">
+                      {formatShortClock(recordingSeconds)}
+                    </span>
+                    <Square className="w-3 h-3 fill-current shrink-0" />
+                  </>
+                ) : (
+                  <Video className="w-4 h-4" />
+                )}
+              </button>
+            )}
+
+            {onEnterPhotoMode && (
+              <button
+                type="button"
+                onClick={onEnterPhotoMode}
+                title="Фоторежим 1920×1080 [P]"
+                aria-label="Фоторежим"
+                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition-all cursor-pointer ${BTN_MIST}`}
+              >
+                <Camera className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onPause}
@@ -1480,13 +1537,14 @@ export function GameHud({
 
               <div className="h-3.5 w-px bg-white/15 hidden sm:block" />
 
-              {/* Graphics Preset Switcher */}
+              {/* Graphics Preset, RTX & AA Switcher */}
               <div className="flex items-center gap-0.5 bg-white/6 p-0.5 rounded-xl border border-white/10">
                 {(
                   [
-                    { id: 'ultra4k', label: '4K RTX' },
+                    { id: 'extreme', label: 'Экстр.' },
                     { id: 'high', label: 'Выс.' },
-                    { id: 'performance', label: '60 FPS' },
+                    { id: 'medium', label: 'Сред.' },
+                    { id: 'low', label: 'Низ.' },
                   ] as const
                 ).map((q) => (
                   <button
@@ -1495,7 +1553,7 @@ export function GameHud({
                     onClick={() => onChangeQuality(q.id)}
                     className={`px-2 py-0.5 text-[10px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                       quality === q.id
-                        ? 'bg-sky-100/85 text-slate-900'
+                        ? 'bg-sky-100/88 text-slate-900'
                         : 'text-white/70 hover:text-white hover:bg-white/10'
                     }`}
                   >
@@ -1503,6 +1561,35 @@ export function GameHud({
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                onClick={onToggleRtx}
+                title="Переключить отражения и свет RTX"
+                className={`px-2 py-0.5 text-[10px] font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                  rtxEnabled
+                    ? 'bg-sky-100/88 text-slate-900 border-white/80'
+                    : 'bg-white/6 text-white/70 border-white/12 hover:bg-white/14 hover:text-white'
+                }`}
+              >
+                RTX
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next: AntiAliasingMode = aaMode === 'off' ? 'fxaa' : aaMode === 'fxaa' ? 'smaa' : 'off';
+                  onChangeAaMode(next);
+                }}
+                title="Переключить сглаживание (Выкл / FXAA / SMAA)"
+                className={`px-2 py-0.5 text-[10px] font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                  aaMode === 'off'
+                    ? 'bg-white/6 text-white/65 border-white/12 hover:bg-white/14 hover:text-white'
+                    : 'bg-sky-200/22 text-sky-100 border-sky-100/35 hover:bg-sky-200/32'
+                }`}
+              >
+                {aaMode === 'off' ? 'Без АА' : aaMode.toUpperCase()}
+              </button>
 
               {hud.canTransformSuper && (
                 <button

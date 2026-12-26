@@ -1060,7 +1060,7 @@ export function createProceduralTextures(
   asphaltNormal.repeat.set(1, 6);
   asphaltNormal.anisotropy = maxAnisotropy;
 
-  return {
+  const texturesOut: ProceduralTextures = {
     stoneAlbedo,
     stoneNormal,
     cyberWallAlbedo,
@@ -1086,6 +1086,19 @@ export function createProceduralTextures(
     asphaltAlbedo,
     asphaltNormal,
   };
+
+  // Explicit trilinear mipmap filtering + max anisotropy eliminates texture shimmering & jagged seams
+  const clampedAniso = Math.max(1, maxAnisotropy);
+  for (const key of Object.keys(texturesOut) as Array<keyof ProceduralTextures>) {
+    const tex = texturesOut[key];
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = clampedAniso;
+    tex.needsUpdate = true;
+  }
+
+  return texturesOut;
 }
 
 export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.ShaderMaterial {
@@ -1099,6 +1112,7 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
       uNight: { value: 0 },
       uLightning: { value: 0 },
       uCityMode: { value: 0 },
+      uRtxRays: { value: 0 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -1115,6 +1129,7 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
       uniform float uNight;
       uniform float uLightning;
       uniform float uCityMode;
+      uniform float uRtxRays;
       varying vec3 vWorldPos;
 
       float hash(vec2 p) {
@@ -1184,10 +1199,27 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
         col = mix(col, zenith, smoothstep(0.20, 0.85, h));
 
         float sunVisibility = (1.0 - uOvercast * 0.86) * (1.0 - uNight * 0.85) * (1.0 - uCityMode * 0.35);
-        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        vec3 sunGlowTint = mix(vec3(0.75, 0.38, 0.16), vec3(0.82, 0.18, 0.50), uCityMode);
-        col += sunGlowTint * pow(sunDot, 14.0) * 0.22 * sunVisibility;
-        col += vec3(0.92, 0.70, 0.45) * smoothstep(0.9972, 0.9995, sunDot) * 0.46 * sunVisibility;
+        vec3 sDir = normalize(uSunDir);
+        float sunDot = max(dot(dir, sDir), 0.0);
+        vec3 sunGlowTint = mix(vec3(0.75, 0.40, 0.18), vec3(0.72, 0.22, 0.48), uCityMode);
+        col += sunGlowTint * pow(sunDot, 16.0) * 0.14 * sunVisibility;
+        col += vec3(0.95, 0.74, 0.50) * smoothstep(0.9978, 0.9996, sunDot) * 0.28 * sunVisibility;
+
+        // Subtle volumetric RTX crepuscular light shafts radiating gently from the sun
+        if (uRtxRays > 0.01 && sunVisibility > 0.05 && sunDot > 0.32) {
+          vec3 rightAxis = normalize(cross(vec3(0.0, 1.0, 0.0), sDir));
+          vec3 upAxis = cross(sDir, rightAxis);
+          float px = dot(dir - sDir * sunDot, rightAxis);
+          float py = dot(dir - sDir * sunDot, upAxis);
+          float ang = atan(py, px);
+          float shafts = 0.0;
+          shafts += pow(0.5 + 0.5 * sin(ang * 7.0 + uTime * 0.11), 3.0) * 0.55;
+          shafts += pow(0.5 + 0.5 * sin(ang * 13.0 - uTime * 0.08 + 1.4), 4.0) * 0.45;
+          float radial = pow(sunDot, 4.2) * (1.0 - smoothstep(0.985, 0.999, sunDot) * 0.45);
+          float horizonFade = smoothstep(-0.04, 0.12, dir.y);
+          vec3 rayTint = mix(vec3(0.98, 0.74, 0.42), vec3(0.84, 0.42, 0.72), uCityMode * 0.65);
+          col += rayTint * shafts * radial * horizonFade * sunVisibility * uRtxRays * 0.26;
+        }
 
         // Starlight field during Starfall night OR faint cyber twilight stars
         float starPresence = max(uNight, uCityMode * 0.52);
@@ -1296,51 +1328,53 @@ export function createRtxOceanMaterial(sunDirection: THREE.Vector3): THREE.Shade
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
-        // Controlled Schlick-Fresnel reflection (gentle and non-blinding at grazing angles)
+        // Controlled Schlick-Fresnel reflection (sharper sky/horizon sheen with RTX ON)
         float ndotv = max(dot(N, V), 0.0);
-        float fresnel = clamp(0.02 + 0.34 * pow(1.0 - ndotv, 4.2), 0.02, 0.36);
+        float rtxFactor = clamp(uRtxQuality, 0.0, 1.35);
+        float fresnel = clamp(0.02 + (0.28 + rtxFactor * 0.16) * pow(1.0 - ndotv, mix(4.6, 3.4, clamp(rtxFactor, 0.0, 1.0))), 0.02, 0.50);
 
         vec3 R = reflect(-V, N);
         float skyGrad = clamp(R.y, 0.0, 1.0);
-        vec3 skyClear = mix(vec3(0.11, 0.12, 0.16), vec3(0.022, 0.055, 0.13), pow(skyGrad, 0.62));
+        vec3 skyClear = mix(vec3(0.14, 0.16, 0.22), vec3(0.025, 0.068, 0.165), pow(skyGrad, 0.58));
         vec3 skyStorm = mix(vec3(0.06, 0.08, 0.11), vec3(0.02, 0.035, 0.06), pow(skyGrad, 0.6));
-        vec3 skyNight = mix(vec3(0.024, 0.045, 0.095), vec3(0.008, 0.018, 0.05), pow(skyGrad, 0.6));
+        vec3 skyNight = mix(vec3(0.026, 0.052, 0.115), vec3(0.008, 0.020, 0.058), pow(skyGrad, 0.6));
         vec3 skyRefl = mix(skyClear, skyStorm, uOvercast);
         skyRefl = mix(skyRefl, skyNight, uNight);
 
-        // Pinpoint high-exponent sun sparkle ONLY — no broad sheet glare in RTX
+        // Pinpoint high-exponent sun sparkle + secondary warm sunset shimmer ribbon when RTX ON
         vec3 H = normalize(L + V);
         float sunVis = (1.0 - uOvercast * 0.85) * (1.0 - uNight * 0.78);
-        float sparkleFade = clamp(1.0 / (1.0 + camDist * 0.0035), 0.15, 1.0);
-        float specTight = pow(max(dot(N, H), 0.0), 340.0) * (0.12 + uRtxQuality * 0.10) * sparkleFade * sunVis;
+        float sparkleFade = clamp(1.0 / (1.0 + camDist * 0.0032), 0.16, 1.0);
+        float specTight = pow(max(dot(N, H), 0.0), 310.0) * (0.12 + rtxFactor * 0.18) * sparkleFade * sunVis;
+        float specRibbon = pow(max(dot(R, L), 0.0), 28.0) * 0.09 * rtxFactor * sparkleFade * sunVis;
 
         // Deep sapphire ocean + translucent coastal turquoise shelf + subsurface wave scattering
-        vec3 deepWater = mix(vec3(0.005, 0.024, 0.058), vec3(0.004, 0.015, 0.035), max(uOvercast, uNight));
-        vec3 shallowTeal = mix(vec3(0.012, 0.105, 0.145), vec3(0.008, 0.055, 0.085), max(uOvercast, uNight * 0.6));
+        vec3 deepWater = mix(vec3(0.005, 0.026, 0.064), vec3(0.004, 0.015, 0.035), max(uOvercast, uNight));
+        vec3 shallowTeal = mix(vec3(0.014, 0.118, 0.162), vec3(0.008, 0.055, 0.085), max(uOvercast, uNight * 0.6));
         float distFromCenter = length(vWorldPos.xz);
         float shoreBlend = 1.0 - smoothstep(720.0, 1265.0, distFromCenter);
-        vec3 waterBase = mix(deepWater, shallowTeal, shoreBlend * 0.75);
+        vec3 waterBase = mix(deepWater, shallowTeal, shoreBlend * 0.78);
 
         // Sunlit subsurface aqua glow inside tall wave crests
-        float sss = pow(max(dot(V, -L), 0.0), 3.0) * smoothstep(0.12, 0.58, vWaveH) * sunVis;
-        waterBase += vec3(0.008, 0.095, 0.115) * sss * (0.65 + uRtxQuality * 0.35);
+        float sss = pow(max(dot(V, -L), 0.0), 2.8) * smoothstep(0.10, 0.56, vWaveH) * sunVis;
+        waterBase += vec3(0.010, 0.115, 0.135) * sss * (0.55 + rtxFactor * 0.55);
 
-        // Gentle underwater caustics in coastal shallows
-        float caustic = pow(max(0.0, sin(p.x * 0.45 + uTime * 0.95) * cos(p.y * 0.45 - uTime * 1.15)), 4.0) * 0.055;
-        waterBase += vec3(0.0, 0.24, 0.34) * caustic * shoreBlend * (1.0 - uOvercast * 0.5);
+        // Dual-layer underwater caustics in coastal shallows (sharper when RTX ON)
+        float caustic = pow(max(0.0, sin(p.x * 0.45 + uTime * 0.95) * cos(p.y * 0.45 - uTime * 1.15)), 4.0) * (0.045 + rtxFactor * 0.045);
+        waterBase += vec3(0.02, 0.28, 0.38) * caustic * shoreBlend * (1.0 - uOvercast * 0.5);
 
         // Multi-ring coastal surf & wave crest whitecaps
         float surfBand = smoothstep(980.0, 1130.0, distFromCenter) * (1.0 - smoothstep(1185.0, 1300.0, distFromCenter));
         float surfWave = 0.5 + 0.5 * sin(distFromCenter * 0.24 - uTime * 2.5 + sin(p.x * 0.07) * 2.4);
         float crest = smoothstep(0.32, 0.64, vWaveH) * (0.28 + uStormChop * 0.72);
 
-        vec3 col = mix(waterBase, skyRefl, fresnel * 0.52);
-        col += vec3(0.72, 0.62, 0.46) * specTight;
-        col = mix(col, vec3(0.26, 0.34, 0.38), surfBand * surfWave * 0.32);
-        col = mix(col, vec3(0.30, 0.37, 0.42), crest * 0.38);
+        vec3 col = mix(waterBase, skyRefl, fresnel * (0.48 + rtxFactor * 0.18));
+        col += vec3(0.84, 0.66, 0.44) * (specTight + specRibbon);
+        col = mix(col, vec3(0.28, 0.36, 0.41), surfBand * surfWave * 0.32);
+        col = mix(col, vec3(0.32, 0.40, 0.46), crest * 0.38);
 
-        // Strict linear luminance cap: keeps ocean rich and cinematic without ever blowing out
-        col = min(col, vec3(0.42));
+        // Balanced linear luminance cap: rich luminous highlights without blinding glare
+        col = min(col, vec3(0.42 + rtxFactor * 0.12));
 
         float fogFactor = smoothstep(780.0, 2450.0, camDist);
         col = mix(col, uFogColor, fogFactor);
