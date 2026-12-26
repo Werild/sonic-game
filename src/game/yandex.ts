@@ -59,6 +59,8 @@ interface YandexPlayer {
   getUniqueID?: () => string;
   getData: (keys?: string[]) => Promise<Record<string, unknown>>;
   setData: (data: Record<string, unknown>, flush?: boolean) => Promise<void>;
+  getStats?: (keys?: string[]) => Promise<Record<string, number>>;
+  setStats?: (stats: Record<string, number>) => Promise<void>;
 }
 
 interface YandexSDK {
@@ -185,6 +187,7 @@ class YandexGamesService {
   private bannerShowing = false;
   private lastScoreSentAt = 0;
   private lastSubmittedScore = 0;
+  private lastStatsSerialized = '';
   private lastFullscreenAdAt = 0;
   private cachedGhostsByStage = new Map<number, GhostSessionEntry[]>();
   private activeGhostStage = -1;
@@ -444,6 +447,45 @@ class YandexGamesService {
     if (!this.player) return false;
     try {
       await this.player.setData(data, flush);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadStats(keys?: string[]): Promise<Record<string, number> | null> {
+    if (!this.player || typeof this.player.getStats !== 'function') return null;
+    try {
+      const raw = await this.player.getStats(keys);
+      if (raw && typeof raw === 'object') {
+        const clean: Record<string, number> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            clean[k] = v;
+          }
+        }
+        return clean;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveStats(stats: Record<string, number>, force = false): Promise<boolean> {
+    if (!this.player || typeof this.player.setStats !== 'function') return false;
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(stats)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        clean[k] = Math.max(0, Math.floor(v));
+      }
+    }
+    if (Object.keys(clean).length === 0) return false;
+    const serialized = JSON.stringify(clean);
+    if (!force && serialized === this.lastStatsSerialized) return false;
+    try {
+      await this.player.setStats(clean);
+      this.lastStatsSerialized = serialized;
       return true;
     } catch {
       return false;

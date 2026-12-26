@@ -5517,7 +5517,8 @@ export class StarfallGameEngine {
     }
   }
 
-  public enterCyberStage(stageId: string): void {
+  public enterCyberStage(rawStageId: string): void {
+    const stageId = rawStageId.replace(/^ares_/, '');
     if (!this.activeCyberStage) {
       this.returnKronosPos.copy(this.physics.position);
       this.returnKronosYaw = this.physics.facingYaw;
@@ -5995,7 +5996,9 @@ export class StarfallGameEngine {
         this.score += scoreEarned;
         this.physics.boostEnergy = 100;
 
-        const portalEntry = this.world.portals.find((pt) => pt.id === cyber.meta.id);
+        const portalEntry = this.world.portals.find(
+          (pt) => pt.id === cyber.meta.id || pt.id === `ares_${cyber.meta.id}`
+        );
         if (portalEntry) portalEntry.cleared = true;
 
         soundEngine.playStageClear();

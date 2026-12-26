@@ -564,10 +564,11 @@ function createHyperCitadelTexture(size = 1024): THREE.CanvasTexture {
 
 export function buildCyberStage(
   scene: THREE.Scene,
-  stageId: string,
+  rawStageId: string,
   textures: ProceduralTextures,
   compactMode = false
 ): CyberStageInstance {
+  const stageId = rawStageId.replace(/^ares_/, '');
   const meta =
     stageId === RESCUE_STAGE_META.id
       ? RESCUE_STAGE_META

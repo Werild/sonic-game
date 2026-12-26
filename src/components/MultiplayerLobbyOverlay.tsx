@@ -20,7 +20,7 @@ import {
   getCharacterPreset,
   PLAYABLE_CHARACTER_PRESETS,
 } from '../game/characters';
-import { DEFAULT_GAMEPUSH_ROOMS, fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
+import { fetchGamePushRooms, isGamePushConfigured } from '../game/gamepush';
 import { shouldUseGamePushTransport } from '../game/multiplayer';
 import {
   getShoeOptionsForCharacter,
@@ -65,8 +65,6 @@ const COLOR_SWATCHES = [
   '#f8fafc',
 ];
 
-const SUGGESTED_ROOMS = DEFAULT_GAMEPUSH_ROOMS.map((r) => r.id);
-
 export function MultiplayerLobbyOverlay({
   characterId,
   custom,
@@ -92,6 +90,11 @@ export function MultiplayerLobbyOverlay({
   const abilityMeta = getCharacterAbilityMeta(characterId);
 
   const gpConfigured = isGamePushConfigured();
+  const roomIdRef = useRef(roomId);
+  roomIdRef.current = roomId;
+  const onChangeRoomIdRef = useRef(onChangeRoomId);
+  onChangeRoomIdRef.current = onChangeRoomId;
+  const autoSelectedRef = useRef(false);
 
   const fetchRooms = useCallback(async () => {
     setLoadingRooms(true);
@@ -99,6 +102,14 @@ export function MultiplayerLobbyOverlay({
       if (shouldUseGamePushTransport()) {
         const gpRooms = await fetchGamePushRooms();
         setRooms(gpRooms);
+        if (
+          !autoSelectedRef.current &&
+          gpRooms.length > 0 &&
+          !gpRooms.some((rm) => rm.id === roomIdRef.current)
+        ) {
+          autoSelectedRef.current = true;
+          onChangeRoomIdRef.current(gpRooms[0].id);
+        }
       } else if (!isYandexGames) {
         const res = await fetch('/api/multiplayer/rooms');
         if (res.ok) {
@@ -526,33 +537,35 @@ export function MultiplayerLobbyOverlay({
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-300" htmlFor="mp-room-id">
-                  Код комнаты / сервера
+                  Выбранный канал / сервер
                 </label>
                 <input
                   id="mp-room-id"
                   type="text"
-                  maxLength={20}
+                  maxLength={40}
                   value={roomId}
-                  onChange={(e) => onChangeRoomId(e.target.value.toUpperCase())}
-                  placeholder="OPEN-WORLD-1"
+                  onChange={(e) => onChangeRoomId(e.target.value)}
+                  placeholder="Выберите канал из списка ниже"
                   className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 border border-white/18 focus:border-sky-200 focus:outline-none text-sm font-mono text-white placeholder:text-white/45"
                 />
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {SUGGESTED_ROOMS.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => onChangeRoomId(r)}
-                      className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg border transition-colors cursor-pointer ${
-                        roomId === r
-                          ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
-                          : 'bg-white/8 border-white/14 text-white/85 hover:border-white/30'
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
+                {rooms.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {rooms.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => onChangeRoomId(r.id)}
+                        className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg border transition-colors cursor-pointer ${
+                          roomId === r.id
+                            ? 'bg-sky-200/24 border-sky-100/50 text-sky-50'
+                            : 'bg-white/8 border-white/14 text-white/85 hover:border-white/30'
+                        }`}
+                      >
+                        {r.id}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {isYandexGames ? (
@@ -620,7 +633,11 @@ export function MultiplayerLobbyOverlay({
 
                 {rooms.length === 0 ? (
                   <div className="p-3 rounded-2xl bg-white/8 border border-white/14 text-xs text-white/75">
-                    Сейчас нет активных комнат — создайте комнату, войдя в «{roomId || 'OPEN-WORLD-1'}»!
+                    {loadingRooms
+                      ? 'Загружаем список каналов из GamePush…'
+                      : shouldUseGamePushTransport()
+                        ? 'В GamePush пока не найдены доступные каналы. Проверьте раздел «Каналы» в панели GamePush или нажмите «Обновить».'
+                        : 'Сейчас нет активных комнат — создайте комнату, войдя в выбранный канал!'}
                   </div>
                 ) : (
                   <div className="space-y-1.5">

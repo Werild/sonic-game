@@ -419,63 +419,96 @@ export default function App() {
         lastCloudSaveAtRef.current = now;
         lastCloudPayloadRef.current = serialized;
         void yandexGames.saveData(payload, flush);
+        void yandexGames.saveStats(
+          {
+            rings: data.rings,
+            emeralds: data.emeralds,
+            memoryTokens: data.memoryTokens,
+            chapterIndex: data.chapterIndex,
+            score: data.score,
+            cyberCleared: Object.keys(data.cyberRecords || {}).length,
+          },
+          flush
+        );
       }
       void yandexGames.submitScore(eng.score, 'score', flush);
     }
   }, []);
 
-  const applyCloudBundle = useCallback((cloud: Partial<CloudSaveBundle> | null, profile?: YandexProfile) => {
-    if (cloud?.progress) {
-      const cloudSave = cloud.progress;
-      const localSave = latestSaveRef.current ?? loadSave();
-      const mergedRecs = mergeCyberRecords(localSave?.cyberRecords, cloudSave.cyberRecords);
-      cyberRecordsRef.current = mergedRecs;
-      setCyberRecords(mergedRecs);
+  const applyCloudBundle = useCallback(
+    (cloud: Partial<CloudSaveBundle> | null, profile?: YandexProfile, cloudStats?: Record<string, number> | null) => {
+      if (cloud?.progress || cloudStats) {
+        const localSave = latestSaveRef.current ?? loadSave();
+        const cloudSave: SavedProgress = cloud?.progress
+          ? { ...cloud.progress }
+          : {
+              rings: localSave?.rings ?? 0,
+              emeralds: localSave?.emeralds ?? 0,
+              memoryTokens: localSave?.memoryTokens ?? 0,
+              chapterIndex: localSave?.chapterIndex ?? 0,
+              score: localSave?.score ?? 0,
+              quality: localSave?.quality ?? qualityRef.current,
+              muted: localSave?.muted ?? mutedRef.current,
+              cyberRecords: localSave?.cyberRecords ?? {},
+              upgrades: localSave?.upgrades ?? DEFAULT_RING_UPGRADES,
+            };
 
-      const localUp = localSave?.upgrades ?? DEFAULT_RING_UPGRADES;
-      const cloudUp = cloudSave.upgrades ?? DEFAULT_RING_UPGRADES;
-      const mergedUpgrades: RingShopUpgrades = {
-        boostCapLevel: Math.max(localUp.boostCapLevel || 0, cloudUp.boostCapLevel || 0),
-        magnetLevel: Math.max(localUp.magnetLevel || 0, cloudUp.magnetLevel || 0),
-        speedLevel: Math.max(localUp.speedLevel || 0, cloudUp.speedLevel || 0),
-        damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
-        unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
-        activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
-        unlockedHats: Array.from(new Set([...(localUp.unlockedHats || []), ...(cloudUp.unlockedHats || [])])),
-        unlockedGear: Array.from(new Set([...(localUp.unlockedGear || []), ...(cloudUp.unlockedGear || [])])),
-        completedActivities: Array.from(
-          new Set([...(localUp.completedActivities || []), ...(cloudUp.completedActivities || [])])
-        ),
-        badges: Array.from(new Set([...(localUp.badges || []), ...(cloudUp.badges || [])])),
-      };
-      upgradesRef.current = mergedUpgrades;
-      setUpgrades(mergedUpgrades);
-      engineRef.current?.applyShopUpgrades(mergedUpgrades);
+        if (cloudStats) {
+          cloudSave.rings = Math.max(cloudSave.rings || 0, Math.floor(cloudStats.rings || 0));
+          cloudSave.emeralds = Math.max(cloudSave.emeralds || 0, Math.floor(cloudStats.emeralds || 0));
+          cloudSave.memoryTokens = Math.max(cloudSave.memoryTokens || 0, Math.floor(cloudStats.memoryTokens || 0));
+          cloudSave.chapterIndex = Math.max(cloudSave.chapterIndex || 0, Math.floor(cloudStats.chapterIndex || 0));
+          cloudSave.score = Math.max(cloudSave.score || 0, Math.floor(cloudStats.score || 0));
+        }
 
-      if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
-        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
-        latestSaveRef.current = mergedSave;
-        setHasSave(true);
-        try {
-          localStorage.setItem(SAVE_KEY, JSON.stringify(mergedSave));
-        } catch {
-          // ignore storage quota errors
-        }
-        if (cloudSave.quality || typeof cloudSave.rtxEnabled === 'boolean' || cloudSave.aaMode) {
-          const nextQ = cloudSave.quality ? normalizeGraphicsQuality(cloudSave.quality) : qualityRef.current;
-          const nextRtx = typeof cloudSave.rtxEnabled === 'boolean' ? cloudSave.rtxEnabled : rtxEnabledRef.current;
-          const nextAa: AntiAliasingMode = cloudSave.aaMode ?? aaModeRef.current;
-          setQuality(nextQ);
-          setRtxEnabled(nextRtx);
-          setAaMode(nextAa);
-          engineRef.current?.applyGraphicsSettings({ quality: nextQ, rtxEnabled: nextRtx, aaMode: nextAa });
-        }
-        if (typeof cloudSave.muted === 'boolean') {
-          setMuted(cloudSave.muted);
-          if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
+        const mergedRecs = mergeCyberRecords(localSave?.cyberRecords, cloudSave.cyberRecords);
+        cyberRecordsRef.current = mergedRecs;
+        setCyberRecords(mergedRecs);
+
+        const localUp = localSave?.upgrades ?? DEFAULT_RING_UPGRADES;
+        const cloudUp = cloudSave.upgrades ?? DEFAULT_RING_UPGRADES;
+        const mergedUpgrades: RingShopUpgrades = {
+          boostCapLevel: Math.max(localUp.boostCapLevel || 0, cloudUp.boostCapLevel || 0),
+          magnetLevel: Math.max(localUp.magnetLevel || 0, cloudUp.magnetLevel || 0),
+          speedLevel: Math.max(localUp.speedLevel || 0, cloudUp.speedLevel || 0),
+          damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
+          unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
+          activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
+          unlockedHats: Array.from(new Set([...(localUp.unlockedHats || []), ...(cloudUp.unlockedHats || [])])),
+          unlockedGear: Array.from(new Set([...(localUp.unlockedGear || []), ...(cloudUp.unlockedGear || [])])),
+          completedActivities: Array.from(
+            new Set([...(localUp.completedActivities || []), ...(cloudUp.completedActivities || [])])
+          ),
+          badges: Array.from(new Set([...(localUp.badges || []), ...(cloudUp.badges || [])])),
+        };
+        upgradesRef.current = mergedUpgrades;
+        setUpgrades(mergedUpgrades);
+        engineRef.current?.applyShopUpgrades(mergedUpgrades);
+
+        if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
+          const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
+          latestSaveRef.current = mergedSave;
+          setHasSave(true);
+          try {
+            localStorage.setItem(SAVE_KEY, JSON.stringify(mergedSave));
+          } catch {
+            // ignore storage quota errors
+          }
+          if (cloudSave.quality || typeof cloudSave.rtxEnabled === 'boolean' || cloudSave.aaMode) {
+            const nextQ = cloudSave.quality ? normalizeGraphicsQuality(cloudSave.quality) : qualityRef.current;
+            const nextRtx = typeof cloudSave.rtxEnabled === 'boolean' ? cloudSave.rtxEnabled : rtxEnabledRef.current;
+            const nextAa: AntiAliasingMode = cloudSave.aaMode ?? aaModeRef.current;
+            setQuality(nextQ);
+            setRtxEnabled(nextRtx);
+            setAaMode(nextAa);
+            engineRef.current?.applyGraphicsSettings({ quality: nextQ, rtxEnabled: nextRtx, aaMode: nextAa });
+          }
+          if (typeof cloudSave.muted === 'boolean') {
+            setMuted(cloudSave.muted);
+            if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
+          }
         }
       }
-    }
 
     if (cloud?.mpProfile) {
       const charId = cloud.mpProfile.characterId || mpProfileRef.current.characterId;
@@ -685,13 +718,14 @@ export default function App() {
         unsubSdkPause = yandexGames.subscribePauseResume(pauseForPlatform, resumeFromPlatform);
         // Signal Game Ready immediately after SDK init so the menu/game never hangs waiting on network saves.
         yandexGames.ready();
-        const [cloud, reviewOk, shortcutOk] = await Promise.all([
+        const [cloud, cloudStats, reviewOk, shortcutOk] = await Promise.all([
           yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']),
+          yandexGames.loadStats(['rings', 'emeralds', 'memoryTokens', 'chapterIndex', 'score', 'cyberCleared']),
           yandexGames.checkCanReview(),
           yandexGames.checkCanShortcut(),
         ]);
         if (!active) return;
-        applyCloudBundle(cloud, profile);
+        applyCloudBundle(cloud, profile, cloudStats);
         setCanReview(reviewOk);
         setCanShortcut(shortcutOk);
       }
@@ -987,8 +1021,11 @@ export default function App() {
     const profile = await yandexGames.requestAuth();
     setYandexProfile(profile);
     if (profile.authorized) {
-      const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
-      applyCloudBundle(cloud, profile);
+      const [cloud, cloudStats] = await Promise.all([
+        yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']),
+        yandexGames.loadStats(['rings', 'emeralds', 'memoryTokens', 'chapterIndex', 'score', 'cyberCleared']),
+      ]);
+      applyCloudBundle(cloud, profile, cloudStats);
       const reviewOk = await yandexGames.checkCanReview();
       setCanReview(reviewOk);
       showToast(

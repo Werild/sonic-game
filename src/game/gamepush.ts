@@ -220,35 +220,19 @@ function normalizeRoomCode(roomId: string): string {
   return cleaned || 'OPEN-WORLD-1';
 }
 
-function isStarfallChannel(ch: GamePushChannel): boolean {
-  const code = normalizeRoomCode(ch.name || '');
-  const isDefault = DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code);
-  return (
-    isDefault ||
-    (Array.isArray(ch.tags) && ch.tags.includes(GAMEPUSH_ROOM_TAG)) ||
-    Boolean(ch.description && ch.description.includes('Starfall Frontiers'))
-  );
+function channelToRoomId(ch: GamePushChannel): string {
+  const trimmed = (ch.name || '').trim();
+  if (trimmed) return trimmed;
+  return `CH-${ch.id}`;
 }
 
-function extractRoomCode(ch: GamePushChannel): string {
-  const fromName = ch.name ? normalizeRoomCode(ch.name) : '';
-  if (fromName && DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === fromName)) {
-    return fromName;
-  }
-  if (Array.isArray(ch.tags)) {
-    for (const tag of ch.tags) {
-      if (tag !== GAMEPUSH_ROOM_TAG) {
-        const norm = normalizeRoomCode(tag);
-        if (norm) return norm;
-      }
-    }
-  }
-  return fromName || 'OPEN-WORLD-1';
-}
-
-function matchesRoomCode(ch: GamePushChannel, roomCode: string): boolean {
+function matchesRoomCode(ch: GamePushChannel, roomCode: string, rawRoomId: string): boolean {
+  const rawTrimmed = rawRoomId.trim();
+  const rawLower = rawTrimmed.toLowerCase();
+  if (rawTrimmed === `CH-${ch.id}` || rawTrimmed === String(ch.id)) return true;
+  if (ch.name && ch.name.trim().toLowerCase() === rawLower) return true;
   if (ch.name && normalizeRoomCode(ch.name) === roomCode) return true;
-  if (Array.isArray(ch.tags) && ch.tags.some((t) => normalizeRoomCode(t) === roomCode)) {
+  if (Array.isArray(ch.tags) && ch.tags.some((t) => t.trim().toLowerCase() === rawLower || normalizeRoomCode(t) === roomCode)) {
     return true;
   }
   return false;
@@ -263,58 +247,67 @@ function pickCanonicalChannel(matches: GamePushChannel[]): GamePushChannel {
   })[0];
 }
 
+async function fetchAllGamePushChannels(gp: GamePushInstance): Promise<GamePushChannel[]> {
+  const location = gp.player.location || 'AUTO';
+  const byId = new Map<number, GamePushChannel>();
+
+  const queries = await Promise.allSettled([
+    gp.channels.fetchChannels({
+      limit: 100,
+      offset: 0,
+    }),
+    gp.channels.fetchChannels({
+      location,
+      limit: 100,
+      offset: 0,
+    }),
+    gp.channels.fetchChannels({
+      onlyJoined: true,
+      limit: 100,
+      offset: 0,
+    }),
+    gp.channels.fetchChannels({
+      tags: [GAMEPUSH_ROOM_TAG],
+      limit: 100,
+      offset: 0,
+    }),
+  ]);
+
+  for (const res of queries) {
+    if (res.status === 'fulfilled') {
+      for (const ch of res.value.items || []) {
+        if (ch && typeof ch.id === 'number' && !byId.has(ch.id)) {
+          byId.set(ch.id, ch);
+        }
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+}
+
 export async function fetchGamePushRooms(): Promise<
-  Array<{ id: string; title?: string; players: number }>
+  Array<{ id: string; channelId?: number; title?: string; players: number }>
 > {
   const gp = await loadGamePushSdk();
   if (!gp) return [];
 
-  const counts = new Map<string, number>();
-  const customTitles = new Map<string, string>();
-  // Keep the room directory in the same region the SDK recommends for this player.
-  const location = gp.player.location || 'AUTO';
-
   try {
-    const byId = new Map<number, GamePushChannel>();
-    const [taggedRes, joinedRes, allRes] = await Promise.allSettled([
-      gp.channels.fetchChannels({
-        tags: [GAMEPUSH_ROOM_TAG],
-        location,
-        limit: 50,
-        offset: 0,
-      }),
-      gp.channels.fetchChannels({
-        onlyJoined: true,
-        location,
-        limit: 50,
-        offset: 0,
-      }),
-      gp.channels.fetchChannels({
-        location,
-        limit: 50,
-        offset: 0,
-      }),
-    ]);
+    const candidates = (await fetchAllGamePushChannels(gp)).slice(0, 50);
+    if (candidates.length === 0) return [];
 
-    for (const res of [taggedRes, joinedRes, allRes]) {
-      if (res.status === 'fulfilled') {
-        for (const ch of res.value.items || []) {
-          if (!byId.has(ch.id)) {
-            byId.set(ch.id, ch);
-          }
-        }
-      }
-    }
-
-    const starfallCandidates = Array.from(byId.values()).filter(isStarfallChannel).slice(0, 25);
     const detailed = await Promise.allSettled(
-      starfallCandidates.map((ch) => gp.channels.fetchChannel({ channelId: ch.id }))
+      candidates.map((ch) => gp.channels.fetchChannel({ channelId: ch.id }))
     );
 
+    const list: Array<{ id: string; channelId?: number; title?: string; players: number }> = [];
+    const seenIds = new Set<string>();
+
     detailed.forEach((result, idx) => {
-      const ch = result.status === 'fulfilled' && result.value ? result.value : starfallCandidates[idx];
-      const code = extractRoomCode(ch);
-      const isDefault = DEFAULT_GAMEPUSH_ROOMS.some((d) => d.id === code);
+      const ch = result.status === 'fulfilled' && result.value ? result.value : candidates[idx];
+      const roomId = channelToRoomId(ch);
+      if (seenIds.has(roomId)) return;
+      seenIds.add(roomId);
 
       const online =
         typeof ch.membersOnlineCount === 'number' && ch.membersOnlineCount > 0
@@ -322,30 +315,20 @@ export async function fetchGamePushRooms(): Promise<
           : ch.isJoined
             ? 1
             : 0;
-      counts.set(code, Math.max(counts.get(code) ?? 0, online));
-      if (!isDefault) {
-        customTitles.set(code, `Комната ${code}`);
-      }
+      const desc = (ch.description || '').trim();
+      list.push({
+        id: roomId,
+        channelId: ch.id,
+        title: desc || `Канал GamePush #${ch.id}`,
+        players: online,
+      });
     });
+
+    return list;
   } catch (err) {
     console.warn('[GamePush] fetchChannels failed:', err);
+    return [];
   }
-
-  const list = DEFAULT_GAMEPUSH_ROOMS.map((d) => ({
-    id: d.id,
-    title: d.title,
-    players: counts.get(d.id) ?? 0,
-  }));
-
-  for (const [code, title] of customTitles.entries()) {
-    list.push({
-      id: code,
-      title,
-      players: counts.get(code) ?? 0,
-    });
-  }
-
-  return list;
 }
 
 export async function resolveOrCreateGamePushChannel(
@@ -355,42 +338,8 @@ export async function resolveOrCreateGamePushChannel(
   const roomCode = normalizeRoomCode(rawRoomId);
   const template = readEnv('VITE_GAMEPUSH_CHANNEL_TEMPLATE') || GAMEPUSH_ROOM_TAG;
 
-  const byId = new Map<number, GamePushChannel>();
-  // Avoid selecting a same-named room from a distant regional hub.
-  const location = gp.player.location || 'AUTO';
-  const [taggedRes, joinedRes] = await Promise.allSettled([
-    gp.channels.fetchChannels({
-      tags: [GAMEPUSH_ROOM_TAG],
-      location,
-      limit: 50,
-      offset: 0,
-    }),
-    gp.channels.fetchChannels({
-      onlyJoined: true,
-      location,
-      limit: 50,
-      offset: 0,
-    }),
-  ]);
-
-  for (const res of [taggedRes, joinedRes]) {
-    if (res.status === 'fulfilled') {
-      for (const ch of res.value.items || []) {
-        byId.set(ch.id, ch);
-      }
-    }
-  }
-
-  let matches = Array.from(byId.values()).filter((ch) => matchesRoomCode(ch, roomCode));
-
-  if (matches.length === 0) {
-    const all = await gp.channels.fetchChannels({
-      location,
-      limit: 50,
-      offset: 0,
-    });
-    matches = (all.items || []).filter((ch) => matchesRoomCode(ch, roomCode));
-  }
+  const allChannels = await fetchAllGamePushChannels(gp);
+  const matches = allChannels.filter((ch) => matchesRoomCode(ch, roomCode, rawRoomId));
 
   if (matches.length > 0) {
     const canonical = pickCanonicalChannel(matches);
@@ -402,16 +351,15 @@ export async function resolveOrCreateGamePushChannel(
       }
     }
     console.info(
-      `[GamePush] Resolved room "${roomCode}" -> channelId=${canonical.id} (name="${canonical.name || ''}", joined=${Boolean(canonical.isJoined)})`
+      `[GamePush] Resolved room "${rawRoomId}" -> channelId=${canonical.id} (name="${canonical.name || ''}", joined=${Boolean(canonical.isJoined)})`
     );
     return canonical;
   }
 
-  const defaultMeta = DEFAULT_GAMEPUSH_ROOMS.find((d) => d.id === roomCode);
   const created = await gp.channels.createChannel({
     template,
-    name: roomCode,
-    description: defaultMeta?.title || `Starfall Frontiers · ${roomCode}`,
+    name: rawRoomId.trim() || roomCode,
+    description: `Starfall Frontiers · ${rawRoomId.trim() || roomCode}`,
     tags: [GAMEPUSH_ROOM_TAG, roomCode],
     capacity: 16,
     visible: true,
@@ -426,6 +374,6 @@ export async function resolveOrCreateGamePushChannel(
     }
   }
 
-  console.info(`[GamePush] Created room "${roomCode}" -> channelId=${created.id}`);
+  console.info(`[GamePush] Created room "${rawRoomId}" -> channelId=${created.id}`);
   return created;
 }
