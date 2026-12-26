@@ -131,7 +131,14 @@ class SoundEngine {
   public init(): void {
     if (this.initialized) {
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx
+          .resume()
+          .then(() => {
+            if (this.ctx) {
+              this.nextNoteTime = this.ctx.currentTime + 0.05;
+            }
+          })
+          .catch(() => {});
       }
       return;
     }
@@ -448,6 +455,24 @@ class SoundEngine {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public isRunning(): boolean {
+    return Boolean(this.initialized && this.ctx && this.ctx.state === 'running');
+  }
+
+  public unlock(): void {
+    this.init();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx) {
+            this.nextNoteTime = this.ctx.currentTime + 0.05;
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   public getRecordingAudioStream(): MediaStream | null {

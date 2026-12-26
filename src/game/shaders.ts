@@ -1261,8 +1261,13 @@ export function createSkyDomeMaterial(sunDirection: THREE.Vector3): THREE.Shader
 }
 
 export function createRtxOceanMaterial(sunDirection: THREE.Vector3): THREE.ShaderMaterial {
+  const dummyDepthData = new Uint8Array([128, 0, 0, 255]);
+  const dummyDepthTex = new THREE.DataTexture(dummyDepthData, 1, 1, THREE.RGBAFormat);
+  dummyDepthTex.needsUpdate = true;
+
   return new THREE.ShaderMaterial({
     transparent: true,
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
       uSunDir: { value: sunDirection.clone().normalize() },
@@ -1271,6 +1276,9 @@ export function createRtxOceanMaterial(sunDirection: THREE.Vector3): THREE.Shade
       uNight: { value: 0 },
       uStormChop: { value: 0 },
       uFogColor: { value: new THREE.Color(0x3a475c) },
+      uDepthMap: { value: dummyDepthTex },
+      uHasDepthMap: { value: 0.0 },
+      uDepthBounds: { value: new THREE.Vector4(-1280, 1280, -1280, 1280) },
     },
     vertexShader: `
       uniform float uTime;
@@ -1281,11 +1289,11 @@ export function createRtxOceanMaterial(sunDirection: THREE.Vector3): THREE.Shade
       void main() {
         vec3 pos = position;
         vec4 wp = modelMatrix * vec4(pos, 1.0);
-        float amp = 1.0 + uStormChop * 1.15;
-        float w1 = sin(wp.x * 0.048 + wp.z * 0.022 + uTime * (1.15 + uStormChop * 0.4)) * 0.46 * amp;
-        float w2 = cos(wp.z * 0.062 - wp.x * 0.028 + uTime * 1.45) * 0.30 * amp;
-        float w3 = sin(wp.x * 0.135 - uTime * (1.85 + uStormChop * 0.7) + wp.z * 0.115) * 0.18 * amp;
-        float w4 = cos(wp.x * 0.27 - wp.z * 0.23 + uTime * 2.35) * 0.08 * amp;
+        float amp = 1.0 + uStormChop * 1.05;
+        float w1 = sin(wp.x * 0.048 + wp.z * 0.022 + uTime * (1.15 + uStormChop * 0.4)) * 0.34 * amp;
+        float w2 = cos(wp.z * 0.062 - wp.x * 0.028 + uTime * 1.45) * 0.22 * amp;
+        float w3 = sin(wp.x * 0.135 - uTime * (1.85 + uStormChop * 0.7) + wp.z * 0.115) * 0.13 * amp;
+        float w4 = cos(wp.x * 0.27 - wp.z * 0.23 + uTime * 2.35) * 0.06 * amp;
         float h = w1 + w2 + w3 + w4;
         pos.y += h;
         wp = modelMatrix * vec4(pos, 1.0);
@@ -1302,84 +1310,120 @@ export function createRtxOceanMaterial(sunDirection: THREE.Vector3): THREE.Shade
       uniform float uNight;
       uniform float uStormChop;
       uniform vec3 uFogColor;
+      uniform sampler2D uDepthMap;
+      uniform float uHasDepthMap;
+      uniform vec4 uDepthBounds;
       varying vec3 vWorldPos;
       varying float vWaveH;
 
       float waveHeight(vec2 p, float t, float chop, float detailFade) {
         float scale = 1.0 + chop * 0.85;
-        float h = sin(p.x * 0.26 + p.y * 0.14 + t * 1.75) * 0.22 * scale;
-        h += cos(p.y * 0.34 - p.x * 0.19 - t * 1.55) * 0.16 * scale;
-        h += sin(p.x * 0.78 - t * 2.45 + p.y * 0.68) * 0.09 * scale * detailFade;
-        h += cos(p.x * 1.65 + p.y * 1.48 + t * 3.1) * 0.04 * scale * detailFade;
+        float h = sin(p.x * 0.28 + p.y * 0.16 + t * 1.65) * 0.18 * scale;
+        h += cos(p.y * 0.38 - p.x * 0.22 - t * 1.45) * 0.14 * scale;
+        h += sin(p.x * 0.86 - t * 2.35 + p.y * 0.72) * 0.08 * scale * detailFade;
+        h += cos(p.x * 1.75 + p.y * 1.52 + t * 2.95) * 0.035 * scale * detailFade;
         return h;
+      }
+
+      float causticPattern(vec2 p, float t) {
+        vec2 uv1 = p * 0.42 + vec2(t * 0.32, -t * 0.24);
+        vec2 uv2 = p * 0.61 + vec2(-t * 0.28, t * 0.36);
+        float c1 = abs(sin(uv1.x + sin(uv1.y * 1.2)) * cos(uv1.y + cos(uv1.x * 1.15)));
+        float c2 = abs(sin(uv2.x - cos(uv2.y * 1.1)) * cos(uv2.y + sin(uv2.x * 1.3)));
+        return pow(clamp(1.0 - min(c1, c2) * 1.65, 0.0, 1.0), 3.0);
       }
 
       void main() {
         vec2 p = vWorldPos.xz;
         float camDist = length(cameraPosition - vWorldPos);
-        // Smooth out high-frequency ripples in the distance so the ocean never aliases into bright glare
         float detailFade = 1.0 / (1.0 + camDist * 0.0085);
-        float eps = 0.42;
+        float eps = 0.38;
         float hC = waveHeight(p, uTime, uStormChop, detailFade);
         float hX = waveHeight(p + vec2(eps, 0.0), uTime, uStormChop, detailFade);
         float hZ = waveHeight(p + vec2(0.0, eps), uTime, uStormChop, detailFade);
-        vec3 N = normalize(vec3((hC - hX) * detailFade, eps * 2.8, (hC - hZ) * detailFade));
+        vec3 N = normalize(vec3((hC - hX) * detailFade, eps * 2.6, (hC - hZ) * detailFade));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
-
-        // Controlled Schlick-Fresnel reflection (sharper sky/horizon sheen with RTX ON)
         float ndotv = max(dot(N, V), 0.0);
         float rtxFactor = clamp(uRtxQuality, 0.0, 1.35);
-        float fresnel = clamp(0.02 + (0.28 + rtxFactor * 0.16) * pow(1.0 - ndotv, mix(4.6, 3.4, clamp(rtxFactor, 0.0, 1.0))), 0.02, 0.50);
+
+        // Accurate real-terrain depth lookup (meters below water surface -0.35)
+        float depthM = 14.0;
+        if (uHasDepthMap > 0.5) {
+          vec2 uv = vec2(
+            (p.x - uDepthBounds.x) / max(1.0, uDepthBounds.y - uDepthBounds.x),
+            (p.y - uDepthBounds.z) / max(1.0, uDepthBounds.w - uDepthBounds.z)
+          );
+          if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            depthM = texture2D(uDepthMap, uv).r * 22.0;
+          }
+        } else {
+          // Graceful radial shelf fallback (e.g., Cyberspace Green Hill)
+          depthM = clamp(smoothstep(220.0, 1280.0, length(p)) * 18.0 + 3.2, 0.6, 18.0);
+        }
+
+        // Schlick-Fresnel reflection (stronger sheen at grazing angles, crystal clear looking down!)
+        float fresnel = clamp(0.03 + (0.42 + rtxFactor * 0.20) * pow(1.0 - ndotv, 3.8), 0.03, 0.72);
 
         vec3 R = reflect(-V, N);
         float skyGrad = clamp(R.y, 0.0, 1.0);
-        vec3 skyClear = mix(vec3(0.14, 0.16, 0.22), vec3(0.025, 0.068, 0.165), pow(skyGrad, 0.58));
-        vec3 skyStorm = mix(vec3(0.06, 0.08, 0.11), vec3(0.02, 0.035, 0.06), pow(skyGrad, 0.6));
-        vec3 skyNight = mix(vec3(0.026, 0.052, 0.115), vec3(0.008, 0.020, 0.058), pow(skyGrad, 0.6));
+        vec3 skyClear = mix(vec3(0.46, 0.72, 0.88), vec3(0.10, 0.34, 0.68), pow(skyGrad, 0.52));
+        vec3 skyStorm = mix(vec3(0.20, 0.25, 0.32), vec3(0.08, 0.12, 0.19), pow(skyGrad, 0.6));
+        vec3 skyNight = mix(vec3(0.06, 0.13, 0.26), vec3(0.02, 0.05, 0.12), pow(skyGrad, 0.6));
         vec3 skyRefl = mix(skyClear, skyStorm, uOvercast);
         skyRefl = mix(skyRefl, skyNight, uNight);
 
-        // Pinpoint high-exponent sun sparkle + secondary warm sunset shimmer ribbon when RTX ON
+        // Crystal-clear turquoise -> bright tropical cyan -> rich clear sapphire via Beer-Lambert absorption
+        vec3 shallowAqua = mix(vec3(0.10, 0.78, 0.76), vec3(0.05, 0.36, 0.40), max(uOvercast * 0.65, uNight * 0.7));
+        vec3 midCyan = mix(vec3(0.03, 0.46, 0.64), vec3(0.02, 0.20, 0.30), max(uOvercast * 0.7, uNight * 0.75));
+        vec3 deepSapphire = mix(vec3(0.014, 0.16, 0.34), vec3(0.008, 0.06, 0.14), max(uOvercast * 0.75, uNight * 0.8));
+
+        float shallowMix = 1.0 - exp(-depthM * 0.34);
+        float deepMix = 1.0 - exp(-depthM * 0.11);
+        vec3 waterBase = mix(shallowAqua, midCyan, shallowMix);
+        waterBase = mix(waterBase, deepSapphire, deepMix);
+
+        // Sunlit subsurface aqua scatter inside rolling wave crests
+        float sunVis = (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.72);
+        float sss = pow(max(dot(V, -L), 0.0), 2.5) * smoothstep(0.04, 0.42, vWaveH) * sunVis;
+        waterBase += vec3(0.08, 0.46, 0.44) * sss * (0.65 + rtxFactor * 0.45);
+
+        // Crisp dual-layer dancing underwater caustics across transparent shallows
+        float shallowMask = 1.0 - smoothstep(1.2, 10.5, depthM);
+        float caustic = causticPattern(p + N.xz * 1.4, uTime) * shallowMask * (0.38 + rtxFactor * 0.26) * (1.0 - uOvercast * 0.55) * (1.0 - uNight * 0.65);
+        waterBase += vec3(0.32, 0.92, 0.90) * caustic * 0.55;
+
+        // Animated lacy white shoreline foam right along the beach contour!
+        float edgeFoam = (1.0 - smoothstep(0.02, 0.85, depthM)) * 0.85;
+        float surfBand = smoothstep(0.18, 1.35, depthM) * (1.0 - smoothstep(1.35, 3.6, depthM));
+        float surfRipple = sin(depthM * 6.8 - uTime * 3.1 + sin(p.x * 0.17 + p.y * 0.14) * 2.2);
+        float surfFoam = surfBand * smoothstep(0.35, 0.92, surfRipple) * 0.62;
+        float crestFoam = smoothstep(0.28, 0.58, vWaveH) * (0.16 + uStormChop * 0.55);
+        float totalFoam = clamp(edgeFoam + surfFoam + crestFoam, 0.0, 0.9);
+        vec3 foamColor = mix(vec3(0.92, 0.98, 1.0), vec3(0.45, 0.54, 0.64), max(uOvercast * 0.5, uNight * 0.72));
+
+        // Pinpoint solar sparkles & warm reflection ribbon
         vec3 H = normalize(L + V);
-        float sunVis = (1.0 - uOvercast * 0.85) * (1.0 - uNight * 0.78);
-        float sparkleFade = clamp(1.0 / (1.0 + camDist * 0.0032), 0.16, 1.0);
-        float specTight = pow(max(dot(N, H), 0.0), 310.0) * (0.12 + rtxFactor * 0.18) * sparkleFade * sunVis;
-        float specRibbon = pow(max(dot(R, L), 0.0), 28.0) * 0.09 * rtxFactor * sparkleFade * sunVis;
+        float sparkleFade = clamp(1.0 / (1.0 + camDist * 0.0028), 0.18, 1.0);
+        float specTight = pow(max(dot(N, H), 0.0), 360.0) * (0.35 + rtxFactor * 0.45) * sparkleFade * sunVis;
+        float specRibbon = pow(max(dot(R, L), 0.0), 34.0) * 0.18 * rtxFactor * sparkleFade * sunVis;
 
-        // Deep sapphire ocean + translucent coastal turquoise shelf + subsurface wave scattering
-        vec3 deepWater = mix(vec3(0.005, 0.026, 0.064), vec3(0.004, 0.015, 0.035), max(uOvercast, uNight));
-        vec3 shallowTeal = mix(vec3(0.014, 0.118, 0.162), vec3(0.008, 0.055, 0.085), max(uOvercast, uNight * 0.6));
-        float distFromCenter = length(vWorldPos.xz);
-        float shoreBlend = 1.0 - smoothstep(720.0, 1265.0, distFromCenter);
-        vec3 waterBase = mix(deepWater, shallowTeal, shoreBlend * 0.78);
+        vec3 col = mix(waterBase, skyRefl, fresnel * 0.58);
+        col += vec3(1.0, 0.93, 0.78) * (specTight + specRibbon);
+        col = mix(col, foamColor, totalFoam);
 
-        // Sunlit subsurface aqua glow inside tall wave crests
-        float sss = pow(max(dot(V, -L), 0.0), 2.8) * smoothstep(0.10, 0.56, vWaveH) * sunVis;
-        waterBase += vec3(0.010, 0.115, 0.135) * sss * (0.55 + rtxFactor * 0.55);
+        // True depth-driven transparency: ultra-clear near the sand so the golden seabed shines through!
+        float baseAlpha = mix(0.22, 0.89, 1.0 - exp(-depthM * 0.24));
+        float alpha = clamp(baseAlpha + fresnel * 0.22 + totalFoam * 0.52, 0.18, 0.93);
+        // Smooth feather at exact water-sand seam (zero harsh polygon edge)
+        alpha *= smoothstep(-0.08, 0.22, depthM);
 
-        // Dual-layer underwater caustics in coastal shallows (sharper when RTX ON)
-        float caustic = pow(max(0.0, sin(p.x * 0.45 + uTime * 0.95) * cos(p.y * 0.45 - uTime * 1.15)), 4.0) * (0.045 + rtxFactor * 0.045);
-        waterBase += vec3(0.02, 0.28, 0.38) * caustic * shoreBlend * (1.0 - uOvercast * 0.5);
-
-        // Multi-ring coastal surf & wave crest whitecaps
-        float surfBand = smoothstep(980.0, 1130.0, distFromCenter) * (1.0 - smoothstep(1185.0, 1300.0, distFromCenter));
-        float surfWave = 0.5 + 0.5 * sin(distFromCenter * 0.24 - uTime * 2.5 + sin(p.x * 0.07) * 2.4);
-        float crest = smoothstep(0.32, 0.64, vWaveH) * (0.28 + uStormChop * 0.72);
-
-        vec3 col = mix(waterBase, skyRefl, fresnel * (0.48 + rtxFactor * 0.18));
-        col += vec3(0.84, 0.66, 0.44) * (specTight + specRibbon);
-        col = mix(col, vec3(0.28, 0.36, 0.41), surfBand * surfWave * 0.32);
-        col = mix(col, vec3(0.32, 0.40, 0.46), crest * 0.38);
-
-        // Balanced linear luminance cap: rich luminous highlights without blinding glare
-        col = min(col, vec3(0.42 + rtxFactor * 0.12));
-
-        float fogFactor = smoothstep(780.0, 2450.0, camDist);
+        float fogFactor = smoothstep(760.0, 2450.0, camDist);
         col = mix(col, uFogColor, fogFactor);
+        alpha = mix(alpha, 0.96, fogFactor);
 
-        gl_FragColor = vec4(col, 0.94);
+        gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

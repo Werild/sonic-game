@@ -341,6 +341,7 @@ export class StarfallGameEngine {
   private skyDome!: THREE.Mesh;
   private oceanMesh!: THREE.Mesh;
   private oceanMat!: THREE.ShaderMaterial;
+  private oceanDepthTex: THREE.DataTexture | null = null;
   private skyMat!: THREE.ShaderMaterial;
   private terrainMat!: THREE.MeshStandardMaterial;
   private textures!: ProceduralTextures;
@@ -694,6 +695,7 @@ export class StarfallGameEngine {
   private onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
   private onCutsceneFinish?: () => void;
   private onActivityReward?: (reward: WorldActivityReward, activityId: WorldEventKind, title: string) => void;
+  private onProgressMilestone?: () => void;
 
   // Loop & timing
   private lastTime = 0;
@@ -721,6 +723,7 @@ export class StarfallGameEngine {
       onCutsceneUpdate?: (snap: CutsceneSnapshot) => void;
       onCutsceneFinish?: () => void;
       onActivityReward?: (reward: WorldActivityReward, activityId: WorldEventKind, title: string) => void;
+      onProgressMilestone?: () => void;
     },
     initialGraphics?: Partial<GraphicsSettings>
   ) {
@@ -737,6 +740,7 @@ export class StarfallGameEngine {
     this.onCutsceneUpdate = callbacks.onCutsceneUpdate;
     this.onCutsceneFinish = callbacks.onCutsceneFinish;
     this.onActivityReward = callbacks.onActivityReward;
+    this.onProgressMilestone = callbacks.onProgressMilestone;
 
     this.initRendererAndScene();
     this.initMultiplayerClient();
@@ -908,6 +912,7 @@ export class StarfallGameEngine {
     this.textures = createProceduralTextures(maxAniso, maxTexSize, this.isSoftwareGl, this.compactMode);
     this.terrainMat = createIslandTerrainMaterial(this.textures.grassAlbedo, this.textures.grassNormal);
     this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
+    this.updateOceanDepthMap('kronos');
     this.physics.setTerrainSamplers(
       false,
       (x, z, curY, prevY) => this.sampleWorldGroundHeight(x, z, curY, prevY),
@@ -2370,6 +2375,7 @@ export class StarfallGameEngine {
 
     this.oceanMesh.scale.set(1.55, 1.55, 1);
     this.oceanMesh.position.set(0, -0.35, -1375);
+    this.updateOceanDepthMap('combined');
 
     this.physics.setTerrainSamplers(
       false,
@@ -2411,6 +2417,10 @@ export class StarfallGameEngine {
     this.onToast(`Мультиплеер (${this.mpRoomId}): Кронос + Город Арес объединены!`);
   }
 
+  public isMultiplayerActive(): boolean {
+    return this.multiplayerActive;
+  }
+
   public exitMultiplayerMode(): void {
     this.mpClient.disconnect(true);
     this.multiplayerActive = false;
@@ -2435,6 +2445,7 @@ export class StarfallGameEngine {
       this.oceanMesh.scale.set(1, 1, 1);
       this.oceanMesh.position.set(0, -0.35, 0);
       this.currentWorldZone = 'kronos';
+      this.updateOceanDepthMap('kronos');
       this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode, true);
       this.cachedTitanWorldRef = null;
       this.cachedTitanEnemy = null;
@@ -3447,6 +3458,7 @@ export class StarfallGameEngine {
       this.scene.remove(this.world.kronosGroup);
       this.oceanMesh.scale.set(1, 1, 1);
       this.oceanMesh.position.set(0, -0.35, 0);
+      this.updateOceanDepthMap('kronos');
       this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
       this.physics.setTerrainSamplers(
         false,
@@ -4415,8 +4427,11 @@ export class StarfallGameEngine {
     }
     this.skyMat.uniforms.uCityMode.value = 1.0;
 
+    this.oceanMesh.scale.set(1, 1, 1);
+    this.oceanMesh.position.set(0, -0.35, 0);
     this.scene.remove(this.world.kronosGroup);
     this.world = buildAresRuinedCityWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
+    this.updateOceanDepthMap('ares_city');
     this.physics.setTerrainSamplers(
       false,
       (x, z) => aresGroundHeightAt(x, z),
@@ -4542,7 +4557,10 @@ export class StarfallGameEngine {
         this.terrainMat.userData.shader.uniforms.uCityMode.value = 0.0;
       }
       this.scene.remove(this.world.kronosGroup);
+      this.oceanMesh.scale.set(1, 1, 1);
+      this.oceanMesh.position.set(0, -0.35, 0);
       this.world = buildKronosWorld(this.scene, this.textures, this.terrainMat, this.compactMode);
+      this.updateOceanDepthMap('kronos');
       this.physics.setTerrainSamplers(
         true,
         (x, z, curY, prevY) => this.sampleWorldGroundHeight(x, z, curY, prevY),
@@ -5534,6 +5552,9 @@ export class StarfallGameEngine {
 
     this.world.kronosGroup.visible = false;
     this.oceanMesh.visible = stage.meta.showOcean;
+    if (this.oceanMat?.uniforms?.uHasDepthMap) {
+      this.oceanMat.uniforms.uHasDepthMap.value = 0.0;
+    }
     this.ambientParticles.visible = false;
     this.scene.fog = new THREE.FogExp2(stage.meta.fogHex, stage.meta.fogDensity);
     this.scene.background = new THREE.Color(stage.meta.fogHex);
@@ -5597,6 +5618,7 @@ export class StarfallGameEngine {
 
     this.world.kronosGroup.visible = true;
     this.oceanMesh.visible = true;
+    this.updateOceanDepthMap(this.currentWorldZone);
     this.ambientParticles.visible = true;
     this.skyDome.visible = true;
     this.scene.background = null;
@@ -5856,11 +5878,14 @@ export class StarfallGameEngine {
             ? 'Колосс «Виверн» повержен в объединённом мире! (+5000 очков)'
             : 'Колосс «Гиганто» повержен в объединённом мире! (+5000 очков)'
         );
+        this.onProgressMilestone?.();
       } else if (this.currentWorldZone === 'kronos') {
+        this.onProgressMilestone?.();
         this.triggerKronosBossCleared();
       } else {
         for (const ch of this.chapters) ch.completed = true;
         this.chapterIndex = this.chapters.length - 1;
+        this.onProgressMilestone?.();
         this.onToast('КОЛОСС «ВИВЕРН» ПОВЕРЖЕН! Перезапись остановлена — мир спасён!');
         this.startVictoryEndingCutscene();
       }
@@ -6217,6 +6242,7 @@ export class StarfallGameEngine {
             soundEngine.playCyloopSuccess();
             this.onToast(`${item.label} собран! (${this.memoryTokens}/8)`);
           }
+          this.onProgressMilestone?.();
         }
       }
 
@@ -10483,10 +10509,64 @@ export class StarfallGameEngine {
         else m.material?.dispose();
       }
     });
+    if (this.oceanDepthTex) {
+      this.oceanDepthTex.dispose();
+      this.oceanDepthTex = null;
+    }
     this.composer?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+  }
+
+  private updateOceanDepthMap(zone: 'kronos' | 'ares_city' | 'combined'): void {
+    if (!this.oceanMat?.uniforms?.uDepthMap) return;
+    const size = this.compactMode ? 128 : 256;
+    const minX = -1280;
+    const maxX = 1280;
+    const minZ = zone === 'combined' ? ARES_COMBINED_OFFSET_Z - 1280 : -1280;
+    const maxZ = 1280;
+    const data = new Uint8Array(size * size * 4);
+    const waterY = -0.35;
+    const maxDepth = 22.0;
+
+    for (let row = 0; row < size; row++) {
+      const z = minZ + (row / (size - 1)) * (maxZ - minZ);
+      for (let col = 0; col < size; col++) {
+        const x = minX + (col / (size - 1)) * (maxX - minX);
+        let h: number;
+        if (zone === 'ares_city') {
+          h = aresGroundHeightAt(x, z);
+        } else if (zone === 'combined') {
+          h =
+            z >= ARES_COMBINED_OFFSET_Z * 0.5
+              ? groundHeightAt(x, z)
+              : aresGroundHeightAt(x, z - ARES_COMBINED_OFFSET_Z);
+        } else {
+          h = groundHeightAt(x, z);
+        }
+        const depth = Math.max(0, Math.min(maxDepth, waterY - h));
+        const byte = Math.round((depth / maxDepth) * 255);
+        const idx = (row * size + col) * 4;
+        data[idx] = byte;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 255;
+      }
+    }
+
+    const prev = this.oceanDepthTex;
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    this.oceanDepthTex = tex;
+    this.oceanMat.uniforms.uDepthMap.value = tex;
+    this.oceanMat.uniforms.uDepthBounds.value.set(minX, maxX, minZ, maxZ);
+    this.oceanMat.uniforms.uHasDepthMap.value = 1.0;
+    if (prev && prev !== tex) prev.dispose();
   }
 }

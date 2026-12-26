@@ -419,18 +419,19 @@ export default function App() {
         lastCloudSaveAtRef.current = now;
         lastCloudPayloadRef.current = serialized;
         void yandexGames.saveData(payload, flush);
-        void yandexGames.saveStats(
-          {
-            rings: data.rings,
-            emeralds: data.emeralds,
-            memoryTokens: data.memoryTokens,
-            chapterIndex: data.chapterIndex,
-            score: data.score,
-            cyberCleared: Object.keys(data.cyberRecords || {}).length,
-          },
-          flush
-        );
       }
+      // Always check numeric stats separately so Yandex Cloud Stats stay synced even if throttled
+      void yandexGames.saveStats(
+        {
+          rings: data.rings,
+          emeralds: data.emeralds,
+          memoryTokens: data.memoryTokens,
+          chapterIndex: data.chapterIndex,
+          score: data.score,
+          cyberCleared: Object.keys(data.cyberRecords || {}).length,
+        },
+        flush
+      );
       void yandexGames.submitScore(eng.score, 'score', flush);
     }
   }, []);
@@ -634,6 +635,9 @@ export default function App() {
           engine?.applyShopUpgrades(next);
           persistProgress(true);
         },
+        onProgressMilestone: () => {
+          persistProgress(true);
+        },
         },
         { quality, rtxEnabled, aaMode }
       );
@@ -766,6 +770,36 @@ export default function App() {
       document.removeEventListener('contextmenu', onContextMenu);
     };
   }, [applyCloudBundle, persistProgress]);
+
+  useEffect(() => {
+    soundEngine.setMusicMode('title', 0.32);
+    if (!mutedRef.current) {
+      soundEngine.unlock();
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('pointerdown', tryUnlock);
+      window.removeEventListener('touchstart', tryUnlock);
+      window.removeEventListener('click', tryUnlock);
+      window.removeEventListener('keydown', tryUnlock);
+    };
+
+    const tryUnlock = () => {
+      if (mutedRef.current) return;
+      soundEngine.unlock();
+      if (soundEngine.isRunning()) {
+        cleanup();
+      }
+    };
+
+    if (!soundEngine.isRunning()) {
+      window.addEventListener('pointerdown', tryUnlock, { passive: true });
+      window.addEventListener('touchstart', tryUnlock, { passive: true });
+      window.addEventListener('click', tryUnlock, { passive: true });
+      window.addEventListener('keydown', tryUnlock, { passive: true });
+    }
+    return cleanup;
+  }, []);
 
   useEffect(() => {
     const activeGameplay = screen === 'playing' && !dialogue && !cyberClearResult && !worldMapOpen;
@@ -968,6 +1002,9 @@ export default function App() {
     setDialogue(null);
     setComicReplayReturn(null);
     engineRef.current?.stopComicStory();
+    if (engineRef.current?.isMultiplayerActive()) {
+      persistProgress(true);
+    }
     engineRef.current?.exitMultiplayerMode();
     engineRef.current?.resetWorldRun(true);
     setScreen('cutscene');
@@ -1042,6 +1079,9 @@ export default function App() {
       void yandexGames.requestFullscreen();
     }
     setCyberClearResult(null);
+    if (engineRef.current?.isMultiplayerActive()) {
+      persistProgress(true);
+    }
     engineRef.current?.exitMultiplayerMode();
     const saved = latestSaveRef.current ?? loadSave();
     if (saved && engineRef.current) {
@@ -1908,6 +1948,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      if (engineRef.current?.isMultiplayerActive()) {
+                        persistProgress(true);
+                      }
                       engineRef.current?.exitMultiplayerMode();
                       setScreen('title');
                       engineRef.current?.setPaused(true, true);
