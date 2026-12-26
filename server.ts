@@ -550,7 +550,7 @@ async function startServer() {
       if (!pending) {
         pending = (async () => {
           const interaction = await audioAi.interactions.create({
-            model: 'gemini-3.8-flash-tts',
+            model: 'gemini-3.8-flash-lite-tts',
             input: [
               {
                 type: 'text',
@@ -593,9 +593,14 @@ async function startServer() {
           return wavBuffer;
         })();
         voiceInFlight.set(cacheKey, pending);
-        pending.finally(() => {
-          voiceInFlight.delete(cacheKey);
-        });
+        pending.then(
+          () => {
+            voiceInFlight.delete(cacheKey);
+          },
+          () => {
+            voiceInFlight.delete(cacheKey);
+          }
+        );
       }
 
       const wav = await pending;
