@@ -2478,3 +2478,180 @@ export function buildCyberStage(
     dispose,
   };
 }
+
+/**
+ * Builds a complete, standalone Classic Stage 1-1 ("Green Hill · 3D") valley
+ * backdrop with authentic emerald/dirt checkered decks, layered amber-earth
+ * checkerboard cliffs, floating palm islands, totem arches, vertical loops,
+ * golden rings, and sunlit horizon for the Ending Cutscene & Comic Epilogue.
+ */
+export function buildClassicGreenHillBackdropGroup(compactMode: boolean): {
+  group: THREE.Group;
+  dispose: () => void;
+} {
+  const group = new THREE.Group();
+  const texSize = compactMode ? 512 : 1024;
+  const topTex = createGreenHillTopTexture(texSize);
+  const sideTex = createGreenHillEarthTexture(texSize);
+  const disposableTextures: THREE.Texture[] = [topTex, sideTex];
+
+  const makeTopMat = (repX: number, repZ: number) => {
+    const t = topTex.clone();
+    t.needsUpdate = true;
+    t.repeat.set(repX, repZ);
+    disposableTextures.push(t);
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.78, metalness: 0.05 });
+  };
+  const makeSideMat = (repZ: number) => {
+    const t = sideTex.clone();
+    t.needsUpdate = true;
+    t.repeat.set(repZ, 1);
+    disposableTextures.push(t);
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, metalness: 0.05 });
+  };
+
+  const addClassicDeck = (x: number, zCenter: number, w: number, len: number, y: number, thickness = 6.5) => {
+    const topMat = makeTopMat(Math.max(1, Math.round(w / 14)), Math.max(1, Math.round(len / 12)));
+    const sideMat = makeSideMat(Math.max(1, Math.round(len / 10)));
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, thickness, len),
+      [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]
+    );
+    mesh.position.set(x, y - thickness * 0.5, zCenter);
+    group.add(mesh);
+  };
+
+  // Classic 1-1 emerald valley runway & elevated island plateaus over the turquoise sea
+  addClassicDeck(0, -140, 32, 340, 4.0, 8.0);
+  addClassicDeck(0, -430, 30, 260, 12.0, 10.0);
+  addClassicDeck(0, -720, 34, 320, 8.5, 9.0);
+  addClassicDeck(-52, -260, 22, 110, 14.0, 12.0);
+  addClassicDeck(54, -520, 24, 130, 18.0, 12.0);
+
+  // Totem arches & palm trees directly framing the classic Green Hill path
+  const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.88 });
+  const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65, side: THREE.DoubleSide });
+  const totemRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 });
+  const totemGoldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
+
+  for (const [tz, ty] of [
+    [-40, 4.0],
+    [-325, 12.0],
+    [-610, 8.5],
+  ] as Array<[number, number]>) {
+    const g = new THREE.Group();
+    g.position.set(0, ty, tz);
+    for (const tx of [-14.5, 14.5]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 14.0, 10), palmTrunkMat);
+      post.position.set(tx, 7.0, 0);
+      const b1 = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 1.34, 1.7, 10), totemRedMat);
+      b1.position.set(tx, 5.2, 0);
+      const b2 = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 1.34, 1.5, 10), totemGoldMat);
+      b2.position.set(tx, 9.8, 0);
+      g.add(post, b1, b2);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(33, 2.0, 2.6), totemRedMat);
+    lintel.position.set(0, 13.8, 0);
+    g.add(lintel);
+    group.add(g);
+  }
+
+  for (const [px, py, pz, sc] of [
+    [-13.5, 4.0, -18, 1.15],
+    [13.5, 4.0, -64, 1.2],
+    [-13.2, 4.0, -195, 1.1],
+    [13.0, 12.0, -355, 1.25],
+    [-13.0, 12.0, -490, 1.15],
+    [14.0, 8.5, -660, 1.22],
+  ] as Array<[number, number, number, number]>) {
+    const palm = new THREE.Group();
+    palm.position.set(px, py, pz);
+    palm.scale.setScalar(sc);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.52, 8.4, 8), palmTrunkMat);
+    trunk.position.y = 4.2;
+    trunk.rotation.z = (px > 0 ? -1 : 1) * 0.08;
+    palm.add(trunk);
+    const crown = new THREE.Group();
+    crown.position.set((px > 0 ? -1 : 1) * 0.35, 8.2, 0);
+    for (let f = 0; f < 6; f++) {
+      const a = (f / 6) * Math.PI * 2;
+      const frond = new THREE.Mesh(new THREE.ConeGeometry(0.75, 4.4, 5), palmLeafMat);
+      frond.position.set(Math.cos(a) * 1.55, -0.35, Math.sin(a) * 1.55);
+      frond.rotation.z = -Math.PI * 0.42;
+      frond.rotation.y = -a;
+      crown.add(frond);
+    }
+    palm.add(crown);
+    group.add(palm);
+  }
+
+  // Iconic giant Green Hill vertical checkerboard loop-de-loops over the central valley
+  const loopTex = sideTex.clone();
+  loopTex.needsUpdate = true;
+  loopTex.repeat.set(8, 1);
+  disposableTextures.push(loopTex);
+  const loopMat = new THREE.MeshStandardMaterial({ map: loopTex, roughness: 0.72, metalness: 0.06 });
+  for (const [lx, ly, lz, lr, rotY] of [
+    [0, 24, -145, 22, 0.14],
+    [4, 30, -395, 25, -0.18],
+    [-4, 28, -685, 24, 0.12],
+  ] as Array<[number, number, number, number, number]>) {
+    const loop = new THREE.Mesh(new THREE.TorusGeometry(lr, 3.2, 12, 40), loopMat);
+    loop.position.set(lx, ly, lz);
+    loop.rotation.y = rotY;
+    group.add(loop);
+  }
+
+  // Sparkling golden rings along the Green Hill flight line
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.85,
+    roughness: 0.18,
+    metalness: 0.85,
+  });
+  const ringGeo = new THREE.TorusGeometry(1.1, 0.22, 10, 20);
+  for (let i = 0; i < 18; i++) {
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(Math.sin(i * 0.55) * 6, 18 + Math.sin(i * 0.45) * 6, -45 - i * 38);
+    group.add(ring);
+  }
+
+  // Scenic Green Hill checkerboard mountain cones framing the far valley flanks
+  const peakMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.85 });
+  for (let i = 0; i < 20; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const pk = new THREE.Mesh(new THREE.ConeGeometry(28 + (i % 3) * 10, 46 + (i % 4) * 14, 6), peakMat);
+    pk.position.set(side * (72 + (i % 3) * 22), -4, -30 - i * 44);
+    group.add(pk);
+  }
+
+  // Reuse full Frontiers Green Hill 1-1 scenery (floating palm islands, tiered cliffs, flowers, golden structures)
+  addFrontiersGreenHillScenery(group, sideTex, compactMode);
+
+  // Warm golden dawn horizon sun behind the Classic Green Hill valley
+  const sunDisk = new THREE.Mesh(
+    new THREE.CircleGeometry(42, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.9, fog: false })
+  );
+  sunDisk.position.set(20, 74, -880);
+  group.add(sunDisk);
+
+  const dispose = () => {
+    group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose();
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => mat.dispose());
+        } else {
+          m.material?.dispose();
+        }
+      }
+    });
+    disposableTextures.forEach((t) => t.dispose());
+  };
+
+  return { group, dispose };
+}
+

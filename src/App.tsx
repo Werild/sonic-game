@@ -25,7 +25,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { MultiplayerLobbyOverlay } from './components/MultiplayerLobbyOverlay';
 import { GameHud } from './components/GameHud';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
-import { StoryComicOverlay } from './components/StoryComicOverlay';
+import { ComicStoryMode, StoryComicOverlay } from './components/StoryComicOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { PhotoCameraValues, PhotoModeOverlay } from './components/PhotoModeOverlay';
@@ -276,7 +276,8 @@ export default function App() {
   const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [cyberRewardDoubled, setCyberRewardDoubled] = useState<boolean>(false);
   const [screen, setScreen] = useState<GameScreen>('title');
-  const [comicReplayReturn, setComicReplayReturn] = useState<'title' | 'paused' | null>(null);
+  const [comicMode, setComicMode] = useState<ComicStoryMode>('prologue');
+  const [comicReplayReturn, setComicReplayReturn] = useState<'title' | 'paused' | 'victory' | null>(null);
   const [mpCharacterId, setMpCharacterId] = useState<PlayableCharacterId>(initialMp.current.characterId);
   const [mpCustom, setMpCustom] = useState<CharacterCustomization>(initialMp.current.custom);
   const [mpRoomId, setMpRoomId] = useState<string>(initialMp.current.roomId);
@@ -525,7 +526,17 @@ export default function App() {
         onVictory: () => {
           persistProgress(true);
           engine?.setPaused(true, false);
-          setScreen('victory');
+          if (engine?.currentWorldZone === 'ares_city') {
+            setComicMode('epilogue');
+            setComicReplayReturn(null);
+            if (voiceEngine.isEnabled()) {
+              voiceEngine.prefetchGroup('comic_epilogue');
+            }
+            engine.startComicStory(0, 'epilogue');
+            setScreen('story_comic');
+          } else {
+            setScreen('victory');
+          }
         },
         onCyberStageClear: (result) => {
           setCyberRewardDoubled(false);
@@ -986,7 +997,7 @@ export default function App() {
         voiceEngine.prefetchGroup(group);
         voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
       }
-    } else {
+    } else if (screen !== 'story_comic') {
       voiceEngine.stop();
     }
   }, [screen, cutscene.active, cutscene.sceneTitle, cutscene.speaker, cutscene.subtitle, voiceEnabled]);
@@ -998,16 +1009,25 @@ export default function App() {
     }
     setCyberClearResult(null);
     setDialogue(null);
+    setComicMode('prologue');
     setComicReplayReturn(null);
     soundEngine.setMusicMode('title', 0.55);
     if (voiceEnabled) {
       voiceEngine.prefetchGroup('intro');
     }
-    engineRef.current?.startComicStory(0);
+    engineRef.current?.startComicStory(0, 'prologue');
     setScreen('story_comic');
   };
 
   const handleComicFinish = () => {
+    voiceEngine.stop();
+    if (comicMode === 'epilogue') {
+      engineRef.current?.stopComicStory();
+      engineRef.current?.setPaused(true, false);
+      setComicReplayReturn(null);
+      setScreen('victory');
+      return;
+    }
     soundEngine.init();
     soundEngine.playBoost(false);
     setCyberClearResult(null);
@@ -1023,10 +1043,11 @@ export default function App() {
     engineRef.current?.startIntroCutscene();
   };
 
-  const handleOpenStoryReplay = (from: 'title' | 'paused') => {
+  const handleOpenStoryReplay = (from: 'title' | 'paused' | 'victory', mode: ComicStoryMode = 'prologue') => {
     soundEngine.init();
+    setComicMode(mode);
     setComicReplayReturn(from);
-    engineRef.current?.startComicStory(0);
+    engineRef.current?.startComicStory(0, mode);
     setScreen('story_comic');
   };
 
@@ -1368,11 +1389,15 @@ export default function App() {
 
       {screen === 'story_comic' && (
         <StoryComicOverlay
+          mode={comicMode}
           lang={lang}
           isReplay={comicReplayReturn !== null}
+          voiceEnabled={voiceEnabled}
+          onToggleVoice={handleToggleVoice}
           onSelectPanel={(idx) => engineRef.current?.setComicPanel(idx)}
           onFinish={handleComicFinish}
           onClose={() => {
+            voiceEngine.stop();
             engineRef.current?.stopComicStory();
             const ret = comicReplayReturn || 'title';
             setComicReplayReturn(null);
@@ -2317,6 +2342,16 @@ export default function App() {
               >
                 {lang === 'en' ? 'Free Flight (Super Form)' : 'Свободный полёт (Супер-Форма)'}
               </button>
+              {engineRef.current?.currentWorldZone === 'ares_city' && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenStoryReplay('victory', 'epilogue')}
+                  className="min-h-[48px] px-5 py-3 bg-emerald-200/20 hover:bg-emerald-200/30 text-emerald-50 font-semibold text-sm rounded-2xl border border-emerald-100/35 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <BookOpen className="w-4 h-4 text-emerald-200" />
+                  <span>{lang === 'en' ? 'Ending Comic' : 'Финальный комикс'}</span>
+                </button>
+              )}
               {canReview && (
                 <button
                   type="button"

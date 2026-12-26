@@ -4,12 +4,12 @@ export interface VoiceLineSpec {
   file: string;
 }
 
-export type CutsceneVoiceGroup = 'intro' | 'city' | 'ending';
+export type CutsceneVoiceGroup = 'intro' | 'city' | 'ending' | 'comic_prologue' | 'comic_epilogue';
 
 /**
  * Exact 1-to-1 line list matching the cutscene subtitles in src/game/engine.ts
- * backed by pre-generated static MP3 files in public/audio/voice/ so voice acting
- * works cleanly on static hosts (e.g. Yandex Games S3) with no backend dependency.
+ * and comic panels in src/components/StoryComicOverlay.tsx, backed by static
+ * pre-generated MP3s in public/audio/voice/ (works offline / on Yandex Games S3).
  */
 export const CUTSCENE_VOICE_LINES: Record<CutsceneVoiceGroup, VoiceLineSpec[]> = {
   intro: [
@@ -103,6 +103,100 @@ export const CUTSCENE_VOICE_LINES: Record<CutsceneVoiceGroup, VoiceLineSpec[]> =
       file: 'ending_3.mp3',
     },
   ],
+  comic_prologue: [
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Соник и Тейлз летели к таинственному архипелагу Звездопада. Над облаками внезапно вспыхнул древний кибер-портал — вихрь затянул самолёт и разлучил друзей.',
+      file: 'comic_p0_nar.mp3',
+    },
+    {
+      speaker: 'Тейлз',
+      text: 'Соник, приборы сходят с ума! Нас тянет прямо в портал!',
+      file: 'comic_p0_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Вспышка расколола энергетический щит острова Кронос. Все семь Изумрудов Хаоса вырвались из вихря и разлетелись кометами — к древним башням, руинам и запечатанным кибер-порталам.',
+      file: 'comic_p1_nar.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Семь вспышек... Изумруды разбросало по всему острову!',
+      file: 'comic_p1_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Очнувшись среди зелёных холмов Кроноса, Соник встречает Сейдж — кибер-стража древней системы. Сеть острова вышла из-под контроля и удерживает Тейлза внутри цифрового пространства.',
+      file: 'comic_p2_nar.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Остров в ловушке сбоя. Найди семь Изумрудов — только так ты освободишь Тейлза.',
+      file: 'comic_p2_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Над северной Цитаделью просыпается древний Титан «Гиганто». Когда-то он защищал остров, но теперь подпитывает барьер и никого не выпускает. Обычные удары его броню не пробьют.',
+      file: 'comic_p3_nar.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Пока «Гиганто» активен, путь с острова закрыт. Тебе нужна сила Супер-Формы.',
+      file: 'comic_p3_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Время выжать полную скорость! Исследуй Кронос и Город Арес, открывай порталы и проходи петли, собери все 7 Изумрудов Хаоса, пробуди золотую Супер-Форму и сокруши «Гиганто».',
+      file: 'comic_p4_nar.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Семь Изумрудов, гигантский босс и спасение Тейлза? Погнали!',
+      file: 'comic_p4_spc.mp3',
+    },
+  ],
+  comic_epilogue: [
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Главное Ядро распалось, и цифровой шторм над архипелагом наконец стих. Древний мегаполис Арес впервые за века увидел чистый рассвет.',
+      file: 'epilogue_p0_nar.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Сеть исцелена, Соник. Спасибо тебе и Тейлзу — этот мир теперь в надёжных руках.',
+      file: 'epilogue_p0_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Соник запрыгнул на крыло «Торнадо», и друзья взяли курс над бирюзовым океаном — туда, где среди золотых облаков сияют знакомые Зелёные Холмы.',
+      file: 'epilogue_p1_nar.mp3',
+    },
+    {
+      speaker: 'Тейлз',
+      text: 'Держись крепче, Соник! Впереди наша любимая долина и новые приключения!',
+      file: 'epilogue_p1_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Биплан пронёсся сквозь огромную мёртвую петлю классических Зелёных Холмов, мимо пальм, водопадов и парящих в небе островов.',
+      file: 'epilogue_p2_nar.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Вот это вид! Нет места круче родных Зелёных Холмов на полной скорости!',
+      file: 'epilogue_p2_spc.mp3',
+    },
+    {
+      speaker: 'Хроника Звездопада',
+      text: 'Семь Изумрудов Хаоса вернулись на покой, а титаны больше не угрожают островам. Но для Соника и Тейлза дорога всегда зовёт вперёд!',
+      file: 'epilogue_p3_nar.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Отличная вышла пробежка! Погнали дальше — к следующему горизонту!',
+      file: 'epilogue_p3_spc.mp3',
+    },
+  ],
 };
 
 const VOICE_FILE_MAP = new Map<string, string>();
@@ -145,7 +239,9 @@ class VoiceEngine {
   private activeSource: AudioBufferSourceNode | null = null;
   private activeGain: GainNode | null = null;
   private activeLineKey = '';
+  private loadingLineKey = '';
   private playToken = 0;
+  private seqGapTimer: number | null = null;
   private enabled = true;
   private muted = false;
   private prefetchedGroups = new Set<CutsceneVoiceGroup>();
@@ -166,6 +262,16 @@ class VoiceEngine {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public isSpeakingLine(speaker: string, text: string): boolean {
+    if (!this.enabled || this.muted) return false;
+    const key = this.keyOf(speaker, text);
+    if (!key) return false;
+    return (
+      this.loadingLineKey === key ||
+      (this.activeLineKey === key && this.activeSource !== null)
+    );
   }
 
   public setEnabled(next: boolean): void {
@@ -206,7 +312,7 @@ class VoiceEngine {
     return `${speaker.trim()}::${text.trim()}`;
   }
 
-  private fetchWav(speaker: string, text: string): Promise<ArrayBuffer | null> {
+  private fetchAudioFile(speaker: string, text: string): Promise<ArrayBuffer | null> {
     const key = this.keyOf(speaker, text);
     const cached = this.rawCache.get(key);
     if (cached) return Promise.resolve(cached);
@@ -243,7 +349,7 @@ class VoiceEngine {
     void (async () => {
       for (let i = 0; i < lines.length; i += 3) {
         const batch = lines.slice(i, i + 3);
-        await Promise.all(batch.map((l) => this.fetchWav(l.speaker, l.text)));
+        await Promise.all(batch.map((l) => this.fetchAudioFile(l.speaker, l.text)));
       }
     })();
   }
@@ -251,6 +357,11 @@ class VoiceEngine {
   public stop(): void {
     this.playToken += 1;
     this.activeLineKey = '';
+    this.loadingLineKey = '';
+    if (this.seqGapTimer !== null) {
+      window.clearTimeout(this.seqGapTimer);
+      this.seqGapTimer = null;
+    }
     if (this.activeSource) {
       const src = this.activeSource;
       const g = this.activeGain;
@@ -275,6 +386,86 @@ class VoiceEngine {
     this.onSpeakingChange?.(false);
   }
 
+  private async decodeAndStart(
+    speaker: string,
+    text: string,
+    token: number,
+    onDone?: () => void
+  ): Promise<void> {
+    const cleanText = text.trim();
+    const key = this.keyOf(speaker, cleanText);
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      this.loadingLineKey = '';
+      onDone?.();
+      return;
+    }
+
+    this.loadingLineKey = key;
+    let decoded = this.bufferCache.get(key);
+    if (!decoded) {
+      const raw = await this.fetchAudioFile(speaker, cleanText);
+      if (!raw || token !== this.playToken || !this.enabled) {
+        if (this.loadingLineKey === key) this.loadingLineKey = '';
+        return;
+      }
+      try {
+        decoded = await ctx.decodeAudioData(raw.slice(0));
+        this.bufferCache.set(key, decoded);
+      } catch {
+        if (this.loadingLineKey === key) this.loadingLineKey = '';
+        onDone?.();
+        return;
+      }
+    }
+
+    if (token !== this.playToken || !this.enabled) {
+      if (this.loadingLineKey === key) this.loadingLineKey = '';
+      return;
+    }
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore autoplay block
+      }
+    }
+    if (token !== this.playToken || !this.enabled) {
+      if (this.loadingLineKey === key) this.loadingLineKey = '';
+      return;
+    }
+
+    this.loadingLineKey = '';
+    const source = ctx.createBufferSource();
+    source.buffer = decoded;
+
+    const gain = ctx.createGain();
+    gain.gain.value = this.muted ? 0 : 1.0;
+
+    // Clean, uncolored voice path (zero robotic bandpass filtering)
+    source.connect(gain);
+    gain.connect(ctx.destination);
+
+    this.activeSource = source;
+    this.activeGain = gain;
+    this.onSpeakingChange?.(true);
+
+    source.onended = () => {
+      if (this.playToken === token) {
+        this.activeSource = null;
+        this.activeGain = null;
+        if (onDone) {
+          onDone();
+        } else {
+          this.onSpeakingChange?.(false);
+        }
+      }
+    };
+
+    source.start(0);
+  }
+
   public playLine(speaker: string, text: string): void {
     const cleanText = text.trim();
     if (!cleanText || !this.enabled) return;
@@ -285,77 +476,47 @@ class VoiceEngine {
     this.stop();
     this.activeLineKey = key;
     const token = this.playToken;
-    const isSosRadio = speaker.includes('SOS');
+    void this.decodeAndStart(speaker, cleanText, token);
+  }
 
-    void (async () => {
-      const ctx = this.ensureContext();
-      if (!ctx) return;
+  /**
+   * Plays an ordered queue of lines (e.g. comic narration followed by character dialogue)
+   * with a crisp 180ms pause between speakers, stopping immediately on user cancel/flip.
+   */
+  public playSequence(items: Array<{ speaker: string; text: string }>): void {
+    const clean = items
+      .map((it) => ({ speaker: it.speaker.trim(), text: it.text.trim() }))
+      .filter((it) => it.text.length > 0 && VOICE_FILE_MAP.has(this.keyOf(it.speaker, it.text)));
+    if (clean.length === 0 || !this.enabled) return;
 
-      let decoded = this.bufferCache.get(key);
-      if (!decoded) {
-        const raw = await this.fetchWav(speaker, cleanText);
-        if (!raw || token !== this.playToken || !this.enabled) return;
-        try {
-          decoded = await ctx.decodeAudioData(raw.slice(0));
-          this.bufferCache.set(key, decoded);
-        } catch {
-          return;
-        }
-      }
+    this.stop();
+    const token = this.playToken;
 
-      if (token !== this.playToken || !this.enabled) return;
-
-      if (ctx.state === 'suspended') {
-        try {
-          await ctx.resume();
-        } catch {
-          // ignore autoplay block
-        }
-      }
-      if (token !== this.playToken || !this.enabled) return;
-
-      const source = ctx.createBufferSource();
-      source.buffer = decoded;
-
-      const gain = ctx.createGain();
-      gain.gain.value = this.muted ? 0 : isSosRadio ? 0.92 : 1.0;
-
-      // Subtle hologram / radio link coloration for Tails' SOS transmission
-      if (isSosRadio) {
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 340;
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = 3600;
-        const peak = ctx.createBiquadFilter();
-        peak.type = 'peaking';
-        peak.frequency.value = 1450;
-        peak.gain.value = 3.5;
-        peak.Q.value = 1.6;
-        source.connect(hp);
-        hp.connect(lp);
-        lp.connect(peak);
-        peak.connect(gain);
-      } else {
-        source.connect(gain);
-      }
-
-      gain.connect(ctx.destination);
-      this.activeSource = source;
-      this.activeGain = gain;
-      this.onSpeakingChange?.(true);
-
-      source.onended = () => {
-        if (this.playToken === token) {
-          this.activeSource = null;
-          this.activeGain = null;
+    const step = (idx: number) => {
+      if (token !== this.playToken || !this.enabled || idx >= clean.length) {
+        if (token === this.playToken) {
+          this.activeLineKey = '';
           this.onSpeakingChange?.(false);
         }
-      };
+        return;
+      }
+      const item = clean[idx];
+      this.activeLineKey = this.keyOf(item.speaker, item.text);
+      void this.decodeAndStart(item.speaker, item.text, token, () => {
+        if (token !== this.playToken || !this.enabled) return;
+        if (idx + 1 >= clean.length) {
+          this.activeLineKey = '';
+          this.onSpeakingChange?.(false);
+          return;
+        }
+        this.seqGapTimer = window.setTimeout(() => {
+          this.seqGapTimer = null;
+          step(idx + 1);
+        }, 180);
+      });
+    };
 
-      source.start(0);
-    })();
+    step(0);
   }
 }
 
