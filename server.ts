@@ -1,9 +1,61 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
+
+// Audio TTS requires v1beta (SDK 3.0+ defaults to v1).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+interface VoiceProfile {
+  voice: string;
+  style: string;
+}
+
+const VOICE_PROFILES: Record<string, VoiceProfile> = {
+  Соник: {
+    voice: 'Puck',
+    style:
+      'Живая, харизматичная русская озвучка для приключенческой видеоигры. Юный, энергичный, уверенный в себе герой-подросток с лёгкой усмешкой, яркой дикцией и боевым драйвом. Говори естественно, бодро и с эмоциями, без роботизированности.',
+  },
+  Тейлз: {
+    voice: 'Zephyr',
+    style:
+      'Живая русская озвучка для видеоигры. Юный, светлый, искренний и умный мальчик-напарник. Тёплый звонкий голос с настоящей тревогой в экшене и радостью в финале. Говори естественно и эмоционально.',
+  },
+  'Тейлз (Сигнал SOS)': {
+    voice: 'Zephyr',
+    style:
+      'Живая русская озвучка. Юный напарник в панике и спешке передаёт экстренный сигнал SOS по цифровой связи: взволнованный, срочный, искренний голос, немного запыхавшийся, просящий о помощи.',
+  },
+  Сейдж: {
+    voice: 'Kore',
+    style:
+      'Живая русская озвучка для видеоигры. Загадочная юная девушка-ИИ: кристально чистый, спокойный, слегка неземной голос. Чёткая и собранная при предупреждениях, но мягкая и искренне благодарная в финале.',
+  },
+  'Хроника Звездопада': {
+    voice: 'Charon',
+    style:
+      'Эпичный, глубокий, кинематографичный голос русского рассказчика для вступления большой приключенческой игры. Бархатный баритон, выразительные паузы, чувство древней тайны и масштаба.',
+  },
+};
+
+const VOICE_CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'data', 'voice-cache');
+const voiceMemoryCache = new Map<string, Buffer>();
+const voiceInFlight = new Map<string, Promise<Buffer>>();
+const MAX_VOICE_MEM_CACHE = 48;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -435,6 +487,126 @@ async function startServer() {
       }
     }
     res.json({ rooms: list });
+  });
+
+  // REST API: Expressive Russian character voice acting via Gemini 3.8 Flash TTS (cached on disk & RAM)
+  app.options('/api/voice/tts', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.sendStatus(204);
+  });
+  app.post('/api/voice/tts', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const rawSpeaker = typeof req.body?.speaker === 'string' ? req.body.speaker.trim() : '';
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText || rawText.length > 360) {
+      res.status(400).json({ error: 'Invalid voice line text.' });
+      return;
+    }
+
+    const profile = VOICE_PROFILES[rawSpeaker] ?? VOICE_PROFILES['Соник'];
+    const speakerKey = VOICE_PROFILES[rawSpeaker] ? rawSpeaker : 'Соник';
+    const cacheKey = crypto
+      .createHash('sha1')
+      .update(`v1:${speakerKey}:${profile.voice}:${rawText}`)
+      .digest('hex');
+
+    const memHit = voiceMemoryCache.get(cacheKey);
+    if (memHit) {
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(memHit);
+      return;
+    }
+
+    const diskPath = path.join(VOICE_CACHE_DIR, `${cacheKey}.wav`);
+    try {
+      if (fs.existsSync(diskPath)) {
+        const diskBuf = fs.readFileSync(diskPath);
+        if (diskBuf.length > 44) {
+          if (voiceMemoryCache.size >= MAX_VOICE_MEM_CACHE) {
+            const firstKey = voiceMemoryCache.keys().next().value;
+            if (firstKey) voiceMemoryCache.delete(firstKey);
+          }
+          voiceMemoryCache.set(cacheKey, diskBuf);
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.send(diskBuf);
+          return;
+        }
+      }
+    } catch {
+      // Fall through to live generation if disk read fails
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+
+    try {
+      let pending = voiceInFlight.get(cacheKey);
+      if (!pending) {
+        pending = (async () => {
+          const interaction = await audioAi.interactions.create({
+            model: 'gemini-3.8-flash-tts',
+            input: [
+              {
+                type: 'text',
+                text: rawText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: profile.style,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: 'ru-RU',
+                  voice: profile.voice,
+                },
+              ],
+            },
+            store: false,
+          });
+          const b64 = interaction.output_audio?.data;
+          if (!b64) {
+            throw new Error('TTS returned empty audio payload.');
+          }
+          const wavBuffer = Buffer.from(b64, 'base64');
+          try {
+            fs.mkdirSync(VOICE_CACHE_DIR, { recursive: true });
+            fs.writeFileSync(diskPath, wavBuffer);
+          } catch {
+            // Non-fatal if cache directory is read-only
+          }
+          if (voiceMemoryCache.size >= MAX_VOICE_MEM_CACHE) {
+            const firstKey = voiceMemoryCache.keys().next().value;
+            if (firstKey) voiceMemoryCache.delete(firstKey);
+          }
+          voiceMemoryCache.set(cacheKey, wavBuffer);
+          return wavBuffer;
+        })();
+        voiceInFlight.set(cacheKey, pending);
+        pending.finally(() => {
+          voiceInFlight.delete(cacheKey);
+        });
+      }
+
+      const wav = await pending;
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(wav);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'TTS generation failed';
+      console.error('[TTS] error:', msg);
+      res.status(502).json({ error: msg });
+    }
   });
 
   let viteServer: { close: () => Promise<void> } | null = null;

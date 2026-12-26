@@ -1,12 +1,14 @@
-import { FastForward, Film } from 'lucide-react';
+import { FastForward, Film, Mic, MicOff } from 'lucide-react';
 import { CutsceneSnapshot } from '../game/types';
 
 interface CutsceneOverlayProps {
   cutscene: CutsceneSnapshot;
   onSkip: () => void;
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
 }
 
-export function CutsceneOverlay({ cutscene, onSkip }: CutsceneOverlayProps) {
+export function CutsceneOverlay({ cutscene, onSkip, voiceEnabled = true, onToggleVoice }: CutsceneOverlayProps) {
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between pointer-events-none select-none">
       {/* Top Translucent Airy Cinema Bar */}
@@ -28,14 +30,32 @@ export function CutsceneOverlay({ cutscene, onSkip }: CutsceneOverlayProps) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onSkip}
-          className="min-h-[42px] px-4 py-2 flex items-center gap-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 text-xs sm:text-sm font-semibold active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <span>Пропустить</span>
-          <FastForward className="w-4 h-4 text-sky-200" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onToggleVoice && (
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              title={voiceEnabled ? 'Выключить озвучку кат-сцен' : 'Включить озвучку кат-сцен'}
+              aria-label={voiceEnabled ? 'Выключить озвучку кат-сцен' : 'Включить озвучку кат-сцен'}
+              className={`min-h-[42px] px-3 py-2 flex items-center gap-1.5 rounded-xl border text-xs sm:text-sm font-semibold active:scale-95 transition-all whitespace-nowrap cursor-pointer ${
+                voiceEnabled
+                  ? 'bg-sky-400/20 hover:bg-sky-400/30 text-sky-100 border-sky-200/35'
+                  : 'bg-white/8 hover:bg-white/16 text-white/60 border-white/15'
+              }`}
+            >
+              {voiceEnabled ? <Mic className="w-4 h-4 text-sky-200" /> : <MicOff className="w-4 h-4 text-white/55" />}
+              <span className="hidden sm:inline">{voiceEnabled ? 'Озвучка' : 'Без голоса'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSkip}
+            className="min-h-[42px] px-4 py-2 flex items-center gap-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 text-xs sm:text-sm font-semibold active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+          >
+            <span>Пропустить</span>
+            <FastForward className="w-4 h-4 text-sky-200" />
+          </button>
+        </div>
       </header>
 
       {/* Subtle Atmospheric Cinema Edge Vignette */}

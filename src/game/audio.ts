@@ -114,6 +114,7 @@ class SoundEngine {
   private supersonicWindGain: GainNode | null = null;
 
   private muted = false;
+  private voiceDucking = false;
   private initialized = false;
   private recDest: MediaStreamAudioDestinationNode | null = null;
 
@@ -453,6 +454,14 @@ class SoundEngine {
     }
   }
 
+  public setVoiceDuck(active: boolean): void {
+    this.voiceDucking = active;
+    if (this.musicBus && this.ctx) {
+      const target = active ? 0.21 : 0.54;
+      this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, active ? 0.08 : 0.22);
+    }
+  }
+
   public isMuted(): boolean {
     return this.muted;
   }
@@ -528,7 +537,7 @@ class SoundEngine {
         this.modeSwitchTimer = window.setTimeout(() => {
           this.modeSwitchTimer = null;
           if (this.ctx && this.musicBus) {
-            this.musicBus.gain.setTargetAtTime(0.54, this.ctx.currentTime, 0.14);
+            this.musicBus.gain.setTargetAtTime(this.voiceDucking ? 0.21 : 0.54, this.ctx.currentTime, 0.14);
           }
         }, 120);
         this.nextNoteTime = Math.max(this.nextNoteTime, now + 0.06);

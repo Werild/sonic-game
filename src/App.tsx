@@ -19,6 +19,7 @@ import { StarfallGameEngine, STORY_CHAPTERS } from './game/engine';
 import { createDefaultCustomization } from './game/characters';
 import { CYBER_STAGES } from './game/cyberspace';
 import { soundEngine } from './game/audio';
+import { voiceEngine, detectCutsceneVoiceGroup } from './game/voice';
 import { yandexGames, YandexProfile, GhostSessionEntry, LeaderboardEntry, YandexDeviceType } from './game/yandex';
 import { TitleOverlay } from './components/TitleOverlay';
 import { MultiplayerLobbyOverlay } from './components/MultiplayerLobbyOverlay';
@@ -291,6 +292,7 @@ export default function App() {
     () => initialSave.current?.aaMode ?? 'fxaa'
   );
   const [muted, setMuted] = useState<boolean>(initialSave.current?.muted ?? false);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => voiceEngine.isEnabled());
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [cutscene, setCutscene] = useState<CutsceneSnapshot>(INITIAL_CUTSCENE);
   const [toast, setToast] = useState<string | null>(null);
@@ -420,96 +422,63 @@ export default function App() {
         lastCloudPayloadRef.current = serialized;
         void yandexGames.saveData(payload, flush);
       }
-      // Always check numeric stats separately so Yandex Cloud Stats stay synced even if throttled
-      void yandexGames.saveStats(
-        {
-          rings: data.rings,
-          emeralds: data.emeralds,
-          memoryTokens: data.memoryTokens,
-          chapterIndex: data.chapterIndex,
-          score: data.score,
-          cyberCleared: Object.keys(data.cyberRecords || {}).length,
-        },
-        flush
-      );
       void yandexGames.submitScore(eng.score, 'score', flush);
     }
   }, []);
 
-  const applyCloudBundle = useCallback(
-    (cloud: Partial<CloudSaveBundle> | null, profile?: YandexProfile, cloudStats?: Record<string, number> | null) => {
-      if (cloud?.progress || cloudStats) {
-        const localSave = latestSaveRef.current ?? loadSave();
-        const cloudSave: SavedProgress = cloud?.progress
-          ? { ...cloud.progress }
-          : {
-              rings: localSave?.rings ?? 0,
-              emeralds: localSave?.emeralds ?? 0,
-              memoryTokens: localSave?.memoryTokens ?? 0,
-              chapterIndex: localSave?.chapterIndex ?? 0,
-              score: localSave?.score ?? 0,
-              quality: localSave?.quality ?? qualityRef.current,
-              muted: localSave?.muted ?? mutedRef.current,
-              cyberRecords: localSave?.cyberRecords ?? {},
-              upgrades: localSave?.upgrades ?? DEFAULT_RING_UPGRADES,
-            };
+  const applyCloudBundle = useCallback((cloud: Partial<CloudSaveBundle> | null, profile?: YandexProfile) => {
+    if (cloud?.progress) {
+      const localSave = latestSaveRef.current ?? loadSave();
+      const cloudSave = cloud.progress;
 
-        if (cloudStats) {
-          cloudSave.rings = Math.max(cloudSave.rings || 0, Math.floor(cloudStats.rings || 0));
-          cloudSave.emeralds = Math.max(cloudSave.emeralds || 0, Math.floor(cloudStats.emeralds || 0));
-          cloudSave.memoryTokens = Math.max(cloudSave.memoryTokens || 0, Math.floor(cloudStats.memoryTokens || 0));
-          cloudSave.chapterIndex = Math.max(cloudSave.chapterIndex || 0, Math.floor(cloudStats.chapterIndex || 0));
-          cloudSave.score = Math.max(cloudSave.score || 0, Math.floor(cloudStats.score || 0));
+      const mergedRecs = mergeCyberRecords(localSave?.cyberRecords, cloudSave.cyberRecords);
+      cyberRecordsRef.current = mergedRecs;
+      setCyberRecords(mergedRecs);
+
+      const localUp = localSave?.upgrades ?? DEFAULT_RING_UPGRADES;
+      const cloudUp = cloudSave.upgrades ?? DEFAULT_RING_UPGRADES;
+      const mergedUpgrades: RingShopUpgrades = {
+        boostCapLevel: Math.max(localUp.boostCapLevel || 0, cloudUp.boostCapLevel || 0),
+        magnetLevel: Math.max(localUp.magnetLevel || 0, cloudUp.magnetLevel || 0),
+        speedLevel: Math.max(localUp.speedLevel || 0, cloudUp.speedLevel || 0),
+        damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
+        unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
+        activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
+        unlockedHats: Array.from(new Set([...(localUp.unlockedHats || []), ...(cloudUp.unlockedHats || [])])),
+        unlockedGear: Array.from(new Set([...(localUp.unlockedGear || []), ...(cloudUp.unlockedGear || [])])),
+        completedActivities: Array.from(
+          new Set([...(localUp.completedActivities || []), ...(cloudUp.completedActivities || [])])
+        ),
+        badges: Array.from(new Set([...(localUp.badges || []), ...(cloudUp.badges || [])])),
+      };
+      upgradesRef.current = mergedUpgrades;
+      setUpgrades(mergedUpgrades);
+      engineRef.current?.applyShopUpgrades(mergedUpgrades);
+
+      if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
+        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
+        latestSaveRef.current = mergedSave;
+        setHasSave(true);
+        try {
+          localStorage.setItem(SAVE_KEY, JSON.stringify(mergedSave));
+        } catch {
+          // ignore storage quota errors
         }
-
-        const mergedRecs = mergeCyberRecords(localSave?.cyberRecords, cloudSave.cyberRecords);
-        cyberRecordsRef.current = mergedRecs;
-        setCyberRecords(mergedRecs);
-
-        const localUp = localSave?.upgrades ?? DEFAULT_RING_UPGRADES;
-        const cloudUp = cloudSave.upgrades ?? DEFAULT_RING_UPGRADES;
-        const mergedUpgrades: RingShopUpgrades = {
-          boostCapLevel: Math.max(localUp.boostCapLevel || 0, cloudUp.boostCapLevel || 0),
-          magnetLevel: Math.max(localUp.magnetLevel || 0, cloudUp.magnetLevel || 0),
-          speedLevel: Math.max(localUp.speedLevel || 0, cloudUp.speedLevel || 0),
-          damageLevel: Math.max(localUp.damageLevel || 0, cloudUp.damageLevel || 0),
-          unlockedAuras: Array.from(new Set([...(localUp.unlockedAuras || []), ...(cloudUp.unlockedAuras || [])])),
-          activeAura: cloudUp.activeAura ?? localUp.activeAura ?? null,
-          unlockedHats: Array.from(new Set([...(localUp.unlockedHats || []), ...(cloudUp.unlockedHats || [])])),
-          unlockedGear: Array.from(new Set([...(localUp.unlockedGear || []), ...(cloudUp.unlockedGear || [])])),
-          completedActivities: Array.from(
-            new Set([...(localUp.completedActivities || []), ...(cloudUp.completedActivities || [])])
-          ),
-          badges: Array.from(new Set([...(localUp.badges || []), ...(cloudUp.badges || [])])),
-        };
-        upgradesRef.current = mergedUpgrades;
-        setUpgrades(mergedUpgrades);
-        engineRef.current?.applyShopUpgrades(mergedUpgrades);
-
-        if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
-          const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
-          latestSaveRef.current = mergedSave;
-          setHasSave(true);
-          try {
-            localStorage.setItem(SAVE_KEY, JSON.stringify(mergedSave));
-          } catch {
-            // ignore storage quota errors
-          }
-          if (cloudSave.quality || typeof cloudSave.rtxEnabled === 'boolean' || cloudSave.aaMode) {
-            const nextQ = cloudSave.quality ? normalizeGraphicsQuality(cloudSave.quality) : qualityRef.current;
-            const nextRtx = typeof cloudSave.rtxEnabled === 'boolean' ? cloudSave.rtxEnabled : rtxEnabledRef.current;
-            const nextAa: AntiAliasingMode = cloudSave.aaMode ?? aaModeRef.current;
-            setQuality(nextQ);
-            setRtxEnabled(nextRtx);
-            setAaMode(nextAa);
-            engineRef.current?.applyGraphicsSettings({ quality: nextQ, rtxEnabled: nextRtx, aaMode: nextAa });
-          }
-          if (typeof cloudSave.muted === 'boolean') {
-            setMuted(cloudSave.muted);
-            if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
-          }
+        if (cloudSave.quality || typeof cloudSave.rtxEnabled === 'boolean' || cloudSave.aaMode) {
+          const nextQ = cloudSave.quality ? normalizeGraphicsQuality(cloudSave.quality) : qualityRef.current;
+          const nextRtx = typeof cloudSave.rtxEnabled === 'boolean' ? cloudSave.rtxEnabled : rtxEnabledRef.current;
+          const nextAa: AntiAliasingMode = cloudSave.aaMode ?? aaModeRef.current;
+          setQuality(nextQ);
+          setRtxEnabled(nextRtx);
+          setAaMode(nextAa);
+          engineRef.current?.applyGraphicsSettings({ quality: nextQ, rtxEnabled: nextRtx, aaMode: nextAa });
+        }
+        if (typeof cloudSave.muted === 'boolean') {
+          setMuted(cloudSave.muted);
+          if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
         }
       }
+    }
 
     if (cloud?.mpProfile) {
       const charId = cloud.mpProfile.characterId || mpProfileRef.current.characterId;
@@ -673,7 +642,9 @@ export default function App() {
 
     const pauseForPlatform = () => {
       soundEngine.setMuted(true);
-      persistProgress(true);
+      if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+        persistProgress(true);
+      }
       const isManuallyPaused =
         screenRef.current !== 'playing' ||
         Boolean(dialogueRef.current) ||
@@ -722,14 +693,13 @@ export default function App() {
         unsubSdkPause = yandexGames.subscribePauseResume(pauseForPlatform, resumeFromPlatform);
         // Signal Game Ready immediately after SDK init so the menu/game never hangs waiting on network saves.
         yandexGames.ready();
-        const [cloud, cloudStats, reviewOk, shortcutOk] = await Promise.all([
+        const [cloud, reviewOk, shortcutOk] = await Promise.all([
           yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']),
-          yandexGames.loadStats(['rings', 'emeralds', 'memoryTokens', 'chapterIndex', 'score', 'cyberCleared']),
           yandexGames.checkCanReview(),
           yandexGames.checkCanShortcut(),
         ]);
         if (!active) return;
-        applyCloudBundle(cloud, profile, cloudStats);
+        applyCloudBundle(cloud, profile);
         setCanReview(reviewOk);
         setCanShortcut(shortcutOk);
       }
@@ -744,7 +714,9 @@ export default function App() {
     };
     const onBlur = () => {
       soundEngine.setMuted(true);
-      persistProgress(true);
+      if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+        persistProgress(true);
+      }
     };
     const onFocus = () => {
       if (!document.hidden) {
@@ -980,7 +952,44 @@ export default function App() {
     const next = !muted;
     setMuted(next);
     soundEngine.setMuted(next);
+    voiceEngine.setMuted(next);
   };
+
+  const handleToggleVoice = () => {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    voiceEngine.setEnabled(next);
+    if (next && screen === 'cutscene' && cutscene.active && cutscene.subtitle) {
+      voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
+    }
+  };
+
+  useEffect(() => {
+    voiceEngine.setSpeakingListener((speaking) => {
+      soundEngine.setVoiceDuck(speaking);
+    });
+    return () => {
+      voiceEngine.stop();
+      voiceEngine.setSpeakingListener(null);
+      soundEngine.setVoiceDuck(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    voiceEngine.setMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    if (screen === 'cutscene' && cutscene.active && cutscene.subtitle) {
+      const group = detectCutsceneVoiceGroup(cutscene.sceneTitle, cutscene.subtitle);
+      if (voiceEnabled) {
+        voiceEngine.prefetchGroup(group);
+        voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
+      }
+    } else {
+      voiceEngine.stop();
+    }
+  }, [screen, cutscene.active, cutscene.sceneTitle, cutscene.speaker, cutscene.subtitle, voiceEnabled]);
 
   const handleStartNew = () => {
     soundEngine.init();
@@ -991,6 +1000,9 @@ export default function App() {
     setDialogue(null);
     setComicReplayReturn(null);
     soundEngine.setMusicMode('title', 0.55);
+    if (voiceEnabled) {
+      voiceEngine.prefetchGroup('intro');
+    }
     engineRef.current?.startComicStory(0);
     setScreen('story_comic');
   };
@@ -1058,11 +1070,8 @@ export default function App() {
     const profile = await yandexGames.requestAuth();
     setYandexProfile(profile);
     if (profile.authorized) {
-      const [cloud, cloudStats] = await Promise.all([
-        yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']),
-        yandexGames.loadStats(['rings', 'emeralds', 'memoryTokens', 'chapterIndex', 'score', 'cyberCleared']),
-      ]);
-      applyCloudBundle(cloud, profile, cloudStats);
+      const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
+      applyCloudBundle(cloud, profile);
       const reviewOk = await yandexGames.checkCanReview();
       setCanReview(reviewOk);
       showToast(
@@ -1414,7 +1423,12 @@ export default function App() {
       {screen === 'cutscene' && (
         <CutsceneOverlay
           cutscene={cutscene}
-          onSkip={() => engineRef.current?.skipIntroCutscene()}
+          onSkip={() => {
+            voiceEngine.stop();
+            engineRef.current?.skipIntroCutscene();
+          }}
+          voiceEnabled={voiceEnabled}
+          onToggleVoice={handleToggleVoice}
         />
       )}
 
