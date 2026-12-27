@@ -3501,7 +3501,7 @@ export class StarfallGameEngine {
 
     this.physics.resetPosition();
     this.physics.position.y = this.sampleWorldGroundHeight(0, 48) + 0.52;
-    this.rings = 15;
+    this.rings = fullCampaign ? 15 : Math.max(this.rings, 15);
     this.hp = 100;
     this.comboCount = 0;
     this.boostIntensity = 0;

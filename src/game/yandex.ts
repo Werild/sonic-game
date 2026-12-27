@@ -509,25 +509,31 @@ class YandexGamesService {
     if (!force && now - this.lastScoreSentAt < 5000) return false;
 
     this.lastScoreSentAt = now;
-    this.lastSubmittedScore = rounded;
 
     try {
       if (typeof this.ysdk.isAvailableMethod === 'function') {
         const available = await this.ysdk.isAvailableMethod('leaderboards.setScore');
-        if (!available) return false;
+        if (!available) {
+          this.lastScoreSentAt = 0;
+          return false;
+        }
       }
 
       if (this.ysdk.leaderboards?.setScore) {
         await this.ysdk.leaderboards.setScore(leaderboardName, rounded);
+        this.lastSubmittedScore = Math.max(this.lastSubmittedScore, rounded);
         return true;
       } else if (this.ysdk.getLeaderboards) {
         const lb = await this.ysdk.getLeaderboards();
         await lb.setLeaderboardScore(leaderboardName, rounded);
+        this.lastSubmittedScore = Math.max(this.lastSubmittedScore, rounded);
         return true;
       }
+      this.lastScoreSentAt = 0;
       return false;
     } catch {
-      // Leaderboard might not be configured in the console yet; ignore silently.
+      // Allow retry on the next save or milestone instead of permanently poisoning lastSubmittedScore.
+      this.lastScoreSentAt = 0;
       return false;
     }
   }

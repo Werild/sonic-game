@@ -239,6 +239,10 @@ export default function App() {
 
   const initialSave = useRef<SavedProgress | null>(loadSave());
   const latestSaveRef = useRef<SavedProgress | null>(initialSave.current);
+  const engineHydratedRef = useRef<boolean>(false);
+  const bestScoreRef = useRef<number>(
+    Math.max(initialSave.current?.bestScore ?? 0, initialSave.current?.score ?? 0)
+  );
   const initialMp = useRef<SavedMpProfile>(loadMpProfile());
   const isTouchInitially = useRef<boolean>(detectTouchDevice());
 
@@ -397,12 +401,31 @@ export default function App() {
   const persistProgress = useCallback((flush = false) => {
     const eng = engineRef.current;
     if (!eng) return;
+    const prevSave = latestSaveRef.current ?? loadSave();
+    const useLiveEngine = engineHydratedRef.current;
+    // Never overwrite saved rings/emeralds/score with unstarted title-screen defaults.
+    if (!useLiveEngine && !prevSave) {
+      return;
+    }
+    const rings = useLiveEngine ? Math.max(0, Math.floor(eng.rings)) : Math.max(0, Math.floor(prevSave?.rings ?? 0));
+    const emeralds = useLiveEngine ? Math.max(0, Math.floor(eng.emeralds)) : Math.max(0, Math.floor(prevSave?.emeralds ?? 0));
+    const memoryTokens = useLiveEngine
+      ? Math.max(0, Math.floor(eng.memoryTokens))
+      : Math.max(0, Math.floor(prevSave?.memoryTokens ?? 0));
+    const chapterIndex = useLiveEngine
+      ? Math.max(0, Math.floor(eng.chapterIndex))
+      : Math.max(0, Math.floor(prevSave?.chapterIndex ?? 0));
+    const score = useLiveEngine ? Math.max(0, Math.floor(eng.score)) : Math.max(0, Math.floor(prevSave?.score ?? 0));
+    const nextBestScore = Math.max(bestScoreRef.current, prevSave?.bestScore ?? 0, prevSave?.score ?? 0, score);
+    bestScoreRef.current = nextBestScore;
+
     const data: SavedProgress = {
-      rings: eng.rings,
-      emeralds: eng.emeralds,
-      memoryTokens: eng.memoryTokens,
-      chapterIndex: eng.chapterIndex,
-      score: eng.score,
+      rings,
+      emeralds,
+      memoryTokens,
+      chapterIndex,
+      score,
+      bestScore: nextBestScore,
       quality: qualityRef.current,
       rtxEnabled: rtxEnabledRef.current,
       aaMode: aaModeRef.current,
@@ -448,7 +471,7 @@ export default function App() {
       }
 
       const statsPayload: Record<string, number> = {
-        score: Math.max(0, Math.floor(data.score || 0)),
+        score: Math.max(0, Math.floor(nextBestScore)),
         rings: Math.max(0, Math.floor(data.rings || 0)),
         emeralds: Math.max(0, Math.floor(data.emeralds || 0)),
         memoryTokens: Math.max(0, Math.floor(data.memoryTokens || 0)),
@@ -472,7 +495,7 @@ export default function App() {
         });
       }
 
-      void yandexGames.submitScore(eng.score, 'score', flush);
+      void yandexGames.submitScore(nextBestScore, 'score', flush);
     }
   }, []);
 
@@ -505,8 +528,22 @@ export default function App() {
       setUpgrades(mergedUpgrades);
       engineRef.current?.applyShopUpgrades(mergedUpgrades);
 
+      const mergedBestScore = Math.max(
+        bestScoreRef.current,
+        localSave?.bestScore ?? 0,
+        localSave?.score ?? 0,
+        cloudSave.bestScore ?? 0,
+        cloudSave.score ?? 0
+      );
+      bestScoreRef.current = mergedBestScore;
+
       if (!localSave || getProgressRank(cloudSave) > getProgressRank(localSave)) {
-        const mergedSave: SavedProgress = { ...cloudSave, cyberRecords: mergedRecs, upgrades: mergedUpgrades };
+        const mergedSave: SavedProgress = {
+          ...cloudSave,
+          bestScore: mergedBestScore,
+          cyberRecords: mergedRecs,
+          upgrades: mergedUpgrades,
+        };
         latestSaveRef.current = mergedSave;
         setHasSave(true);
         try {
@@ -527,6 +564,22 @@ export default function App() {
           setMuted(cloudSave.muted);
           if (!document.hidden) soundEngine.setMuted(cloudSave.muted);
         }
+      } else if (localSave && mergedBestScore > (localSave.bestScore ?? 0)) {
+        const updatedLocal: SavedProgress = {
+          ...localSave,
+          bestScore: mergedBestScore,
+          cyberRecords: mergedRecs,
+          upgrades: mergedUpgrades,
+        };
+        latestSaveRef.current = updatedLocal;
+        try {
+          localStorage.setItem(SAVE_KEY, JSON.stringify(updatedLocal));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      if (mergedBestScore > 0 && profile?.authorized) {
+        void yandexGames.submitScore(mergedBestScore, 'score', true);
       }
     }
 
@@ -1113,6 +1166,7 @@ export default function App() {
     }
     engineRef.current?.exitMultiplayerMode();
     engineRef.current?.resetWorldRun(true);
+    engineHydratedRef.current = true;
     setScreen('cutscene');
     engineRef.current?.startIntroCutscene();
   };
@@ -1128,7 +1182,12 @@ export default function App() {
   const handleOpenLeaderboard = useCallback(async () => {
     setLeaderboardOpen(true);
     setLeaderboardLoading(true);
-    const localBest = Math.max(engineRef.current?.score ?? 0, latestSaveRef.current?.score ?? 0);
+    const localBest = Math.max(
+      bestScoreRef.current,
+      engineRef.current?.score ?? 0,
+      latestSaveRef.current?.bestScore ?? 0,
+      latestSaveRef.current?.score ?? 0
+    );
     const entries = await yandexGames.getLeaderboardEntries(
       'score',
       localBest,
@@ -1202,6 +1261,7 @@ export default function App() {
         upgradesRef.current
       );
     }
+    engineHydratedRef.current = true;
     setScreen('playing');
     engineRef.current?.setPaused(false, false);
   };
@@ -1245,6 +1305,7 @@ export default function App() {
         engineRef.current?.applyShopUpgrades(upgradesRef.current);
       }
       engineRef.current?.refillBoostAndHp();
+      engineHydratedRef.current = true;
       setScreen('playing');
     }
   };

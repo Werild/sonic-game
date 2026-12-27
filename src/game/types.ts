@@ -506,6 +506,7 @@ export interface SavedProgress {
   memoryTokens: number;
   chapterIndex: number;
   score: number;
+  bestScore?: number;
   quality: GraphicsQuality | 'ultra4k' | 'performance';
   rtxEnabled?: boolean;
   aaMode?: AntiAliasingMode;
