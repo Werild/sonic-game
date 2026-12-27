@@ -506,6 +506,7 @@ export class StarfallGameEngine {
   private sageComm: HudSnapshot['sageComm'] = null;
   private sageCommTimer = 0;
   private triggeredComms = new Set<string>();
+  private npcGreetCooldowns = new Map<string, number>();
   private sageRelocated = false;
   private cutsceneActive = false;
   private cutsceneElapsed = 0;
@@ -3532,6 +3533,7 @@ export class StarfallGameEngine {
       this.activatedObelisks = 0;
       this.defeatedPatrolSet.clear();
       this.triggeredComms.clear();
+      this.npcGreetCooldowns.clear();
       this.sageComm = null;
       this.sageCommTimer = 0;
       this.sageRelocated = false;
@@ -4632,6 +4634,7 @@ export class StarfallGameEngine {
     this.rescuedKocos = 0;
     this.activatedObelisks = 0;
     this.defeatedPatrolSet.clear();
+    this.npcGreetCooldowns.clear();
     this.sageComm = null;
     this.sageCommTimer = 0;
     this.sageRelocated = false;
@@ -6809,13 +6812,50 @@ export class StarfallGameEngine {
         }
       }
 
+      for (const [key, rem] of this.npcGreetCooldowns) {
+        if (rem <= dt) this.npcGreetCooldowns.delete(key);
+        else this.npcGreetCooldowns.set(key, rem - dt);
+      }
+
       for (const npc of this.world.npcs) {
-        if (npc.position.distanceTo(pPos) < 5.2) {
+        const npcDist = npc.position.distanceTo(pPos);
+        if (npcDist < 5.2) {
           interactPrompt = `[G] Поговорить: ${npc.name}`;
           if (this.queuedInteract) {
             npc.talked = true;
             this.onDialogueTrigger(npc.dialogue);
+            continue;
           }
+        }
+        if (
+          (npc.id === 'npc_tails' || npc.id === 'npc_sage') &&
+          npcDist < 10.5 &&
+          !this.paused &&
+          !this.cutsceneActive &&
+          !this.comicActive &&
+          !this.npcGreetCooldowns.has(npc.id)
+        ) {
+          const isAres = this.currentWorldZone === 'ares_city';
+          const greetSpeaker: 'Тейлз' | 'Сейдж' = npc.id === 'npc_tails' ? 'Тейлз' : 'Сейдж';
+          const greetText =
+            npc.id === 'npc_tails'
+              ? isAres
+                ? 'Хей, Соник! Радар уже работает — подойди!'
+                : 'Эй, Соник! Сюда! Мне нужна твоя помощь!'
+              : isAres
+              ? 'Соник... рада видеть тебя. Я готова помочь.'
+              : 'Стой, Соник. У меня есть важные данные об острове.';
+          const played = voiceEngine.playNpcGreeting(greetSpeaker, greetText);
+          if (this.sageCommTimer <= 0) {
+            this.sageComm = {
+              speaker: greetSpeaker,
+              portrait: npc.id === 'npc_tails' ? 'tails' : 'sage',
+              text: greetText,
+              tone: npc.id === 'npc_tails' ? 'info' : 'warn',
+            };
+            this.sageCommTimer = 4.5;
+          }
+          this.npcGreetCooldowns.set(npc.id, played ? 32 : 12);
         }
       }
     }

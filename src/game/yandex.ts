@@ -59,6 +59,8 @@ interface YandexPlayer {
   getUniqueID?: () => string;
   getData: (keys?: string[]) => Promise<Record<string, unknown>>;
   setData: (data: Record<string, unknown>, flush?: boolean) => Promise<void>;
+  getStats?: (keys?: string[]) => Promise<Record<string, number>>;
+  setStats?: (stats: Record<string, number>) => Promise<void>;
 }
 
 interface YandexSDK {
@@ -431,7 +433,7 @@ class YandexGamesService {
     if (!this.player) return null;
     try {
       const data = await this.player.getData(keys);
-      if (data && typeof data === 'object') {
+      if (data && typeof data === 'object' && Object.keys(data).length > 0) {
         return data as Partial<T>;
       }
       return null;
@@ -441,9 +443,57 @@ class YandexGamesService {
   }
 
   async saveData(data: Record<string, unknown>, flush = false): Promise<boolean> {
-    if (!this.player) return false;
+    if (!this.player || !data || typeof data !== 'object') return false;
     try {
+      const serialized = JSON.stringify(data);
+      const byteSize =
+        typeof TextEncoder !== 'undefined'
+          ? new TextEncoder().encode(serialized).length
+          : serialized.length * 2;
+      // Yandex Games SDK player.setData limit is 200 KB per player.
+      if (byteSize > 200 * 1024) {
+        return false;
+      }
       await this.player.setData(data, flush);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadStats(keys?: string[]): Promise<Record<string, number> | null> {
+    if (!this.player || typeof this.player.getStats !== 'function') return null;
+    try {
+      const stats = await this.player.getStats(keys);
+      if (stats && typeof stats === 'object' && Object.keys(stats).length > 0) {
+        return stats;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveStats(stats: Record<string, number>): Promise<boolean> {
+    if (!this.player || typeof this.player.setStats !== 'function' || !stats || typeof stats !== 'object') {
+      return false;
+    }
+    try {
+      const sanitized: Record<string, number> = {};
+      for (const [key, value] of Object.entries(stats)) {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          sanitized[key] = Math.max(0, Math.floor(value));
+        }
+      }
+      if (Object.keys(sanitized).length === 0) return false;
+      const serialized = JSON.stringify(sanitized);
+      const byteSize =
+        typeof TextEncoder !== 'undefined'
+          ? new TextEncoder().encode(serialized).length
+          : serialized.length * 2;
+      // Yandex Games SDK player.setStats limit is 10 KB per player.
+      if (byteSize > 10 * 1024) return false;
+      await this.player.setStats(sanitized);
       return true;
     } catch {
       return false;

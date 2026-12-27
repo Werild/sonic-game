@@ -4,7 +4,13 @@ export interface VoiceLineSpec {
   file: string;
 }
 
-export type CutsceneVoiceGroup = 'intro' | 'city' | 'ending' | 'comic_prologue' | 'comic_epilogue';
+export type CutsceneVoiceGroup =
+  | 'intro'
+  | 'city'
+  | 'ending'
+  | 'comic_prologue'
+  | 'comic_epilogue'
+  | 'npc_dialogues';
 
 /**
  * Exact 1-to-1 line list matching the cutscene subtitles in src/game/engine.ts
@@ -197,6 +203,120 @@ export const CUTSCENE_VOICE_LINES: Record<CutsceneVoiceGroup, VoiceLineSpec[]> =
       file: 'epilogue_p3_spc.mp3',
     },
   ],
+  npc_dialogues: [
+    // Kronos Tails NPC
+    {
+      speaker: 'Тейлз',
+      text: 'Соник! Ты слышишь меня?! Кибер-портал запер меня внутри цифрового пространства острова — эта голограмма лишь слабый сигнал SOS!',
+      file: 'npc_k_tails_0.mp3',
+    },
+    {
+      speaker: 'Тейлз',
+      text: 'Вход в Кибер-Тюрьму запечатал Титан «Гиганто». Беги вверх по Первому Монолиту [Shift], собери все 7 Изумрудов Хаоса и сокруши колосса — тогда откроется портал спасения!',
+      file: 'npc_k_tails_1.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Держись, Тейлз! Я соберу все Изумруды, разберусь с «Гиганто» и обязательно вытащу тебя оттуда!',
+      file: 'npc_k_tails_2.mp3',
+    },
+    // Kronos Sage NPC
+    {
+      speaker: 'Сейдж',
+      text: 'Предупреждение. Ты вторгся в закрытый сектор Звёздного Рубежа. Твоя кинетическая сигнатура нестабильна.',
+      file: 'npc_k_sage_0.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Бронированные Стражи невосприимчивы к прямым ударам. Зажми [E], чтобы очертить вокруг них кольцо Циклопа (Cyloop) и разрушить их силовой барьер.',
+      file: 'npc_k_sage_1.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Ценю подсказку, Сейдж. Кто бы ты ни была — я соберу все 7 Изумрудов Хаоса и остановлю Колосса «Гиганто» на северной цитадели.',
+      file: 'npc_k_sage_2.mp3',
+    },
+    // Ares City Tails NPC
+    {
+      speaker: 'Тейлз',
+      text: 'Спасибо, что вытащил меня из Кибер-Тюрьмы, Соник! Но после падения «Гиганто» радар засёк Главное Ядро сбоя прямо под этим заросшим мегаполисом!',
+      file: 'npc_a_tails_0.mp3',
+    },
+    {
+      speaker: 'Тейлз',
+      text: 'Крылатый «Виверн» подбил «Торнадо», пока я пытался заглушить сигнал! Собери 7 Эхо-Изумрудов по небоскрёбам [Shift] и джунглям — я подготовлю стабилизатор!',
+      file: 'npc_a_tails_1.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Раз ты снова на свободе, этот шторм нам не страшен! Заберу Изумруды и поставлю точку в истории с «Виверном»!',
+      file: 'npc_a_tails_2.mp3',
+    },
+    // Ares City Sage NPC
+    {
+      speaker: 'Сейдж',
+      text: 'Я ошибалась, считая вас угрозой. «Виверн» вышел из-под контроля и готовит полную цифровую перезапись всего архипелага.',
+      file: 'npc_a_sage_0.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Собери 7 Эхо-Изумрудов, пробуди Супер-Форму [T] и уничтожь барьер «Виверна» — тогда я навсегда стабилизирую сеть Древних и открою вам путь домой.',
+      file: 'npc_a_sage_1.mp3',
+    },
+    // Relocated Kronos Sage NPC
+    {
+      speaker: 'Сейдж',
+      text: 'Невероятно... 4 из 7 Изумрудов Хаоса уже у тебя. Я перенаправила защитные протоколы Цитадели, чтобы ты мог пройти.',
+      file: 'npc_rk_sage_0.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Доктор Эггман не хотел бы разрушения этих островов. Собери оставшиеся Изумруды и останови Гиганто!',
+      file: 'npc_rk_sage_1.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Понял тебя, Сейдж. Осталось совсем немного — я освобожу этот остров!',
+      file: 'npc_rk_sage_2.mp3',
+    },
+    // Relocated Ares Sage NPC
+    {
+      speaker: 'Сейдж',
+      text: 'Соник, ты собрал уже 4 из 7 Изумрудов Хаоса в секторе Арес. Мои прогнозы твоей выживаемости растут.',
+      file: 'npc_ra_sage_0.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Виверн реагирует на резонанс Изумрудов. Как только соберёшь все семь и примешь Супер-Форму [T] — бей в голову и пробивай щит.',
+      file: 'npc_ra_sage_1.mp3',
+    },
+    {
+      speaker: 'Соник',
+      text: 'Ты уже звучишь почти как союзник, Сейдж. Скоро увидимся на финальной дуэли!',
+      file: 'npc_ra_sage_2.mp3',
+    },
+    // Proximity greetings when approaching Tails or Sage in-game
+    {
+      speaker: 'Тейлз',
+      text: 'Эй, Соник! Сюда! Мне нужна твоя помощь!',
+      file: 'greet_k_tails.mp3',
+    },
+    {
+      speaker: 'Тейлз',
+      text: 'Хей, Соник! Радар уже работает — подойди!',
+      file: 'greet_a_tails.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Стой, Соник. У меня есть важные данные об острове.',
+      file: 'greet_k_sage.mp3',
+    },
+    {
+      speaker: 'Сейдж',
+      text: 'Соник... рада видеть тебя. Я готова помочь.',
+      file: 'greet_a_sage.mp3',
+    },
+  ],
 };
 
 const VOICE_FILE_MAP = new Map<string, string>();
@@ -204,6 +324,30 @@ for (const lines of Object.values(CUTSCENE_VOICE_LINES)) {
   for (const line of lines) {
     VOICE_FILE_MAP.set(`${line.speaker.trim()}::${line.text.trim()}`, line.file);
   }
+}
+
+const DYNAMIC_VOICE_PATTERNS: Array<{ speaker: string; pattern: RegExp; file: string }> = [
+  {
+    speaker: 'Сейдж',
+    pattern: /^Невероятно\.\.\.\s*\d+\s*из\s*7\s*Изумрудов\s*Хаоса\s*уже\s*у\s*тебя\./i,
+    file: 'npc_rk_sage_0.mp3',
+  },
+  {
+    speaker: 'Сейдж',
+    pattern: /^Соник,\s*ты\s*собрал\s*уже\s*\d+\s*из\s*7\s*Изумрудов\s*Хаоса\s*в\s*секторе\s*Арес\./i,
+    file: 'npc_ra_sage_0.mp3',
+  },
+];
+
+function resolveVoiceFile(speaker: string, text: string): string | null {
+  const s = speaker.trim();
+  const t = text.trim();
+  const exact = VOICE_FILE_MAP.get(`${s}::${t}`);
+  if (exact) return exact;
+  for (const rule of DYNAMIC_VOICE_PATTERNS) {
+    if (rule.speaker === s && rule.pattern.test(t)) return rule.file;
+  }
+  return null;
 }
 
 export function detectCutsceneVoiceGroup(sceneTitle: string, subtitle: string): CutsceneVoiceGroup {
@@ -264,6 +408,11 @@ class VoiceEngine {
     return this.enabled;
   }
 
+  public isSpeaking(): boolean {
+    if (!this.enabled || this.muted) return false;
+    return this.loadingLineKey !== '' || this.activeSource !== null;
+  }
+
   public isSpeakingLine(speaker: string, text: string): boolean {
     if (!this.enabled || this.muted) return false;
     const key = this.keyOf(speaker, text);
@@ -317,7 +466,7 @@ class VoiceEngine {
     const cached = this.rawCache.get(key);
     if (cached) return Promise.resolve(cached);
 
-    const file = VOICE_FILE_MAP.get(key);
+    const file = resolveVoiceFile(speaker, text);
     if (!file) return Promise.resolve(null);
 
     const existing = this.inFlight.get(key);
@@ -325,7 +474,7 @@ class VoiceEngine {
 
     const p = (async () => {
       try {
-        const res = await fetch(`./audio/voice/${file}`);
+        const res = await fetch(`./audio/voice/${file}?v=2`);
         if (!res.ok) return null;
         const buf = await res.arrayBuffer();
         if (buf.byteLength <= 128) return null;
@@ -469,6 +618,7 @@ class VoiceEngine {
   public playLine(speaker: string, text: string): void {
     const cleanText = text.trim();
     if (!cleanText || !this.enabled) return;
+    if (!resolveVoiceFile(speaker, cleanText)) return;
 
     const key = this.keyOf(speaker, cleanText);
     if (key === this.activeLineKey) return;
@@ -480,13 +630,34 @@ class VoiceEngine {
   }
 
   /**
+   * Plays a short proximity greeting when walking near Tails or Sage without
+   * interrupting any voice line currently playing.
+   */
+  public playNpcGreeting(speaker: string, text: string): boolean {
+    const cleanText = text.trim();
+    if (!cleanText || !this.enabled || this.muted) return false;
+    if (this.isSpeaking()) return false;
+    if (!resolveVoiceFile(speaker, cleanText)) return false;
+
+    this.activeLineKey = this.keyOf(speaker, cleanText);
+    const token = this.playToken;
+    void this.decodeAndStart(speaker, cleanText, token, () => {
+      if (this.playToken === token) {
+        this.activeLineKey = '';
+        this.onSpeakingChange?.(false);
+      }
+    });
+    return true;
+  }
+
+  /**
    * Plays an ordered queue of lines (e.g. comic narration followed by character dialogue)
    * with a crisp 180ms pause between speakers, stopping immediately on user cancel/flip.
    */
   public playSequence(items: Array<{ speaker: string; text: string }>): void {
     const clean = items
       .map((it) => ({ speaker: it.speaker.trim(), text: it.text.trim() }))
-      .filter((it) => it.text.length > 0 && VOICE_FILE_MAP.has(this.keyOf(it.speaker, it.text)));
+      .filter((it) => it.text.length > 0 && resolveVoiceFile(it.speaker, it.text) !== null);
     if (clean.length === 0 || !this.enabled) return;
 
     this.stop();

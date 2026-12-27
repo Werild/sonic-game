@@ -206,7 +206,8 @@ function getProgressRank(save: SavedProgress | null | undefined): number {
     (save.memoryTokens || 0) * 1000 +
     (save.chapterIndex || 0) * 500 +
     stageBonus +
-    (save.score || 0)
+    (save.score || 0) +
+    (save.rings || 0)
   );
 }
 
@@ -364,6 +365,11 @@ export default function App() {
   const yandexInitializedRef = useRef<boolean>(false);
   const lastCloudSaveAtRef = useRef<number>(0);
   const lastCloudPayloadRef = useRef<string>('');
+  const cloudSaveInFlightRef = useRef<boolean>(false);
+  const pendingCloudFlushRef = useRef<boolean>(false);
+  const lastCloudStatsAtRef = useRef<number>(0);
+  const lastCloudStatsPayloadRef = useRef<string>('');
+  const statsSaveInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -416,13 +422,56 @@ export default function App() {
       const payload = { progress: data, mpProfile: mpProfileRef.current };
       const serialized = JSON.stringify(payload);
       const now = Date.now();
-      // Yandex Player.setData rejects identical payloads; even a forced flush
-      // must not resend data that has not changed since the previous save.
+      // Respect Yandex Games SDK rate limits (max 100 req / 5 min) and avoid
+      // resending identical payloads. Only commit lastCloudPayloadRef after
+      // player.setData resolves true so failed writes retry automatically.
       if (serialized !== lastCloudPayloadRef.current && (flush || now - lastCloudSaveAtRef.current >= 10000)) {
-        lastCloudSaveAtRef.current = now;
-        lastCloudPayloadRef.current = serialized;
-        void yandexGames.saveData(payload, flush);
+        if (cloudSaveInFlightRef.current) {
+          if (flush) pendingCloudFlushRef.current = true;
+        } else {
+          cloudSaveInFlightRef.current = true;
+          lastCloudSaveAtRef.current = now;
+          void yandexGames.saveData(payload, flush).then((ok) => {
+            cloudSaveInFlightRef.current = false;
+            if (ok) {
+              lastCloudPayloadRef.current = serialized;
+            } else {
+              // Allow retry on the next autosave or milestone flush.
+              lastCloudSaveAtRef.current = 0;
+            }
+            if (pendingCloudFlushRef.current) {
+              pendingCloudFlushRef.current = false;
+              persistProgress(true);
+            }
+          });
+        }
       }
+
+      const statsPayload: Record<string, number> = {
+        score: Math.max(0, Math.floor(data.score || 0)),
+        rings: Math.max(0, Math.floor(data.rings || 0)),
+        emeralds: Math.max(0, Math.floor(data.emeralds || 0)),
+        memoryTokens: Math.max(0, Math.floor(data.memoryTokens || 0)),
+        chapter: Math.max(0, Math.floor(data.chapterIndex || 0)),
+      };
+      const statsSerialized = JSON.stringify(statsPayload);
+      if (
+        !statsSaveInFlightRef.current &&
+        statsSerialized !== lastCloudStatsPayloadRef.current &&
+        (flush || now - lastCloudStatsAtRef.current >= 10000)
+      ) {
+        statsSaveInFlightRef.current = true;
+        lastCloudStatsAtRef.current = now;
+        void yandexGames.saveStats(statsPayload).then((ok) => {
+          statsSaveInFlightRef.current = false;
+          if (ok) {
+            lastCloudStatsPayloadRef.current = statsSerialized;
+          } else {
+            lastCloudStatsAtRef.current = 0;
+          }
+        });
+      }
+
       void yandexGames.submitScore(eng.score, 'score', flush);
     }
   }, []);
@@ -734,6 +783,11 @@ export default function App() {
         soundEngine.setMuted(mutedRef.current);
       }
     };
+    const onPageHide = () => {
+      if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+        persistProgress(true);
+      }
+    };
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -743,6 +797,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('contextmenu', onContextMenu);
     return () => {
       active = false;
@@ -750,6 +805,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('contextmenu', onContextMenu);
     };
   }, [applyCloudBundle, persistProgress]);
@@ -921,6 +977,7 @@ export default function App() {
           return;
         }
         if (dialogue) {
+          voiceEngine.stop();
           setDialogue(null);
           engineRef.current?.setPaused(false, false);
         } else if (screen === 'playing') {
@@ -970,8 +1027,13 @@ export default function App() {
     const next = !voiceEnabled;
     setVoiceEnabled(next);
     voiceEngine.setEnabled(next);
-    if (next && screen === 'cutscene' && cutscene.active && cutscene.subtitle) {
-      voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
+    if (next) {
+      if (dialogue && dialogue[dialogueIdx]) {
+        voiceEngine.prefetchGroup('npc_dialogues');
+        voiceEngine.playLine(dialogue[dialogueIdx].speaker, dialogue[dialogueIdx].text);
+      } else if (screen === 'cutscene' && cutscene.active && cutscene.subtitle) {
+        voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
+      }
     }
   };
 
@@ -997,10 +1059,22 @@ export default function App() {
         voiceEngine.prefetchGroup(group);
         voiceEngine.playLine(cutscene.speaker, cutscene.subtitle);
       }
+    } else if (screen === 'playing') {
+      if (voiceEnabled) {
+        voiceEngine.prefetchGroup('npc_dialogues');
+      }
     } else if (screen !== 'story_comic') {
       voiceEngine.stop();
     }
   }, [screen, cutscene.active, cutscene.sceneTitle, cutscene.speaker, cutscene.subtitle, voiceEnabled]);
+
+  useEffect(() => {
+    if (!dialogue || !dialogue[dialogueIdx] || !voiceEnabled) return;
+    if (screen !== 'playing') return;
+    const entry = dialogue[dialogueIdx];
+    voiceEngine.prefetchGroup('npc_dialogues');
+    voiceEngine.playLine(entry.speaker, entry.text);
+  }, [screen, dialogue, dialogueIdx, voiceEnabled]);
 
   const handleStartNew = () => {
     soundEngine.init();
@@ -1093,6 +1167,10 @@ export default function App() {
     if (profile.authorized) {
       const cloud = await yandexGames.loadData<CloudSaveBundle>(['progress', 'mpProfile']);
       applyCloudBundle(cloud, profile);
+      // Push merged local/guest progress immediately into the authorized cloud account.
+      lastCloudPayloadRef.current = '';
+      lastCloudStatsPayloadRef.current = '';
+      persistProgress(true);
       const reviewOk = await yandexGames.checkCanReview();
       setCanReview(reviewOk);
       showToast(
@@ -1101,7 +1179,7 @@ export default function App() {
           : `Профиль Яндекс подключён: ${profile.name || 'Игрок'}`
       );
     }
-  }, [applyCloudBundle, lang, showToast]);
+  }, [applyCloudBundle, lang, persistProgress, showToast]);
 
   const handleContinue = () => {
     soundEngine.init();
@@ -1337,6 +1415,7 @@ export default function App() {
     if (dialogueIdx + 1 < dialogue.length) {
       setDialogueIdx((i) => i + 1);
     } else {
+      voiceEngine.stop();
       setDialogue(null);
       engineRef.current?.setPaused(false, false);
     }
